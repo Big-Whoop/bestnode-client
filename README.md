@@ -15,10 +15,10 @@ with F02. The feature plan is in the server repository, `docs/features/`.
 
 ## Build
 
-Java 25 and the Maven wrapper:
+Java 25 and the Gradle wrapper (Kotlin DSL):
 
 ```sh
-./mvnw verify
+./gradlew build
 ```
 
 ## Configuration

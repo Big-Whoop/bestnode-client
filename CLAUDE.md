@@ -1,0 +1,61 @@
+# BestNode client
+
+Shared context for everyone working in this repository, humans and AI agents alike. The decisions that
+span both repositories, the feature process and the protocol live in
+[bestnode-server](https://github.com/Big-Whoop/bestnode-server): its `CLAUDE.md`, `docs/decisions/` and
+`docs/features/`. This file holds what is specific to the client.
+
+## What the client is
+
+A Spring Boot application without a web server. It runs the user's UCI engines as local processes,
+connects out to a BestNode server over one WebSocket and plays the games it is assigned. It never accepts
+a connection and never runs anything the server sends as text: every UCI line is built by the client from
+typed protocol fields and checked (FEN syntax, moves in UCI notation, only options the engine reported).
+It starts only programs from its own configuration.
+
+## Working rules
+
+**Nothing waits.** Main code never blocks a thread: no `block`, `join`, `get`, `waitFor`, `sleep`. What
+follows from something is composed with Reactor operators. Blocking I/O, an engine's pipes and files,
+runs on a virtual-thread scheduler at the edge.
+
+**Reactor is the only asynchronous model.** No threads of our own, executors, futures, `@Async`,
+`@Scheduled` or parallel streams, because a cancel does not travel through them and would leave an engine
+running. Timers are `Mono.delay` and `Flux.interval`.
+
+**Hand-offs only in wrappers.** `subscribeOn`, `publishOn`, `Schedulers`, executors and futures appear only
+in classes annotated `@SchedulerWrapper`. Annotating another class is a decision with an ADR.
+
+**Subscribe only in a Lifecycle.** `subscribe` is called only in the `start` of a Spring `Lifecycle`;
+everything else is a branch of the stream it belongs to, so that a cancel reaches every engine process.
+
+**State lives in the subscription.** What a pipeline accumulates lives in its operators or inside
+`Flux.defer`, never in a field captured when the pipeline is built.
+
+**Only the process executor starts processes** (`process.reactive`), and **only `link` talks to the
+server**.
+
+**Conventions.** Constructor injection only; configuration through `@ConfigurationProperties` records named
+`*Properties`, never `@Value`; host names and URLs only in configuration; no deprecated API; no generic
+exceptions; no `System.out`; loggers are `private static final Logger LOG`; test classes end in `Tests`;
+no `@Disabled`.
+
+All of the above except "state lives in the subscription" are ArchUnit rules in
+`src/test/java/.../architecture/`, and every test fails when Reactor dropped a signal during it
+(`DroppedSignalsExtension`).
+
+**Architecture rules are decisions.** A rule, or an exception in it, is never changed or skipped to make a
+build green, and no test is disabled for it. Change the code. If a rule itself is wrong, stop and ask
+Peter; the change gets an ADR.
+
+## Build
+
+```sh
+./gradlew build
+```
+
+Java 25. CI runs the same command on the self-hosted runners on llmb (`.github/workflows/ci.yml`).
+
+## Language
+
+English in code, comments, docs and commits.
