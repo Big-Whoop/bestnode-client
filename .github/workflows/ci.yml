@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  build:
     # Runner scale set on llmb in Peter's homelab (nixos-infra, clusters/cpl/github-runners).
     # Before this repository goes public, fork pull requests must not reach this runner.
     runs-on: bestnode-client-bld

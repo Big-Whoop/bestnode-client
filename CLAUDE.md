@@ -40,8 +40,9 @@ server**.
 exceptions; no `System.out`; loggers are `private static final Logger LOG`; test classes end in `Tests`;
 no `@Disabled`.
 
-All of the above except "state lives in the subscription" are ArchUnit rules in
-`src/test/java/.../architecture/`, and every test fails when Reactor dropped a signal during it
+All of the above are ArchUnit rules except "state lives in the subscription", "host names and URLs only in
+configuration" and, in the client, "starts only programs from its own configuration", which reviews check. The
+rules are in `src/test/java/.../architecture/`, and every test fails when Reactor dropped a signal during it
 (`DroppedSignalsExtension`).
 
 **Architecture rules are decisions.** A rule, or an exception in it, is never changed or skipped to make a

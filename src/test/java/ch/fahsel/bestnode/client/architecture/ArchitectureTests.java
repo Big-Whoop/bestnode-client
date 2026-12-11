@@ -2,6 +2,7 @@ package ch.fahsel.bestnode.client.architecture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
+import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -21,6 +22,9 @@ class ArchitectureTests {
 	static final ArchRule NO_ASYNC_OR_SCHEDULED = ReactiveRules.NO_ASYNC_OR_SCHEDULED;
 
 	@ArchTest
+	static final ArchRule NO_ASYNC_OR_SCHEDULED_CLASSES = ReactiveRules.NO_ASYNC_OR_SCHEDULED_CLASSES;
+
+	@ArchTest
 	static final ArchRule HANDS_OFF_ONLY_IN_WRAPPERS = ReactiveRules.HANDS_OFF_ONLY_IN_WRAPPERS;
 
 	@ArchTest
@@ -34,7 +38,8 @@ class ArchitectureTests {
 		.dependOnClassesThat()
 		.areAssignableTo(ProcessBuilder.class)
 		.orShould()
-		.callMethod(Runtime.class, "exec", String.class)
+		.callMethodWhere(DescribedPredicate.describe("Runtime.exec",
+				call -> call.getTargetOwner().isEquivalentTo(Runtime.class) && call.getName().equals("exec")))
 		.because("only the process executor can end a process tree on cancel");
 
 	/** The connection to the server lives in one package. */
