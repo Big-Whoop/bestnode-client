@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: bestnode-client
+  main:
+    # The client listens on no port: it only connects out to the server.
+    web-application-type: none
+
+bestnode:
+  process:
+    # Inherited environment variables an engine process does not get. The client's own
+    # configuration, the server token among it, stays in the client.
+    withheld-environment:
+      - BESTNODE_*
