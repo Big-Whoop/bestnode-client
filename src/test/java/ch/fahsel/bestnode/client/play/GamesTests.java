@@ -297,10 +297,15 @@ class GamesTests {
 		List<String> received = FakeEngines.received(log);
 		List<String> afterHit = received.subList(received.indexOf("ponderhit"), received.size());
 		assertThat(afterHit).noneMatch(line -> line.startsWith("position") || line.startsWith("go wtime"));
-		List<SeatMessage> afterFirst = all.subList(all.indexOf(first), all.indexOf(second));
-		assertThat(afterFirst).filteredOn(Info.class::isInstance).isNotEmpty().allSatisfy(info -> {
-			assertThat(((Info) info).ply()).isEqualTo(2);
-		});
+		List<Info> afterFirst = all.subList(all.indexOf(first), all.indexOf(second)).stream()
+			.filter(Info.class::isInstance)
+			.map(Info.class::cast)
+			.toList();
+		assertThat(afterFirst).isNotEmpty().allSatisfy(info -> assertThat(info.ply()).isEqualTo(2));
+		// the newest analysis while pondering is sent again as the analysis of the search after ponderhit
+		Info carried = afterFirst.stream().filter(info -> !info.pondering()).findFirst().orElseThrow();
+		Info lastPondering = afterFirst.subList(0, afterFirst.indexOf(carried)).getLast();
+		assertThat(carried.depth()).isGreaterThanOrEqualTo(lastPondering.depth());
 	}
 
 	@Test

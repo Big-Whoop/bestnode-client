@@ -25,7 +25,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -247,7 +249,10 @@ public class Games {
 				engine.stop();
 				halting.tryEmitEmpty();
 			}).takeUntilOther(answer.onErrorComplete()).then(Mono.empty());
-			return Flux.merge(best, infos, halt).concatWith(Flux.defer(() -> {
+			// After ponderhit the engine may answer at once, so its newest analysis while pondering counts as the
+			// analysis of this search.
+			Flux<SeatMessage> carried = hit ? Flux.fromIterable(seating.takePonderInfos()) : Flux.empty();
+			return Flux.concat(carried, Flux.merge(best, infos, halt)).concatWith(Flux.defer(() -> {
 				Engine.BestMove move = played.get();
 				return move == null || move.ponder() == null ? Flux.empty() : ponder(seating, go, moves, move, next);
 			}));
@@ -277,9 +282,11 @@ public class Games {
 			.filter(text -> text.startsWith("info "))
 			.mapNotNull(text -> InfoParser.parse(text, assign.gameId(), assign.color(), expected.size(), true)
 				.orElse(null))
+			.doOnNext(seating::keepPonderInfo)
 			.transform(lines -> throttled(lines, assign))
 			.cast(SeatMessage.class);
 		Mono<SeatMessage> pondering = Mono.fromRunnable(() -> {
+			seating.takePonderInfos();
 			seating.pondering().set(expected);
 			LOG.debug("Game {}: pondering on {}", assign.gameId(), move.ponder());
 			engine.ponder(position, goPonder);
@@ -370,10 +377,27 @@ public class Games {
 	 * One seat's engine and assignment, and the moves of the position the engine ponders, if it does. Made per
 	 * subscription.
 	 */
-	private record Seating(Engine engine, Assign assign, Fen start, AtomicReference<List<UciMove>> pondering) {
+	private record Seating(Engine engine, Assign assign, Fen start, AtomicReference<List<UciMove>> pondering,
+			Map<Integer, Info> ponderInfos) {
 
 		Seating(Engine engine, Assign assign, Fen start) {
-			this(engine, assign, start, new AtomicReference<>());
+			this(engine, assign, start, new AtomicReference<>(), new ConcurrentHashMap<>());
+		}
+
+		/** Keeps the newest output while pondering, per line of the MultiPV. */
+		void keepPonderInfo(Info info) {
+			ponderInfos.put(info.multiPv() == null ? 1 : info.multiPv(), info);
+		}
+
+		/** The newest output of the pondering, per line, as output of a normal search; forgets it. */
+		List<SeatMessage> takePonderInfos() {
+			List<SeatMessage> infos = new ArrayList<>();
+			new TreeMap<>(ponderInfos).forEach((line, info) -> {
+				ponderInfos.remove(line);
+				infos.add(new Info(info.gameId(), info.color(), info.ply(), info.multiPv(), info.depth(), info.selDepth(),
+						info.score(), info.nodes(), info.nps(), info.timeMs(), info.pv()));
+			});
+			return infos;
 		}
 	}
 }
