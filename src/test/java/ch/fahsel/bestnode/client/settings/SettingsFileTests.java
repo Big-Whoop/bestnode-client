@@ -50,6 +50,7 @@ class SettingsFileTests {
 		options.put("Skill Level", "10");
 		options.put("UCI_Elo", "1800");
 		options.put("EvalFile", "/opt/nets/big net.nnue");
+		options.put("Book", "007");
 		var stockfish = new EngineProperties.Engine("stockfish", "/usr/games/stockfish", List.of("--x", "a b"),
 				Path.of("/opt/sf"), options, true);
 		var komodo = new EngineProperties.Engine("komodo", "/opt/komodo", List.of(), null, Map.of(), false);
@@ -64,7 +65,7 @@ class SettingsFileTests {
 		var limits = binder.bindOrCreate("bestnode.limits", LimitsProperties.class);
 		assertThat(engines.engines()).containsExactly(stockfish, komodo);
 		assertThat(engines.engines().getFirst().options().keySet()).containsExactly("Hash", "Skill Level", "UCI_Elo",
-				"EvalFile");
+				"EvalFile", "Book");
 		assertThat(servers.servers()).containsExactly(server);
 		assertThat(limits).isEqualTo(new LimitsProperties(3, 4, 2));
 		assertThat(Files.readString(settings.file())).contains("'[Skill Level]': 10").contains("Hash: 256");

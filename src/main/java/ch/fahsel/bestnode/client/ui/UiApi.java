@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -114,13 +115,23 @@ class UiApi {
 	private Mono<ServerResponse> changeEngine(ServerRequest request) {
 		String name = request.pathVariable("name");
 		return request.bodyToMono(EngineBody.class).flatMap(body -> {
-			EngineProperties.Engine before = engine(name);
-			EngineProperties.Engine after = body.engine(body.enabled() == null ? before.enabled() : body.enabled(),
-					before.options());
-			if (!name.equals(after.name()) && settings.current().engine(after.name()).isPresent()) {
-				return Mono.error(new SettingsConflictException("an engine named " + after.name() + " exists"));
-			}
-			return settings.update(current -> current.withEngine(name, engine -> after)).doOnNext(changed -> {
+			// read and changed in one step, so that options saved in between are kept
+			var seen = new AtomicReference<EngineProperties.Engine>();
+			var made = new AtomicReference<EngineProperties.Engine>();
+			return settings.update(current -> {
+				EngineProperties.Engine was = current.engine(name)
+					.orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+				EngineProperties.Engine changed = body.engine(body.enabled() == null ? was.enabled() : body.enabled(),
+						was.options());
+				if (!name.equals(changed.name()) && current.engine(changed.name()).isPresent()) {
+					throw new SettingsConflictException("an engine named " + changed.name() + " exists");
+				}
+				seen.set(was);
+				made.set(changed);
+				return current.withEngine(name, engine -> changed);
+			}).doOnNext(changed -> {
+				EngineProperties.Engine before = seen.get();
+				EngineProperties.Engine after = made.get();
 				if (!before.command().equals(after.command()) || !before.arguments().equals(after.arguments())
 						|| !Objects.equals(before.workingDirectory(), after.workingDirectory())) {
 					options.forget(name);

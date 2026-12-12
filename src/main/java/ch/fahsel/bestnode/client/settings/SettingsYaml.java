@@ -23,6 +23,7 @@ final class SettingsYaml {
 	private static final YAMLMapper YAML = YAMLMapper.builder()
 		.disable(YAMLWriteFeature.WRITE_DOC_START_MARKER)
 		.enable(YAMLWriteFeature.MINIMIZE_QUOTES)
+		.enable(YAMLWriteFeature.ALWAYS_QUOTE_NUMBERS_AS_STRINGS)
 		.build();
 
 	private SettingsYaml() {
@@ -77,7 +78,9 @@ final class SettingsYaml {
 	}
 
 	private static Object value(String value) {
-		if (WHOLE_NUMBER.matcher(value).matches()) {
+		// only where the number reads back as the same text: a string option "007" stays a string
+		if (WHOLE_NUMBER.matcher(value).matches() && value.length() < 19
+				&& Long.toString(Long.parseLong(value)).equals(value)) {
 			return Long.parseLong(value);
 		}
 		if (value.equals("true") || value.equals("false")) {

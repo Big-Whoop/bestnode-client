@@ -73,19 +73,30 @@ public class Settings implements EngineCatalog, MachineLimits {
 	/**
 	 * Applies the change and writes the settings file. Fails with an {@link IllegalArgumentException} naming the
 	 * property when the changed settings break a rule, a {@link SettingsNotFoundException} or a
-	 * {@link SettingsConflictException}; then nothing changes.
+	 * {@link SettingsConflictException}; then nothing changes. When the file cannot be written, the change is
+	 * taken back unless a later change came first (whose write then carries both).
 	 */
 	public Mono<ClientSettings> update(UnaryOperator<ClientSettings> change) {
 		return Mono.defer(() -> {
+			ClientSettings before;
 			ClientSettings changed;
 			synchronized (this) {
-				changed = change.apply(current.get());
+				before = current.get();
+				changed = change.apply(before);
 				current.set(changed);
 				changes.tryEmitNext(changed);
 			}
 			return machine.replace(file, () -> SettingsYaml.write(current.get()))
 				.doOnNext(written -> LOG.debug("Settings written to {}", written))
+				.doOnError(error -> takeBack(changed, before))
 				.thenReturn(changed);
 		});
+	}
+
+	private synchronized void takeBack(ClientSettings changed, ClientSettings before) {
+		if (current.compareAndSet(changed, before)) {
+			LOG.warn("The settings could not be written to {}; the change is taken back", file);
+			changes.tryEmitNext(before);
+		}
 	}
 }

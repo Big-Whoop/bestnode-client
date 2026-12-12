@@ -27,7 +27,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class UiAccess {
 
-	static final String COOKIE = "bestnode-ui";
+	/** More addresses than this with wrong keys, and those without one in the last minute are forgotten. */
+	private static final int ADDRESSES_KEPT = 10_000;
 
 	static final int WRONG_KEYS_ALLOWED = 10;
 
@@ -42,6 +43,8 @@ final class UiAccess {
 	private final Clock clock;
 
 	private volatile Set<String> hosts = Set.of();
+
+	private volatile String cookie = cookie(0);
 
 	private final Map<String, Deque<Instant>> wrongKeys = new ConcurrentHashMap<>();
 
@@ -58,6 +61,18 @@ final class UiAccess {
 	}
 
 	/**
+	 * The cookie's name, with the port: browsers keep cookies per host, not per port, so that two clients on
+	 * one machine would otherwise take each other's cookie.
+	 */
+	static String cookie(int port) {
+		return "bestnode-ui-" + port;
+	}
+
+	String cookie() {
+		return cookie;
+	}
+
+	/**
 	 * Sets the names the UI answers to once it listens: the loopback names, and beyond loopback the machine's name
 	 * and addresses and the configured names; each with the port.
 	 */
@@ -65,6 +80,7 @@ final class UiAccess {
 		Set<String> changed = new HashSet<>(withPort(List.of("localhost", "127.0.0.1", "::1"), port));
 		changed.addAll(withPort(names, port));
 		hosts = Set.copyOf(changed);
+		cookie = cookie(port);
 	}
 
 	/** Whether a {@code Host} header names the UI. */
@@ -99,11 +115,18 @@ final class UiAccess {
 			return false;
 		}
 		synchronized (attempts) {
-			Instant since = clock.instant().minus(WINDOW);
-			while (!attempts.isEmpty() && attempts.peekFirst().isBefore(since)) {
-				attempts.pollFirst();
+			prune(attempts);
+			if (attempts.isEmpty()) {
+				wrongKeys.remove(address, attempts);
 			}
 			return attempts.size() >= WRONG_KEYS_ALLOWED;
+		}
+	}
+
+	private void prune(Deque<Instant> attempts) {
+		Instant since = clock.instant().minus(WINDOW);
+		while (!attempts.isEmpty() && attempts.peekFirst().isBefore(since)) {
+			attempts.pollFirst();
 		}
 	}
 
@@ -112,10 +135,24 @@ final class UiAccess {
 		if (candidate != null && equal(candidate, key)) {
 			return true;
 		}
-		Deque<Instant> attempts = wrongKeys.computeIfAbsent(address, ignored -> new ArrayDeque<>());
-		synchronized (attempts) {
-			attempts.addLast(clock.instant());
+		if (wrongKeys.size() >= ADDRESSES_KEPT) {
+			wrongKeys.forEach((other, earlier) -> {
+				synchronized (earlier) {
+					prune(earlier);
+					if (earlier.isEmpty()) {
+						wrongKeys.remove(other, earlier);
+					}
+				}
+			});
 		}
+		// added under the deque's lock inside compute, so that a concurrent removal cannot drop the attempt
+		wrongKeys.compute(address, (ignored, earlier) -> {
+			Deque<Instant> attempts = earlier == null ? new ArrayDeque<>() : earlier;
+			synchronized (attempts) {
+				attempts.addLast(clock.instant());
+			}
+			return attempts;
+		});
 		return false;
 	}
 

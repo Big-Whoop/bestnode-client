@@ -161,7 +161,8 @@ class ConnectionsApplicationTests {
 		long seat = FakeEngines.pids(PIDS).getLast();
 		EngineProperties.Engine fake = settings.current().engine("fake").orElseThrow();
 		try {
-			settings.update(current -> current.withoutEngine("fake"));
+			settings.update(current -> current.withoutEngine("fake")).block();
+			assertThat(settings.current().engine("fake")).isEmpty();
 
 			SERVER.send(new Go(game, Color.WHITE, List.of(), 600_000, 600_000, 0, 0));
 			SERVER.next(Info.class, WAIT);
@@ -171,7 +172,7 @@ class ConnectionsApplicationTests {
 			assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
 		}
 		finally {
-			settings.update(current -> current.withEngine(fake));
+			settings.update(current -> current.withEngine(fake)).block();
 		}
 	}
 

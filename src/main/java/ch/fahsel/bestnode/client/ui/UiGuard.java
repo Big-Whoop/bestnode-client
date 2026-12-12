@@ -59,7 +59,7 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 		if (reading && request.path().equals("/") && request.queryParam("key").isPresent()) {
 			return enter(request.queryParam("key").get(), address);
 		}
-		HttpCookie cookie = request.cookies().getFirst(UiAccess.COOKIE);
+		HttpCookie cookie = request.cookies().getFirst(access.cookie());
 		if (cookie == null || !access.validSession(cookie.getValue())) {
 			if (request.path().startsWith("/api/")) {
 				return problem(HttpStatus.UNAUTHORIZED, "open the UI with the address the client logged at startup");
@@ -76,7 +76,7 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 		if (!access.checkKey(key, address)) {
 			return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
 		}
-		ResponseCookie cookie = ResponseCookie.from(UiAccess.COOKIE, access.session())
+		ResponseCookie cookie = ResponseCookie.from(access.cookie(), access.session())
 			.httpOnly(true)
 			.sameSite("Strict")
 			.path("/")

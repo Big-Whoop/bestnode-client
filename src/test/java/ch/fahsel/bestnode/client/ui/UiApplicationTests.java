@@ -66,7 +66,7 @@ class UiApplicationTests {
 			.location("/")
 			.returnResult(Void.class)
 			.getResponseCookies()
-			.getFirst(UiAccess.COOKIE)
+			.getFirst(UiAccess.cookie(server.port()))
 			.getValue();
 	}
 
@@ -82,29 +82,29 @@ class UiApplicationTests {
 		client.get().uri("/api/settings").exchange().expectStatus().isUnauthorized();
 		client.get().uri("/").exchange().expectStatus().isUnauthorized().expectBody(String.class)
 			.value(body -> assertThat(body).contains("has not been let in"));
-		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, "forged").exchange().expectStatus().isUnauthorized();
+		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), "forged").exchange().expectStatus().isUnauthorized();
 		client.get().uri("/?key=wrong").exchange().expectStatus().isUnauthorized();
-		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, cookie).exchange().expectStatus().isOk();
-		client.get().uri("/").cookie(UiAccess.COOKIE, cookie).exchange().expectStatus().isOk().expectBody(String.class)
+		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), cookie).exchange().expectStatus().isOk();
+		client.get().uri("/").cookie(UiAccess.cookie(server.port()), cookie).exchange().expectStatus().isOk().expectBody(String.class)
 			.value(body -> assertThat(body).contains("<div id=\"root\">"));
 	}
 
 	@Test
 	void answersOnlyToItsOwnHostNames() {
-		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.HOST, "evil.example:" + server.port())
+		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.HOST, "evil.example:" + server.port())
 			.exchange().expectStatus().isForbidden();
-		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.HOST, "127.0.0.1:" + server.port())
+		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.HOST, "127.0.0.1:" + server.port())
 			.exchange().expectStatus().isOk();
 	}
 
 	@Test
 	void takesChangesOnlyFromItselfAndAsJson() {
 		String body = "{\"loaded\": 3, \"busy\": 1}";
-		client.put().uri("/api/limits").cookie(UiAccess.COOKIE, cookie).contentType(MediaType.APPLICATION_JSON)
+		client.put().uri("/api/limits").cookie(UiAccess.cookie(server.port()), cookie).contentType(MediaType.APPLICATION_JSON)
 			.bodyValue(body).exchange().expectStatus().isForbidden();
-		client.put().uri("/api/limits").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.ORIGIN, "http://evil.example")
+		client.put().uri("/api/limits").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.ORIGIN, "http://evil.example")
 			.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isForbidden();
-		client.put().uri("/api/limits").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.ORIGIN, base())
+		client.put().uri("/api/limits").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.ORIGIN, base())
 			.contentType(MediaType.TEXT_PLAIN).bodyValue(body).exchange().expectStatus()
 			.isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
 		assertThat(settings.current().limits().loaded()).isEqualTo(2);
@@ -201,7 +201,7 @@ class UiApplicationTests {
 
 	@Test
 	void streamsTheSettingsTheConnectionAndTheLog() {
-		List<String> events = client.get().uri("/api/events").cookie(UiAccess.COOKIE, cookie).exchange()
+		List<String> events = client.get().uri("/api/events").cookie(UiAccess.cookie(server.port()), cookie).exchange()
 			.expectStatus().isOk()
 			.returnResult(String.class)
 			.getResponseBody()
@@ -212,12 +212,12 @@ class UiApplicationTests {
 	}
 
 	private WebTestClient.ResponseSpec get(String uri) {
-		return client.get().uri(uri).cookie(UiAccess.COOKIE, cookie).exchange();
+		return client.get().uri(uri).cookie(UiAccess.cookie(server.port()), cookie).exchange();
 	}
 
 	private WebTestClient.ResponseSpec change(String method, String uri, String body) {
 		var request = client.method(org.springframework.http.HttpMethod.valueOf(method)).uri(uri)
-			.cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.ORIGIN, base());
+			.cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.ORIGIN, base());
 		return body == null ? request.exchange() : request.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange();
 	}
 

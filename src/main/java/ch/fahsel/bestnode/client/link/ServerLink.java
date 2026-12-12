@@ -129,7 +129,7 @@ public class ServerLink {
 			Mono<Void> drained = drain.doOnSuccess(done -> seated.drain())
 				.then(finished.asMono())
 				.then(Mono.defer(() -> {
-					seats.tryEmitComplete();
+					seated.complete(seats);
 					return played.asMono();
 				}))
 				.then(Mono.defer(() -> {
@@ -177,13 +177,11 @@ public class ServerLink {
 				outbound.send(new Engines(descriptions, limits));
 			}
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
-			case Assign assign when seated.draining() -> {
-				LOG.info("Refusing game {}: the client is disconnecting", assign.gameId());
-				outbound.send(new End(assign.gameId(), assign.color(), null, null, "the client is disconnecting"));
-			}
 			case SeatMessage seat -> {
-				seated.received(seat);
-				seats.tryEmitNext(seat);
+				if (!seated.admit(seat, seats)) {
+					LOG.info("Refusing game {}: the client is disconnecting", seat.gameId());
+					outbound.send(new End(seat.gameId(), seat.color(), null, null, "the client is disconnecting"));
+				}
 			}
 			default -> LOG.warn("Ignoring {} from the server", message.getClass().getSimpleName());
 		}
@@ -305,7 +303,30 @@ public class ServerLink {
 			return draining;
 		}
 
-		synchronized void received(SeatMessage message) {
+		/**
+		 * Hands a message of the server to the games, unless it assigns a game while the client drains: checked and
+		 * recorded in one step, so that no game is assigned after the last one was seen to end.
+		 *
+		 * @return false when the assign is refused
+		 */
+		synchronized boolean admit(SeatMessage message, Sinks.Many<SeatMessage> seats) {
+			if (message instanceof Assign && draining) {
+				return false;
+			}
+			received(message);
+			seats.tryEmitNext(message);
+			return true;
+		}
+
+		/** No seat message follows once the last game has ended while draining. */
+		synchronized void complete(Sinks.Many<SeatMessage> seats) {
+			seats.tryEmitComplete();
+		}
+
+		private void received(SeatMessage message) {
+			if (message.gameId() == null || message.color() == null) {
+				return; // the games ignore it, and no end would take it off again
+			}
 			String seat = message.gameId() + "/" + message.color();
 			switch (message) {
 				case Assign assign -> games.put(seat, new GameView(assign.gameId(), assign.color(), assign.engine(),

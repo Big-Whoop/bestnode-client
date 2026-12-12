@@ -112,6 +112,10 @@ public class Connections implements SmartLifecycle {
 		if (!current.active()) {
 			return;
 		}
+		if (afterGames && current.phase() == ConnectionState.Phase.DISCONNECTING) {
+			return; // already waiting for the games; only "now" changes that
+		}
+		// while connecting no game can run yet, so after the games is now
 		if (afterGames && current.phase() == ConnectionState.Phase.CONNECTED) {
 			LOG.info("Disconnecting from {} after the running games", current.server());
 			set(new ConnectionState(current.server(), ConnectionState.Phase.DISCONNECTING, clock.instant(),
@@ -166,7 +170,7 @@ public class Connections implements SmartLifecycle {
 
 	private void closed(String id, CloseStatus status) {
 		update(id, current -> {
-			if (current.phase() == ConnectionState.Phase.DISCONNECTING) {
+			if (current.phase() == ConnectionState.Phase.DISCONNECTING && status.getCode() == CloseStatus.NORMAL.getCode()) {
 				return ConnectionState.offline(id, clock.instant(), "disconnected after the running games");
 			}
 			ConnectionState.Phase phase = REFUSALS.contains(status.getCode()) ? ConnectionState.Phase.REFUSED
@@ -181,7 +185,7 @@ public class Connections implements SmartLifecycle {
 			if (!current.active()) {
 				return current;
 			}
-			if (current.phase() == ConnectionState.Phase.DISCONNECTING) {
+			if (current.phase() == ConnectionState.Phase.DISCONNECTING && error == null) {
 				return ConnectionState.offline(id, clock.instant(), "disconnected after the running games");
 			}
 			String reason = error == null ? "the connection ended" : String.valueOf(error.getMessage());

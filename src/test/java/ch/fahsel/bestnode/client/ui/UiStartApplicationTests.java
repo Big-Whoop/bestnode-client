@@ -72,14 +72,14 @@ class UiStartApplicationTests {
 			await().atMost(WAIT).until(() -> access.allowedHost("bestnode-client.example:" + server.port()));
 			var client = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + server.port()).build();
 			String cookie = client.get().uri("/?key=" + server.key()).exchange().expectStatus().isSeeOther()
-				.returnResult(Void.class).getResponseCookies().getFirst(UiAccess.COOKIE).getValue();
+				.returnResult(Void.class).getResponseCookies().getFirst(UiAccess.cookie(server.port())).getValue();
 
-			client.get().uri("/api/ping").cookie(UiAccess.COOKIE, cookie)
+			client.get().uri("/api/ping").cookie(UiAccess.cookie(server.port()), cookie)
 				.header(HttpHeaders.HOST, "bestnode-client.example:" + server.port()).exchange().expectStatus().isNoContent();
-			client.get().uri("/api/ping").cookie(UiAccess.COOKIE, cookie)
+			client.get().uri("/api/ping").cookie(UiAccess.cookie(server.port()), cookie)
 				.header(HttpHeaders.HOST, "rebound.example:" + server.port()).exchange().expectStatus().isForbidden();
 			address.ifPresent(found -> WebTestClient.bindToServer().baseUrl("http://" + found + ":" + server.port()).build()
-				.get().uri("/api/ping").cookie(UiAccess.COOKIE, cookie).exchange().expectStatus().isNoContent());
+				.get().uri("/api/ping").cookie(UiAccess.cookie(server.port()), cookie).exchange().expectStatus().isNoContent());
 
 			for (int i = 0; i < UiAccess.WRONG_KEYS_ALLOWED; i++) {
 				client.get().uri("/?key=wrong").exchange().expectStatus().isUnauthorized();
