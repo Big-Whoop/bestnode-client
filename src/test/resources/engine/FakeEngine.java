@@ -93,15 +93,14 @@ public class FakeEngine {
 					System.exit(3);
 				}
 				if (infos > 0) {
-					for (int i = 1; i <= infos; i++) {
+					for (int i = 1; i <= infos && !search(in, log, slow / infos); i++) {
 						System.out.println("info depth " + i + " seldepth " + (i + 2) + " multipv 1 score cp " + (10 * i)
 								+ " nodes " + (1000 * i) + " nps 100000 time " + (slow * i / infos) + " pv e2e4 e7e5");
 						System.out.flush();
-						Thread.sleep(slow / infos);
 					}
 				}
 				else if (slow > 0) {
-					Thread.sleep(slow);
+					search(in, log, slow);
 				}
 				System.out.println("info depth 1 score cp 0 pv x");
 				System.out.println("bestmove " + (moves == illegalAfter ? "a1a1" : choose(board, random)));
@@ -115,6 +114,22 @@ public class FakeEngine {
 		if (flags.contains("--ignore-quit")) {
 			Thread.sleep(600_000);
 		}
+	}
+
+	/** Searches for the given time; true when {@code stop} arrived, which ends the search at once. */
+	private static boolean search(BufferedReader in, Path log, int millis) throws Exception {
+		long end = System.nanoTime() + millis * 1_000_000L;
+		while (System.nanoTime() < end) {
+			while (in.ready()) {
+				String line = in.readLine();
+				append(log, line);
+				if ("stop".equals(line)) {
+					return true;
+				}
+			}
+			Thread.sleep(Math.min(10, Math.max(0, (end - System.nanoTime()) / 1_000_000)));
+		}
+		return false;
 	}
 
 	private static Board position(String line) {

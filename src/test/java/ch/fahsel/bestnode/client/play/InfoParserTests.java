@@ -41,7 +41,7 @@ class InfoParserTests {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "info string NNUE evaluation using nn.nnue", "info currmove e2e4 currmovenumber 1",
+	@ValueSource(strings = { "info string NNUE evaluation using nn.nnue", "info currmove e2e4 currmovenumber 1", "info depth 12 currmove e2e4 currmovenumber 1",
 			"info depth x", "info depth", "info score cp", "bestmove e2e4", "info" })
 	void skipsLinesWithoutUsableFields(String line) {
 		assertThat(InfoParser.parse(line, GAME, Color.WHITE, 0)).isEmpty();

@@ -42,7 +42,7 @@ public class ServerLink implements SmartLifecycle {
 
 	private static final Logger LOG = LoggerFactory.getLogger(ServerLink.class);
 
-	private static final String SOFTWARE = "bestnode-client";
+	private static final String SOFTWARE = "bestnode-client " + version();
 
 	private final ServerProperties server;
 
@@ -177,6 +177,11 @@ public class ServerLink implements SmartLifecycle {
 					+ "because a client plays with one engine and " + engines.engines().size() + " are configured");
 		}
 		return engines.engines().getFirst().name();
+	}
+
+	private static String version() {
+		String version = ServerLink.class.getPackage().getImplementationVersion();
+		return version == null ? "dev" : version;
 	}
 
 	/** The messages to the server; serialized, because pongs and games send from different threads. */
