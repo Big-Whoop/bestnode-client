@@ -163,11 +163,15 @@ public class Connections implements SmartLifecycle {
 		if (!command.connect()) {
 			return Flux.empty();
 		}
-		return Flux.defer(() -> attempt(command.server(), new Tries()).flux());
+		// Each attempt yields the server to try next, or nothing; expand loops without nesting the attempts.
+		return Flux.defer(() -> {
+			var tries = new Tries();
+			return Mono.just(command.server()).expand(server -> attempt(server, tries)).then().flux();
+		});
 	}
 
-	/** One connection to the server; when it ends, maybe the next. */
-	private Mono<Void> attempt(ServersProperties.Server server, Tries tries) {
+	/** One connection to the server; when it ends, the server to connect to again, if the client reconnects. */
+	private Mono<ServersProperties.Server> attempt(ServersProperties.Server server, Tries tries) {
 		LOG.info("Connecting to {} ({})", server.id(), server.url());
 		tries.begin();
 		return link.connect(server, drain.get().asMono(), event -> {
@@ -193,18 +197,15 @@ public class Connections implements SmartLifecycle {
 			.flatMap(error -> after(server.id(), tries, error.orElse(null)));
 	}
 
-	/** After a connection ended: the state it leaves, and the next attempt when the client reconnects. */
-	private Mono<Void> after(String id, Tries tries, Throwable error) {
+	/** After a connection ended: the state it leaves, and the server of the next attempt after its wait. */
+	private Mono<ServersProperties.Server> after(String id, Tries tries, Throwable error) {
 		Duration wait = ended(id, tries, error);
 		if (wait == null) {
 			return Mono.empty();
 		}
 		return Mono.delay(wait).then(Mono.defer(() -> {
 			Optional<ServersProperties.Server> server = settings.current().server(id);
-			if (!reconnecting(id, server.isPresent())) {
-				return Mono.empty();
-			}
-			return attempt(server.orElseThrow(), tries);
+			return reconnecting(id, server.isPresent()) ? Mono.justOrEmpty(server) : Mono.empty();
 		}));
 	}
 
