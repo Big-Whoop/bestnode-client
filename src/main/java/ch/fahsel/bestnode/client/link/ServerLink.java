@@ -119,14 +119,23 @@ public class ServerLink {
 				.map(WebSocketMessage::getPayloadAsText)
 				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, seats, seated, events))
 				.then();
+			Sinks.Empty<Void> played = Sinks.empty();
 			Mono<Void> play = games.play(announced, seats.asFlux()).doOnNext(message -> {
 				seated.sent(message);
 				outbound.send(message);
-			}).then(Mono.never());
-			Mono<Void> drained = drain.doOnSuccess(done -> seated.drain()).then(finished.asMono()).then(Mono.defer(() -> {
-				LOG.info("The running games have ended; disconnecting from {}", server.url());
-				return session.close(CloseStatus.NORMAL);
-			}));
+			}).doOnComplete(played::tryEmitEmpty).then(Mono.never());
+			// Once the last game has ended no seat message is expected any more: the seats are completed, and the
+			// connection is closed only when every engine has quit, so that none is ended by the close.
+			Mono<Void> drained = drain.doOnSuccess(done -> seated.drain())
+				.then(finished.asMono())
+				.then(Mono.defer(() -> {
+					seats.tryEmitComplete();
+					return played.asMono();
+				}))
+				.then(Mono.defer(() -> {
+					LOG.info("The running games have ended; disconnecting from {}", server.url());
+					return session.close(CloseStatus.NORMAL);
+				}));
 			Mono<Void> closed = session.closeStatus()
 				.doOnNext(status -> {
 					if (!seated.draining()) {

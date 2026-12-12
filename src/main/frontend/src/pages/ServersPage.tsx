@@ -51,7 +51,7 @@ export function ServersPage({
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">
                     {server.id}
-                    {holds(server.id) && <span className="text-success font-normal"> · {connection?.phase.toLowerCase()}</span>}
+                    {holds(server.id) && <span className={`${connection?.phase === 'CONNECTED' ? 'text-success' : 'text-muted-foreground'} font-normal`}> · {connection?.phase.toLowerCase()}</span>}
                   </div>
                   <div className="text-muted-foreground truncate font-mono text-xs">{server.url}</div>
                   <div className="text-muted-foreground text-xs">
@@ -60,9 +60,15 @@ export function ServersPage({
                   </div>
                 </div>
                 {holds(server.id) ? (
-                  <Button variant="danger" disabled={connection?.phase === 'DISCONNECTING'} onClick={disconnect}>
-                    Disconnect
-                  </Button>
+                  connection?.phase === 'DISCONNECTING' ? (
+                    <Button variant="danger" onClick={() => api.disconnect('now').catch((e: Error) => setError(e.message))}>
+                      Leave now
+                    </Button>
+                  ) : (
+                    <Button variant="danger" onClick={disconnect}>
+                      Disconnect
+                    </Button>
+                  )
                 ) : (
                   <Button disabled={busy} onClick={() => api.connect(server.id).then(() => setError(null)).catch((e: Error) => setError(e.message))}>
                     Connect

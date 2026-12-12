@@ -18,7 +18,7 @@ export function GeneralPage({ settings, onSaved }: { settings: Settings; onSaved
   const problem = limitsProblem(Number(loaded), Number(busy));
   const changed = Number(loaded) !== settings.limits.loaded || Number(busy) !== settings.limits.busy;
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
       <Card>
         <CardHeader>
           <h2 className="font-semibold">Engines at once</h2>

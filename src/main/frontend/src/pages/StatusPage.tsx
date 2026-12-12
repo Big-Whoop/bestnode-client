@@ -5,7 +5,7 @@ import type { Live } from '@/lib/live';
 export function StatusPage({ live }: { live: Live }) {
   const { connection, games, load, log } = live;
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
       <Card>
         <CardHeader>
           <h2 className="font-semibold">Connection</h2>
@@ -47,7 +47,7 @@ export function StatusPage({ live }: { live: Live }) {
             Limits
           </a>
         </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-2 text-sm">
+        <CardContent className="grid gap-3 text-sm sm:grid-cols-2">
           <Meter label="Loaded" value={load?.loaded} max={load?.maxLoaded} />
           <Meter label="Busy" value={load?.busy} max={load?.maxBusy} />
         </CardContent>
@@ -61,7 +61,7 @@ export function StatusPage({ live }: { live: Live }) {
           {games.length === 0 ? (
             <p className="text-muted-foreground px-3 py-2 text-sm">No game is running.</p>
           ) : (
-            <table className="w-full text-sm">
+            <table className="w-full whitespace-nowrap text-sm">
               <thead className="text-muted-foreground text-left text-xs">
                 <tr>
                   <th className="px-3 py-1.5">Engine</th>
@@ -78,7 +78,7 @@ export function StatusPage({ live }: { live: Live }) {
                 {games.map((game) => (
                   <tr key={`${game.gameId}/${game.color}`}>
                     <td className="px-3 py-1.5 font-medium">{game.engine}</td>
-                    <td className="px-3 py-1.5">{game.color === 'WHITE' ? 'White' : 'Black'}</td>
+                    <td className="px-3 py-1.5">{game.color === 'white' ? 'White' : 'Black'}</td>
                     <td className="px-3 py-1.5">{game.opponent ?? '–'}</td>
                     <td className="px-3 py-1.5">
                       {game.tournament ?? '–'}

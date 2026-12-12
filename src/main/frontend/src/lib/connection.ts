@@ -57,5 +57,7 @@ export function timeControl(tc: { initialMs: number; incrementMs: number } | nul
   if (tc === null) {
     return '–';
   }
-  return `${tc.initialMs / 60000}+${tc.incrementMs / 1000}`;
+  // Whole minutes as usual (5+3); shorter games in seconds (20s+0.2), not as fractions of a minute.
+  const initial = tc.initialMs % 60000 === 0 ? `${tc.initialMs / 60000}` : `${tc.initialMs / 1000}s`;
+  return `${initial}+${tc.incrementMs / 1000}`;
 }

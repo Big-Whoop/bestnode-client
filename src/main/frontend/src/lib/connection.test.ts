@@ -33,5 +33,6 @@ group('the connection state', () => {
     expect(clock(3_725_000)).toBe('1:02:05');
     expect(clock(null)).toBe('–');
     expect(timeControl({ initialMs: 60_000, incrementMs: 1_000 })).toBe('1+1');
+    expect(timeControl({ initialMs: 20_000, incrementMs: 200 })).toBe('20s+0.2');
   });
 });

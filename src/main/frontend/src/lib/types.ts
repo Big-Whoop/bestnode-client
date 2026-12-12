@@ -67,7 +67,7 @@ export interface ConnectionState {
 
 export interface GameView {
   gameId: string;
-  color: 'WHITE' | 'BLACK';
+  color: 'white' | 'black';
   engine: string;
   opponent: string | null;
   tournament: string | null;
