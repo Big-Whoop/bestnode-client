@@ -78,10 +78,10 @@ as the engine's `MultiPV` and `Ponder` options when it has them, and with Ponder
 opponent's time (`go ponder`, then `ponderhit` or `stop`). When the connection ends, every engine is ended
 and the client exits with 1. Self-play and a server exclude each other.
 
-The protocol module comes from GitHub Packages, so a local build needs a GitHub token with
-`read:packages` as `gpr.user`/`gpr.key` in `~/.gradle/gradle.properties` (or `GITHUB_ACTOR`/`GITHUB_TOKEN`),
-or `-Pbestnode.local-protocol` after `./gradlew :bestnode-protocol:publishToMavenLocal` in the server
-repository.
+The protocol module comes from Peter's Nexus (`http://truenas.lan.fahsel.ch:8081/repository/bestnode/`),
+which needs no login but is reachable only in his LAN until the protocol is on Maven Central. Elsewhere, run
+`./gradlew :bestnode-protocol:publishToMavenLocal` in the server repository and build with
+`-Pbestnode.local-protocol`.
 
 ## License
 
