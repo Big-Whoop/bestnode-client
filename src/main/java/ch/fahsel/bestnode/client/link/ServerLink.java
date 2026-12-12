@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client.link;
 import ch.fahsel.bestnode.client.ApplicationExit;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.play.Games;
+import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.selfplay.SelfPlayProperties;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
@@ -15,6 +16,7 @@ import ch.fahsel.bestnode.protocol.SeatMessage;
 import ch.fahsel.bestnode.protocol.Version;
 import io.netty.channel.ChannelOption;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -31,9 +33,9 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The connection to the server, when {@code bestnode.server.url} is set. On start it describes the engine
- * (handshake, options, quit), connects, sends {@code hello} and, after the server's {@code hello}, the engine's
- * description. It answers pings at once and hands the messages of the games to {@link Games}. When the
+ * The connection to the server, when {@code bestnode.server.url} is set. On start it describes the announced
+ * engines one after the other (handshake, options, quit), connects, sends {@code hello} and, after the server's
+ * {@code hello}, the engines' descriptions with the client's limits (ADR 0019 of bestnode-server). It answers pings at once and hands the messages of the games to {@link Games}. When the
  * connection ends, every engine process is ended and the client exits with code 1; reconnects follow in F06.
  * The one place in networked play that subscribes.
  */
@@ -52,19 +54,22 @@ public class ServerLink implements SmartLifecycle {
 
 	private final ApplicationExit exit;
 
-	private final String engine;
+	private final List<String> announced;
+
+	private final LimitsProperties limits;
 
 	private volatile Disposable running;
 
 	private volatile boolean started;
 
-	public ServerLink(ServerProperties server, EngineProperties engines, SelfPlayProperties selfPlay, Games games,
-			JsonMapper json, ApplicationExit exit) {
+	public ServerLink(ServerProperties server, EngineProperties engines, LimitsProperties limits,
+			SelfPlayProperties selfPlay, Games games, JsonMapper json, ApplicationExit exit) {
 		this.server = server;
 		this.games = games;
 		this.json = json;
 		this.exit = exit;
-		this.engine = server.url() == null ? null : engine(server, engines);
+		this.limits = limits;
+		this.announced = server.url() == null ? List.of() : announced(engines, limits);
 		if (server.url() != null && selfPlay.enabled()) {
 			throw new IllegalStateException(
 					"bestnode.selfplay.enabled and bestnode.server.url exclude each other: set only one");
@@ -78,7 +83,11 @@ public class ServerLink implements SmartLifecycle {
 			LOG.info("No server configured (bestnode.server.url)");
 			return;
 		}
-		running = games.describe(engine).flatMap(this::connect).subscribe(done -> {
+		running = Flux.fromIterable(announced)
+			.concatMap(games::describe)
+			.collectList()
+			.flatMap(this::connect)
+			.subscribe(done -> {
 		}, error -> {
 			LOG.error("Networked play failed: {}", error.getMessage(), error);
 			exit.exit(1);
@@ -102,14 +111,17 @@ public class ServerLink implements SmartLifecycle {
 		return started;
 	}
 
-	private Mono<Void> connect(EngineDescription description) {
-		LOG.info("Connecting to {} with {} ({})", server.url(), description.name(), description.idName());
+	private Mono<Void> connect(List<EngineDescription> descriptions) {
+		LOG.info("Connecting to {} with {} engines ({}), {} loaded and {} busy at most", server.url(), descriptions.size(),
+				descriptions.stream().map(description -> description.name() + " (" + description.idName() + ")")
+					.collect(Collectors.joining(", ")),
+				limits.loaded(), limits.busy());
 		var http = HttpClient.create()
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
-		return new ReactorNettyWebSocketClient(http).execute(server.url(), session -> session(session, description));
+		return new ReactorNettyWebSocketClient(http).execute(server.url(), session -> session(session, descriptions));
 	}
 
-	private Mono<Void> session(WebSocketSession session, EngineDescription description) {
+	private Mono<Void> session(WebSocketSession session, List<EngineDescription> descriptions) {
 		return Mono.defer(() -> {
 			var outbound = new Outbound();
 			Sinks.Many<SeatMessage> seats = Sinks.many().unicast().onBackpressureBuffer();
@@ -117,9 +129,11 @@ public class ServerLink implements SmartLifecycle {
 			Mono<Void> sending = session.send(outbound.messages().map(message -> session.textMessage(encode(message))));
 			Mono<Void> receiving = session.receive()
 				.map(WebSocketMessage::getPayloadAsText)
-				.doOnNext(text -> receive(text, description, outbound, seats))
+				.doOnNext(text -> receive(text, descriptions, outbound, seats))
 				.then();
-			Mono<Void> playing = games.play(engine, seats.asFlux()).doOnNext(outbound::send).then(Mono.never());
+			Mono<Void> playing = games.play(announced, limits.limits(), seats.asFlux())
+				.doOnNext(outbound::send)
+				.then(Mono.never());
 			Mono<Void> closed = session.closeStatus()
 				.doOnNext(status -> LOG.error("The server closed the connection: {} {}", status.getCode(),
 						status.getReason()))
@@ -134,7 +148,7 @@ public class ServerLink implements SmartLifecycle {
 		});
 	}
 
-	private void receive(String text, EngineDescription description, Outbound outbound,
+	private void receive(String text, List<EngineDescription> descriptions, Outbound outbound,
 			Sinks.Many<SeatMessage> seats) {
 		Message message;
 		try {
@@ -152,7 +166,7 @@ public class ServerLink implements SmartLifecycle {
 							+ ", this client " + ProtocolVersion.MAJOR + "." + ProtocolVersion.MINOR);
 				}
 				LOG.info("Connected to {} ({})", server.url(), hello.software());
-				outbound.send(new Engines(List.of(description)));
+				outbound.send(new Engines(descriptions, limits.limits()));
 			}
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
 			case SeatMessage seat -> seats.tryEmitNext(seat);
@@ -164,19 +178,21 @@ public class ServerLink implements SmartLifecycle {
 		return json.writeValueAsString(message);
 	}
 
-	private static String engine(ServerProperties server, EngineProperties engines) {
-		if (server.engine() != null) {
-			if (engines.engine(server.engine()).isEmpty()) {
-				throw new IllegalArgumentException(
-						"bestnode.server.engine " + server.engine() + " is not in bestnode.engines");
-			}
-			return server.engine();
+	/** The first {@code bestnode.limits.announced} engines, or all; at least one. */
+	private static List<String> announced(EngineProperties engines, LimitsProperties limits) {
+		List<String> names = engines.engines().stream().map(EngineProperties.Engine::name).toList();
+		if (names.isEmpty()) {
+			throw new IllegalArgumentException("bestnode.engines must hold at least one engine to play for a server");
 		}
-		if (engines.engines().size() != 1) {
-			throw new IllegalArgumentException("bestnode.server.engine must name one of bestnode.engines, "
-					+ "because a client plays with one engine and " + engines.engines().size() + " are configured");
+		names.stream().filter(name -> name.contains("/")).findFirst().ifPresent(name -> {
+			throw new IllegalArgumentException(
+					"bestnode.engines: the name " + name + " contains /, which a server does not accept");
+		});
+		int count = limits.announced() == null ? names.size() : Math.min(limits.announced(), names.size());
+		if (count < names.size()) {
+			LOG.info("Not announced (bestnode.limits.announced is {}): {}", count, names.subList(count, names.size()));
 		}
-		return engines.engines().getFirst().name();
+		return List.copyOf(names.subList(0, count));
 	}
 
 	private static String version() {
