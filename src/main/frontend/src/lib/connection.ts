@@ -7,6 +7,7 @@ const LABELS: Record<Phase, string> = {
   DISCONNECTING: 'Disconnecting after the running games',
   REFUSED: 'Refused',
   LOST: 'Connection lost',
+  RECONNECTING: 'Reconnecting',
 };
 
 /** The state in a few words, with the server. */
@@ -25,6 +26,7 @@ export function tone(phase: Phase): 'success' | 'warning' | 'danger' | 'muted' {
       return 'success';
     case 'CONNECTING':
     case 'DISCONNECTING':
+    case 'RECONNECTING':
       return 'warning';
     case 'REFUSED':
     case 'LOST':
@@ -36,7 +38,17 @@ export function tone(phase: Phase): 'success' | 'warning' | 'danger' | 'muted' {
 
 /** Whether the client is on, or on its way to or off, a server; then no other server can be connected. */
 export function active(state: ConnectionState): boolean {
-  return state.phase === 'CONNECTING' || state.phase === 'CONNECTED' || state.phase === 'DISCONNECTING';
+  return (
+    state.phase === 'CONNECTING' || state.phase === 'CONNECTED' || state.phase === 'DISCONNECTING' || state.phase === 'RECONNECTING'
+  );
+}
+
+/** While reconnecting: the attempt and when the next one starts, e.g. "Attempt 3 at 14:02:07"; else null. */
+export function reconnecting(state: ConnectionState, time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString()): string | null {
+  if (state.phase !== 'RECONNECTING' || state.attempt == null) {
+    return null;
+  }
+  return state.nextAttempt ? `Attempt ${state.attempt} at ${time(state.nextAttempt)}` : `Attempt ${state.attempt} running`;
 }
 
 /** Milliseconds as a clock, m:ss or h:mm:ss. */

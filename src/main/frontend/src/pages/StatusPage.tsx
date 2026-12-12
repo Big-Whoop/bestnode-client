@@ -1,5 +1,5 @@
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { clock, describe, timeControl } from '@/lib/connection';
+import { clock, describe, reconnecting, timeControl } from '@/lib/connection';
 import type { Live } from '@/lib/live';
 
 export function StatusPage({ live }: { live: Live }) {
@@ -24,8 +24,15 @@ export function StatusPage({ live }: { live: Live }) {
                   {connection.software}, protocol {connection.protocol}
                 </p>
               )}
+              {reconnecting(connection) && (
+                <p className="text-muted-foreground">
+                  {reconnecting(connection)}. The client keeps trying until it is signed in again or you disconnect on the{' '}
+                  <a href="#/servers" className="text-primary hover:underline">Servers</a> page.
+                </p>
+              )}
               {connection.reason && (
                 <p className={connection.phase === 'REFUSED' || connection.phase === 'LOST' ? 'text-danger' : 'text-muted-foreground'}>
+                  {connection.phase === 'RECONNECTING' ? 'Last error: ' : ''}
                   {connection.code ? `${connection.code}: ` : ''}
                   {connection.reason}
                 </p>

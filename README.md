@@ -12,7 +12,7 @@ The server, the web UI and the shared protocol live in
 
 F10: the client has a web UI for its engines, servers and limits, starts offline and connects to one server
 when the user says so; it plays with several engines within its limits (F09). Self-play (F01) still works
-without the UI. Reconnects follow with F06. The feature plan is in the server repository, `docs/features/`.
+without the UI. F06: a lost connection is reconnected by itself. The feature plan is in the server repository, `docs/features/`.
 
 ## Build
 
@@ -34,8 +34,10 @@ The client starts **offline** and opens the default browser on its web UI, `http
   client read the engine's options and change them in a form built from what the engine reports (only values
   that differ from the engine's defaults are saved; `MultiPV`, `Ponder` and `UCI_ShowWDL` are set by the
   tournament);
-- add the servers you play for and connect to one of them. Connecting is always done by hand; a lost connection
-  is not reconnected. Disconnecting while games run asks whether to wait for them (new games are refused) or to
+- add the servers you play for and connect to one of them. The client never connects by itself at start; once
+  a connection made by hand is signed in, the client reconnects by itself when it is lost (at once, then from
+  1 s doubling to 30 s), but not after a refusal or an incompatible protocol, and Disconnect stops it. Engines
+  are not kept across a lost connection: a game the server continues starts them fresh. Disconnecting while games run asks whether to wait for them (new games are refused) or to
   leave now (the games are lost);
 - set how many engines may be loaded and busy at once (General);
 - follow the connection, the running games, the engines in use and the log (Status).

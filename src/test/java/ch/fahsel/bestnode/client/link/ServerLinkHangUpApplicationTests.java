@@ -32,7 +32,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-/** A connection lost while an engine searches ends that engine with its children, and the client exits with 1. */
+/** A connection lost while an engine searches ends that engine with its children; the client reconnects without it (F06). */
 @SpringBootTest(properties = "bestnode.uci.quit-timeout=3s")
 @Import(RecordingExit.Config.class)
 @DirtiesContext
@@ -71,7 +71,7 @@ class ServerLinkHangUpApplicationTests {
 	}
 
 	@Test
-	void endsTheSearchingEngineWithItsChildrenAndStaysOffline() {
+	void endsTheSearchingEngineWithItsChildrenAndReconnectsWithoutIt() {
 		connections.connect("test");
 		SERVER.next(Hello.class, WAIT);
 		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
@@ -88,11 +88,15 @@ class ServerLinkHangUpApplicationTests {
 
 		SERVER.hangUp();
 
-		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.LOST);
+		// F06: the client reconnects by itself, and keeps no engine of the lost connection.
+		SERVER.next(Hello.class, WAIT);
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.RECONNECTING);
 		assertThat(exit.code()).isEmpty();
 		List<Long> seat = pids.subList(2, 4);
 		await().atMost(WAIT)
 			.untilAsserted(() -> assertThat(seat).as("alive").noneMatch(ServerLinkHangUpApplicationTests::alive));
+		connections.disconnect(false);
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.OFFLINE);
 	}
 
 	private static boolean alive(long pid) {

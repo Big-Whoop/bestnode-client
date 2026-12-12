@@ -43,6 +43,7 @@ import org.springframework.test.context.DynamicPropertySource;
 /**
  * Connecting by hand (F10): one server at a time, disconnecting now or after the running games, a refusal, a
  * disabled engine left out, and {@code bestnode.server} of F02 taken over as a server without connecting.
+ * Reconnecting after a signed-in connection is lost (F06).
  */
 @SpringBootTest(properties = { "bestnode.uci.quit-timeout=3s", "bestnode.server.name=legacy" })
 @Import(RecordingExit.Config.class)
@@ -52,6 +53,9 @@ class ConnectionsApplicationTests {
 	private static final Duration WAIT = Duration.ofSeconds(30);
 
 	private static final FakeServer SERVER = new FakeServer();
+
+	/** A server that goes away for good. */
+	private static final FakeServer GONE = new FakeServer();
 
 	private static final Path PIDS = temporary().resolve("pids");
 
@@ -76,6 +80,9 @@ class ConnectionsApplicationTests {
 		registry.add("bestnode.servers[1].id", () -> "two");
 		registry.add("bestnode.servers[1].name", () -> "box-3");
 		registry.add("bestnode.servers[1].url", () -> SERVER.url().toString());
+		registry.add("bestnode.servers[2].id", () -> "gone");
+		registry.add("bestnode.servers[2].name", () -> "box-3");
+		registry.add("bestnode.servers[2].url", () -> GONE.url().toString());
 		registry.add("bestnode.server.url", () -> "ws://legacy.example:8080/ws/client");
 	}
 
@@ -88,6 +95,7 @@ class ConnectionsApplicationTests {
 	@AfterAll
 	static void stopServer() {
 		SERVER.close();
+		GONE.close();
 		FakeEngines.pids(PIDS).forEach(pid -> ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly));
 	}
 
@@ -185,6 +193,59 @@ class ConnectionsApplicationTests {
 		assertThat(connections.state().code()).isEqualTo(4001);
 		assertThat(connections.state().reason()).isEqualTo("unknown token");
 		assertThat(exit.code()).isEmpty();
+	}
+
+	@Test
+	void reconnectsAfterARestartOfTheServerWithoutKeepingTheEngine() {
+		connections.connect("one");
+		signIn();
+		UUID game = UUID.randomUUID();
+		SERVER.send(new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(600_000, 0), "other"));
+		SERVER.next(Ready.class, WAIT);
+		long seat = FakeEngines.pids(PIDS).getLast();
+		int before = SERVER.connections();
+
+		SERVER.refuse(1012, "service restart");
+
+		signIn();
+		assertThat(SERVER.connections()).isEqualTo(before + 1);
+		await().atMost(WAIT).until(() -> !alive(seat));
+		assertThat(connections.state().attempt()).isNull();
+		assertThat(exit.code()).isEmpty();
+	}
+
+	@Test
+	void aRefusalOrAReplacementAfterTheSignInEndsReconnecting() {
+		connections.connect("one");
+		signIn();
+		int before = SERVER.connections();
+
+		SERVER.refuse(4005, "replaced");
+
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.REFUSED);
+		assertThat(connections.state().code()).isEqualTo(4005);
+		assertThat(SERVER.connections()).isEqualTo(before);
+	}
+
+	@Test
+	void keepsTryingAServerThatIsGoneUntilTheUserDisconnects() {
+		connections.connect("gone");
+		GONE.next(Hello.class, WAIT);
+		GONE.send(new Hello(Version.current(), "bestnode-server", null, null));
+		GONE.next(Engines.class, WAIT);
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.CONNECTED);
+
+		GONE.close();
+		GONE.hangUp();
+
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.RECONNECTING
+				&& connections.state().attempt() != null && connections.state().attempt() >= 3);
+		assertThat(connections.state().reason()).isNotBlank();
+		assertThat(connections.state().active()).isTrue();
+
+		connections.disconnect(true);
+
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.OFFLINE);
 	}
 
 	private void signIn() {
