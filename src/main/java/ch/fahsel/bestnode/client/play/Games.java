@@ -287,6 +287,7 @@ public class Games {
 			.filter(text -> text.startsWith("info "))
 			.mapNotNull(text -> InfoParser.parse(text, assign.gameId(), assign.color(), expected.size(), true)
 				.orElse(null))
+			.filter(info -> inRange(info, assign))
 			.doOnNext(seating::keepPonderInfo)
 			.transform(lines -> throttled(lines, assign))
 			.cast(SeatMessage.class);
@@ -305,9 +306,13 @@ public class Games {
 	 * are dropped. Throttled per line, because engines write the lines of one depth right after each other.
 	 */
 	private Flux<Info> throttled(Flux<Info> infos, Assign assign) {
-		return infos.filter(info -> info.multiPv() == null || info.multiPv() >= 1 && info.multiPv() <= assign.lines())
+		return infos.filter(info -> inRange(info, assign))
 			.groupBy(info -> info.multiPv() == null ? 1 : info.multiPv())
 			.flatMap(line -> line.sample(properties.infoInterval()), MAX_MULTI_PV);
+	}
+
+	private static boolean inRange(Info info, Assign assign) {
+		return info.multiPv() == null || info.multiPv() >= 1 && info.multiPv() <= assign.lines();
 	}
 
 	private static Optional<List<UciMove>> moves(List<String> moves) {
