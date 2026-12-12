@@ -46,6 +46,16 @@ class PositionTests {
 		assertThat(position("4k3/8/8/8/8/8/3r4/4K3 w - - 0 1", "e1d2").outcome())
 			.contains(Outcome.draw("insufficient material"));
 		assertThat(position("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1").outcome()).contains(Outcome.draw("insufficient material"));
+		assertThat(position("3bk3/8/8/8/8/8/8/2B1K3 w - - 0 1").outcome()).as("bishops on dark squares, d8 and c1")
+			.contains(Outcome.draw("insufficient material"));
+	}
+
+	/** Mate is still possible with these, so FIDE plays on, unlike chesslib's own check. */
+	@Test
+	void minorPiecesThatCanStillMateAreNotADraw() {
+		assertThat(position("1n2k3/8/8/8/8/8/8/1N2K3 w - - 0 1").outcome()).as("knight against knight").isEmpty();
+		assertThat(position("1n2k3/8/8/8/8/8/8/2B1K3 w - - 0 1").outcome()).as("bishop against knight").isEmpty();
+		assertThat(position("2b1k3/8/8/8/8/8/8/2B1K3 w - - 0 1").outcome()).as("bishops on c8 and c1, both colours").isEmpty();
 	}
 
 	@Test

@@ -2,7 +2,9 @@ package ch.fahsel.bestnode.client.engine;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -58,7 +60,8 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 
 		public Engine {
 			arguments = List.copyOf(arguments);
-			options = Map.copyOf(options);
+			// in the order they were written, so that setoption goes out in that order
+			options = Collections.unmodifiableMap(new LinkedHashMap<>(options));
 		}
 	}
 

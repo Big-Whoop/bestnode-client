@@ -3,10 +3,13 @@ package ch.fahsel.bestnode.client.selfplay;
 import ch.fahsel.bestnode.client.engine.Fen;
 import ch.fahsel.bestnode.client.engine.UciMove;
 import com.github.bhlangonijr.chesslib.Board;
+import com.github.bhlangonijr.chesslib.PieceType;
+import com.github.bhlangonijr.chesslib.Square;
 import com.github.bhlangonijr.chesslib.Side;
 import com.github.bhlangonijr.chesslib.move.Move;
 import com.github.bhlangonijr.chesslib.move.MoveConversionException;
 import com.github.bhlangonijr.chesslib.move.MoveList;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -63,10 +66,36 @@ final class Position {
 		if (board.getHalfMoveCounter() >= 100) {
 			return Optional.of(Outcome.draw("50-move rule"));
 		}
-		if (board.isInsufficientMaterial()) {
+		if (insufficientMaterial()) {
 			return Optional.of(Outcome.draw("insufficient material"));
 		}
 		return Optional.empty();
+	}
+
+	/**
+	 * Whether neither side can mate by any series of legal moves, as FIDE counts it: no pawns, rooks or queens,
+	 * and at most one knight or bishop on the board, or only bishops, all on squares of one colour. chesslib's own
+	 * check also counts knight against knight as a draw, where a mate is possible.
+	 */
+	private boolean insufficientMaterial() {
+		List<Square> minors = new ArrayList<>();
+		for (Square square : Square.values()) {
+			if (square == Square.NONE) {
+				continue;
+			}
+			PieceType type = board.getPiece(square).getPieceType();
+			if (type == PieceType.PAWN || type == PieceType.ROOK || type == PieceType.QUEEN) {
+				return false;
+			}
+			if (type == PieceType.KNIGHT || type == PieceType.BISHOP) {
+				minors.add(square);
+			}
+		}
+		if (minors.size() <= 1) {
+			return true;
+		}
+		boolean onlyBishops = minors.stream().allMatch(square -> board.getPiece(square).getPieceType() == PieceType.BISHOP);
+		return onlyBishops && minors.stream().map(Square::isLightSquare).distinct().count() == 1;
 	}
 
 	/** The moves in Standard Algebraic Notation. */
