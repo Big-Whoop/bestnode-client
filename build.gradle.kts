@@ -34,7 +34,7 @@ repositories {
             if (providers.gradleProperty("bestnode.local-protocol").isPresent) {
                 mavenLocal()
             } else {
-                maven("http://truenas.lan.fahsel.ch:8081/repository/bestnode/") {
+                maven("http://truenas.lan.fahsel.ch:8081/repository/maven-public/") {
                     name = "BestNodeNexus"
                     isAllowInsecureProtocol = true
                 }
