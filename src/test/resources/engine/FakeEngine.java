@@ -22,6 +22,7 @@ import java.util.Random;
  * <li>{@code --no-readyok}: never answers {@code isready}</li>
  * <li>{@code --late-after <n>}: after n moves, thinks forever</li>
  * <li>{@code --slow <ms>}: takes this long for every move</li>
+ * <li>{@code --infos <n>}: writes n {@code info} lines, spread over the time {@code --slow} gives a move</li>
  * <li>{@code --illegal-after <n>}: after n moves, plays a1a1</li>
  * <li>{@code --exit-after <n>}: after n moves, exits instead of moving</li>
  * <li>{@code --ignore-quit}: stays after {@code quit} and the end of its input</li>
@@ -55,6 +56,7 @@ public class FakeEngine {
 		Random random = new Random(number(flags, "--seed", 1));
 		int lateAfter = number(flags, "--late-after", -1);
 		int slow = number(flags, "--slow", 0);
+		int infos = number(flags, "--infos", 0);
 		int illegalAfter = number(flags, "--illegal-after", -1);
 		int exitAfter = number(flags, "--exit-after", -1);
 		append(pidFile, Long.toString(ProcessHandle.current().pid()));
@@ -90,7 +92,15 @@ public class FakeEngine {
 				if (moves == exitAfter) {
 					System.exit(3);
 				}
-				if (slow > 0) {
+				if (infos > 0) {
+					for (int i = 1; i <= infos; i++) {
+						System.out.println("info depth " + i + " seldepth " + (i + 2) + " multipv 1 score cp " + (10 * i)
+								+ " nodes " + (1000 * i) + " nps 100000 time " + (slow * i / infos) + " pv e2e4 e7e5");
+						System.out.flush();
+						Thread.sleep(slow / infos);
+					}
+				}
+				else if (slow > 0) {
 					Thread.sleep(slow);
 				}
 				System.out.println("info depth 1 score cp 0 pv x");

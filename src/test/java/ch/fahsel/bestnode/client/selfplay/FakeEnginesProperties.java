@@ -4,12 +4,12 @@ import ch.fahsel.bestnode.client.engine.EngineProperties;
 import org.springframework.test.context.DynamicPropertyRegistry;
 
 /** Puts an engine into the properties of a test context. */
-final class FakeEnginesProperties {
+public final class FakeEnginesProperties {
 
 	private FakeEnginesProperties() {
 	}
 
-	static void register(DynamicPropertyRegistry registry, EngineProperties.Engine engine, String prefix) {
+	public static void register(DynamicPropertyRegistry registry, EngineProperties.Engine engine, String prefix) {
 		registry.add(prefix + ".name", engine::name);
 		registry.add(prefix + ".command", engine::command);
 		for (int i = 0; i < engine.arguments().size(); i++) {

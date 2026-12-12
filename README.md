@@ -10,8 +10,8 @@ The server, the web UI and the shared protocol live in
 
 ## Status
 
-F01: the client runs configured UCI engines and plays a self-play game between them. The connection to
-the server follows with F02. The feature plan is in the server repository, `docs/features/`.
+F02: the client connects to a BestNode server and plays the games it is assigned with one configured
+engine. Self-play (F01) still works without a server. Reconnects follow with F06. The feature plan is in the server repository, `docs/features/`.
 
 ## Build
 
@@ -55,6 +55,31 @@ bestnode:
 The client checks the options against what the engine reports, plays one game with a clock, writes it as
 PGN into `games/` and exits with 0, or with 1 when the game could not be played. Engine output is logged at
 DEBUG under `ch.fahsel.bestnode.client.process.output.<executable>`.
+
+## Playing for a server
+
+```yaml
+bestnode:
+  engines:
+    - name: stockfish
+      command: /usr/bin/stockfish
+  server:
+    url: ws://bestnode.example.org/ws/client
+    name: box-1               # enough on an open server
+    # token: ...              # when the server's configuration has one for this client
+```
+
+The client describes its engine (handshake, options, quit), connects, signs in and waits for games. For
+each seat it starts a new engine process, builds every UCI line from the typed fields of the server's
+messages, sends the engine's `info` at most every 100 ms and its `bestmove`, and quits the engine after
+the game. A client plays with one engine; with several configured, `bestnode.server.engine` names it, and
+several engines are played by starting several clients. When the connection ends, every engine is ended
+and the client exits with 1. Self-play and a server exclude each other.
+
+The protocol module comes from GitHub Packages, so a local build needs a GitHub token with
+`read:packages` as `gpr.user`/`gpr.key` in `~/.gradle/gradle.properties` (or `GITHUB_ACTOR`/`GITHUB_TOKEN`),
+or `-Pbestnode.local-protocol` after `./gradlew :bestnode-protocol:publishToMavenLocal` in the server
+repository.
 
 ## License
 

@@ -108,6 +108,16 @@ public final class Engine {
 		}).timeout(limit);
 	}
 
+	/** Every line the engine writes from now on, stripped; for {@code info} while it searches. Hot. */
+	public Flux<String> lines() {
+		return answers();
+	}
+
+	/** Sends {@code stop}: the engine ends its search and answers {@code bestmove}. */
+	public void stop() {
+		send("stop");
+	}
+
 	/** Sends {@code quit} and closes the engine's input. */
 	public void quit() {
 		send("quit");
