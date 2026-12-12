@@ -150,9 +150,12 @@ class GamesTests {
 		List<Info> infos = all.stream().filter(Info.class::isInstance).map(Info.class::cast).toList();
 		for (int line = 1; line <= 3; line++) {
 			int rank = line;
-			assertThat(infos).as("line %d", rank).filteredOn(info -> info.multiPv() == rank).hasSizeBetween(5, 12);
+			// the fake engine's last line before bestmove has no multipv, which means the first line
+			assertThat(infos).as("line %d", rank)
+				.filteredOn(info -> (info.multiPv() == null ? 1 : info.multiPv()) == rank)
+				.hasSizeBetween(5, 12);
 		}
-		assertThat(infos).allMatch(info -> info.multiPv() != null && info.multiPv() <= 3);
+		assertThat(infos).allMatch(info -> info.multiPv() == null || info.multiPv() <= 3);
 	}
 
 	@Test
@@ -265,6 +268,25 @@ class GamesTests {
 	}
 
 	@Test
+	void endsASeatThatNeedsAnOptionTheEngineLacks() {
+		play(FakeEngines.engine("fake", "--without", "MultiPV"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 2, false));
+		assertThat(next(End.class).reason()).contains("cannot search 2 lines");
+		server.tryEmitNext(tournamentAssign(OTHER, Color.WHITE, 1, true));
+		assertThat(next(Ready.class).gameId()).isEqualTo(OTHER);
+	}
+
+	@Test
+	void endsASeatThatShouldPonderWithoutAPonderOption() {
+		play(FakeEngines.engine("fake", "--without", "Ponder"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+
+		assertThat(next(End.class).reason()).contains("cannot ponder");
+	}
+
+	@Test
 	void refusesMoreLinesThanATournamentAllows() {
 		play(FakeEngines.engine("fake"));
 
@@ -288,7 +310,7 @@ class GamesTests {
 		assertThat(pondering.ply()).isEqualTo(2);
 		assertThat(FakeEngines.received(log)).containsSubsequence("go wtime 60000 btime 59000 winc 1000 binc 2000",
 				"position startpos moves " + first.move() + " " + first.ponder(),
-				"go ponder wtime 61000 btime 59000 winc 1000 binc 2000");
+				"go ponder wtime " + (61_000 - first.engineTimeMs()) + " btime 59000 winc 1000 binc 2000");
 
 		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(first.move(), first.ponder()), 60_500, 58_000, 1_000, 2_000));
 		BestMove second = next(BestMove.class);
@@ -323,8 +345,9 @@ class GamesTests {
 		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(first.move(), other), 59_000, 59_000, 0, 0));
 		BestMove second = next(BestMove.class);
 
-		assertThat(FakeEngines.received(log)).containsSubsequence("go ponder wtime 60000 btime 60000 winc 0 binc 0",
-				"stop", "position startpos moves " + first.move() + " " + other,
+		assertThat(FakeEngines.received(log)).containsSubsequence(
+				"go ponder wtime " + (60_000 - first.engineTimeMs()) + " btime 60000 winc 0 binc 0", "stop",
+				"position startpos moves " + first.move() + " " + other,
 				"go wtime 59000 btime 59000 winc 0 binc 0");
 		assertThat(FakeEngines.received(log)).doesNotContain("ponderhit");
 		assertThat(all).filteredOn(BestMove.class::isInstance).containsExactly(first, second);
@@ -356,13 +379,13 @@ class GamesTests {
 		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
 		next(Ready.class);
 		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
-		next(BestMove.class);
+		BestMove move = next(BestMove.class);
 		next(Info.class);
 		server.tryEmitNext(new End(GAME, Color.WHITE, null, Termination.ABORTED, "cancelled"));
 
 		await().atMost(WAIT).until(() -> FakeEngines.received(log).contains("quit"));
-		assertThat(FakeEngines.received(log)).containsSubsequence("go ponder wtime 60000 btime 60000 winc 0 binc 0",
-				"stop", "quit");
+		assertThat(FakeEngines.received(log)).containsSubsequence(
+				"go ponder wtime " + (60_000 - move.engineTimeMs()) + " btime 60000 winc 0 binc 0", "stop", "quit");
 		assertThat(all).filteredOn(BestMove.class::isInstance).hasSize(1);
 	}
 

@@ -29,6 +29,7 @@ import java.util.Random;
  * <li>{@code --ponder}: names a ponder move after {@code bestmove}; {@code go ponder} thinks, writing an
  * {@code info} line every 20 ms, until {@code ponderhit} (then searches as for {@code go}) or {@code stop} (then
  * answers at once)</li>
+ * <li>{@code --without <option>}: does not report this option</li>
  * <li>{@code --ignore-quit}: stays after {@code quit} and the end of its input</li>
  * <li>{@code --sleep}: only sleeps, as the child does</li>
  * </ul>
@@ -65,6 +66,8 @@ public class FakeEngine {
 		int exitAfter = number(flags, "--exit-after", -1);
 		boolean ponder = flags.contains("--ponder");
 		int multiPv = 1;
+		int withoutAt = flags.indexOf("--without");
+		String without = withoutAt < 0 ? null : flags.get(withoutAt + 1);
 		append(pidFile, Long.toString(ProcessHandle.current().pid()));
 		Path self = path(flags, "--child");
 		if (self != null) {
@@ -81,7 +84,9 @@ public class FakeEngine {
 				System.out.println("id name FakeEngine " + ProcessHandle.current().pid());
 				System.out.println("id author BestNode tests");
 				for (String option : OPTIONS) {
-					System.out.println(option);
+					if (without == null || !option.startsWith("option name " + without + " type")) {
+						System.out.println(option);
+					}
 				}
 				System.out.println("uciok");
 			}

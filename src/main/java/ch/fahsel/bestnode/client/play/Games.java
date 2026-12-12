@@ -9,6 +9,7 @@ import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.Fen;
 import ch.fahsel.bestnode.client.engine.UciCommands;
 import ch.fahsel.bestnode.client.engine.UciMove;
+import ch.fahsel.bestnode.client.engine.UciOption;
 import ch.fahsel.bestnode.protocol.Assign;
 import ch.fahsel.bestnode.protocol.BestMove;
 import ch.fahsel.bestnode.protocol.Color;
@@ -261,7 +262,7 @@ public class Games {
 
 	/**
 	 * Lets the engine think on the opponent's time, in the position after its move and the reply it expects,
-	 * with the clocks of the last {@code go} and its own increment added. Its {@code info} is sent, marked as
+	 * with the clocks of the last {@code go}, its own less the time it took and plus its increment. Its {@code info} is sent, marked as
 	 * pondering, until the server's next message arrives; that message decides between {@code ponderhit} and
 	 * {@code stop}.
 	 */
@@ -275,8 +276,12 @@ public class Games {
 		List<UciMove> expected = List.copyOf(line);
 		boolean white = assign.color() == Color.WHITE;
 		String position = UciCommands.position(seating.start(), expected);
-		String goPonder = UciCommands.goPonder(Duration.ofMillis(go.whiteMs() + (white ? go.whiteIncrementMs() : 0)),
-				Duration.ofMillis(go.blackMs() + (white ? 0 : go.blackIncrementMs())),
+		// The mover's clock as the server will show it, near enough: the last go's time, less the time the move
+		// took, plus the increment.
+		long took = move.took().toMillis();
+		String goPonder = UciCommands.goPonder(
+				Duration.ofMillis(white ? go.whiteMs() - took + go.whiteIncrementMs() : go.whiteMs()),
+				Duration.ofMillis(white ? go.blackMs() : go.blackMs() - took + go.blackIncrementMs()),
 				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
 		Flux<SeatMessage> infos = engine.lines()
 			.filter(text -> text.startsWith("info "))
@@ -329,8 +334,22 @@ public class Games {
 		return engines.engine(engineName).map(EngineProperties.Engine::options).orElse(Map.of());
 	}
 
-	/** The configured options, with {@code MultiPV} and {@code Ponder} from the assign when the engine has them. */
+	/**
+	 * The configured options, with {@code MultiPV} and {@code Ponder} from the assign when the engine has them.
+	 * Fails with an {@link EngineException} when the assign needs an option the engine lacks, which the server
+	 * should have checked already.
+	 */
 	private Map<String, String> options(String engineName, EngineInfo info, Assign assign) {
+		boolean multiPv = info.option("MultiPV")
+			.filter(option -> option instanceof UciOption.Spin spin && spin.max() >= assign.lines())
+			.isPresent();
+		if (assign.lines() > 1 && !multiPv) {
+			throw new EngineException(engineName + " cannot search " + assign.lines() + " lines: it has no MultiPV "
+					+ "option up to " + assign.lines());
+		}
+		if (assign.pondering() && info.option("Ponder").filter(UciOption.Check.class::isInstance).isEmpty()) {
+			throw new EngineException(engineName + " cannot ponder: it has no Ponder option");
+		}
 		Map<String, String> options = new LinkedHashMap<>(options(engineName));
 		setting(info, options, "MultiPV", Integer.toString(assign.lines()));
 		setting(info, options, "Ponder", Boolean.toString(assign.pondering()));
