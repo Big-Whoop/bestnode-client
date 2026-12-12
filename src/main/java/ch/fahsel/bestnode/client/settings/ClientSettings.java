@@ -1,0 +1,84 @@
+package ch.fahsel.bestnode.client.settings;
+
+import ch.fahsel.bestnode.client.engine.EngineProperties;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.UnaryOperator;
+
+/**
+ * What the web UI edits, checked with the rules of startup: the engines, the limits and the servers.
+ *
+ * @param engines the engines, in configuration order
+ * @param limits the limits of F09
+ * @param servers the servers
+ */
+public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
+		List<ServersProperties.Server> servers) {
+
+	/** @throws IllegalArgumentException naming the property that breaks a rule */
+	public ClientSettings {
+		engines = EngineProperties.checked(engines);
+		servers = new ServersProperties(servers).servers();
+	}
+
+	public Optional<EngineProperties.Engine> engine(String name) {
+		return engines.stream().filter(engine -> engine.name().equals(name)).findFirst();
+	}
+
+	public Optional<ServersProperties.Server> server(String id) {
+		return servers.stream().filter(server -> server.id().equals(id)).findFirst();
+	}
+
+	/** With the engine added at the end. */
+	public ClientSettings withEngine(EngineProperties.Engine engine) {
+		if (engine(engine.name()).isPresent()) {
+			throw new SettingsConflictException("an engine named " + engine.name() + " exists");
+		}
+		List<EngineProperties.Engine> changed = new ArrayList<>(engines);
+		changed.add(engine);
+		return new ClientSettings(changed, limits, servers);
+	}
+
+	/** With the engine of this name changed in place. */
+	public ClientSettings withEngine(String name, UnaryOperator<EngineProperties.Engine> change) {
+		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+		return new ClientSettings(engines.stream().map(engine -> engine.name().equals(name) ? change.apply(engine) : engine)
+			.toList(), limits, servers);
+	}
+
+	public ClientSettings withoutEngine(String name) {
+		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+		return new ClientSettings(engines.stream().filter(engine -> !engine.name().equals(name)).toList(), limits,
+				servers);
+	}
+
+	/** With the server added at the end. */
+	public ClientSettings withServer(ServersProperties.Server server) {
+		if (server.id() != null && server(server.id()).isPresent()) {
+			throw new SettingsConflictException("a server with the id " + server.id() + " exists");
+		}
+		List<ServersProperties.Server> changed = new ArrayList<>(servers);
+		changed.add(server);
+		return new ClientSettings(engines, limits, changed);
+	}
+
+	/** With the server of this id replaced. */
+	public ClientSettings withServer(String id, ServersProperties.Server server) {
+		server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+		if (!id.equals(server.id()) && server(server.id()).isPresent()) {
+			throw new SettingsConflictException("a server with the id " + server.id() + " exists");
+		}
+		return new ClientSettings(engines, limits,
+				servers.stream().map(existing -> existing.id().equals(id) ? server : existing).toList());
+	}
+
+	public ClientSettings withoutServer(String id) {
+		server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+		return new ClientSettings(engines, limits, servers.stream().filter(server -> !server.id().equals(id)).toList());
+	}
+
+	public ClientSettings withLimits(LimitsProperties changed) {
+		return new ClientSettings(engines, changed, servers);
+	}
+}

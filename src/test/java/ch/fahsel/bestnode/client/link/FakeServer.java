@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.netty.DisposableServer;
@@ -23,13 +24,15 @@ final class FakeServer implements AutoCloseable {
 
 	private final DisposableServer server;
 
+	private final AtomicInteger connections = new AtomicInteger();
+
 	FakeServer() {
 		server = HttpServer.create()
 			.host("127.0.0.1")
 			.port(0)
 			.route(routes -> routes.ws("/ws/client",
-					(in, out) -> Mono.firstWithSignal(out.sendString(outgoing.asFlux()).then(),
-							in.receive().asString().doOnNext(text -> received.add(json.readValue(text, Message.class))).then())))
+					(in, out) -> Mono.fromRunnable(connections::incrementAndGet).then(Mono.firstWithSignal(out.sendString(outgoing.asFlux()).then(),
+							in.receive().asString().doOnNext(text -> received.add(json.readValue(text, Message.class))).then()))))
 			.bindNow();
 	}
 
@@ -39,6 +42,11 @@ final class FakeServer implements AutoCloseable {
 
 	void send(Message message) {
 		outgoing.tryEmitNext(json.writeValueAsString(message));
+	}
+
+	/** How many connections the client opened. */
+	int connections() {
+		return connections.get();
 	}
 
 	/** Ends the connection from the server's side. */

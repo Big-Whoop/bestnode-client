@@ -3,6 +3,7 @@ spring-boot = "4.2.0"
 archunit = "1.5.1"
 chesslib = "1.3.7"
 bestnode-protocol = "0.4.0"
+node-gradle = "7.1.0"
 
 [libraries]
 bestnode-protocol = { module = "ch.fahsel.bestnode:bestnode-protocol", version.ref = "bestnode-protocol" }
@@ -11,3 +12,4 @@ archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
+node-gradle = { id = "com.github.node-gradle.node", version.ref = "node-gradle" }

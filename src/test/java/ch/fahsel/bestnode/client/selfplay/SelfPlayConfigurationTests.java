@@ -2,6 +2,7 @@ package ch.fahsel.bestnode.client.selfplay;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.fahsel.bestnode.client.engine.EngineCatalog;
 import ch.fahsel.bestnode.client.engine.EngineLauncher;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.process.ProcessRunner;
@@ -85,6 +86,11 @@ class SelfPlayConfigurationTests {
 	@EnableConfigurationProperties({ EngineProperties.class, SelfPlayProperties.class })
 	@Import({ SelfPlayConfiguration.class, EngineLauncher.class })
 	static class Beans {
+
+		@Bean
+		EngineCatalog engineCatalog(EngineProperties engines) {
+			return () -> engines;
+		}
 
 		@Bean(destroyMethod = "close")
 		ProcessRunner processRunner() {

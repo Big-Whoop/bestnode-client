@@ -1,0 +1,92 @@
+package ch.fahsel.bestnode.client.settings;
+
+import ch.fahsel.bestnode.client.engine.EngineProperties;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import tools.jackson.dataformat.yaml.YAMLMapper;
+import tools.jackson.dataformat.yaml.YAMLWriteFeature;
+
+/**
+ * Writes the settings as YAML in the client's own property format, so that the client reads the file at startup
+ * like any configuration file and a person can still edit it.
+ */
+final class SettingsYaml {
+
+	/** Option names Spring binds as written; any other name goes in brackets, {@code "[Skill Level]"}. */
+	private static final Pattern PLAIN_KEY = Pattern.compile("[A-Za-z0-9-]+");
+
+	private static final Pattern WHOLE_NUMBER = Pattern.compile("-?[0-9]{1,18}");
+
+	private static final YAMLMapper YAML = YAMLMapper.builder()
+		.disable(YAMLWriteFeature.WRITE_DOC_START_MARKER)
+		.enable(YAMLWriteFeature.MINIMIZE_QUOTES)
+		.build();
+
+	private SettingsYaml() {
+	}
+
+	static String write(ClientSettings settings) {
+		Map<String, Object> bestnode = new LinkedHashMap<>();
+		bestnode.put("engines", settings.engines().stream().map(SettingsYaml::engine).toList());
+		Map<String, Object> limits = new LinkedHashMap<>();
+		if (settings.limits().announced() != null) {
+			limits.put("announced", settings.limits().announced());
+		}
+		limits.put("loaded", settings.limits().loaded());
+		limits.put("busy", settings.limits().busy());
+		bestnode.put("limits", limits);
+		bestnode.put("servers", settings.servers().stream().map(SettingsYaml::server).toList());
+		return "# Written by the BestNode client's web UI. It may be edited by hand while the client is not running;\n"
+				+ "# comments are not kept.\n" + YAML.writeValueAsString(Map.of("bestnode", bestnode));
+	}
+
+	private static Map<String, Object> engine(EngineProperties.Engine engine) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		map.put("name", engine.name());
+		map.put("enabled", engine.enabled());
+		map.put("command", engine.command());
+		map.put("arguments", engine.arguments());
+		if (engine.workingDirectory() != null) {
+			map.put("working-directory", engine.workingDirectory().toString());
+		}
+		Map<String, Object> options = new LinkedHashMap<>();
+		engine.options().forEach((name, value) -> options.put(key(name), value(value)));
+		map.put("options", options);
+		return map;
+	}
+
+	private static Map<String, Object> server(ServersProperties.Server server) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		map.put("id", server.id());
+		map.put("url", server.url().toString());
+		if (server.name() != null) {
+			map.put("name", server.name());
+		}
+		if (server.token() != null) {
+			map.put("token", server.token());
+		}
+		map.put("connect-timeout", duration(server.connectTimeout()));
+		return map;
+	}
+
+	static String key(String optionName) {
+		return PLAIN_KEY.matcher(optionName).matches() ? optionName : "[" + optionName + "]";
+	}
+
+	private static Object value(String value) {
+		if (WHOLE_NUMBER.matcher(value).matches()) {
+			return Long.parseLong(value);
+		}
+		if (value.equals("true") || value.equals("false")) {
+			return Boolean.parseBoolean(value);
+		}
+		return value;
+	}
+
+	private static String duration(Duration duration) {
+		return duration.toMillis() % 1000 == 0 ? duration.toSeconds() + "s" : duration.toMillis() + "ms";
+	}
+}

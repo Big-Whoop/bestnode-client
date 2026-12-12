@@ -33,7 +33,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /** A connection lost while an engine searches ends that engine with its children, and the client exits with 1. */
-@SpringBootTest(properties = { "bestnode.server.name=box-2", "bestnode.uci.quit-timeout=3s" })
+@SpringBootTest(properties = "bestnode.uci.quit-timeout=3s")
 @Import(RecordingExit.Config.class)
 @DirtiesContext
 class ServerLinkHangUpApplicationTests {
@@ -47,11 +47,17 @@ class ServerLinkHangUpApplicationTests {
 	@Autowired
 	private RecordingExit exit;
 
+	@Autowired
+	private Connections connections;
+
 	@DynamicPropertySource
 	static void server(DynamicPropertyRegistry registry) {
 		FakeEnginesProperties.register(registry, FakeEngines.engine("fake", "--pid-file", PIDS.toString(), "--child",
 				FakeEngines.source().toString(), "--slow", "120000", "--infos", "1200"), "bestnode.engines[0]");
-		registry.add("bestnode.server.url", () -> SERVER.url().toString());
+		// a list is bound from one property source: the whole server goes here
+		registry.add("bestnode.servers[0].id", () -> "test");
+		registry.add("bestnode.servers[0].name", () -> "box-2");
+		registry.add("bestnode.servers[0].url", () -> SERVER.url().toString());
 	}
 
 	/**
@@ -65,7 +71,8 @@ class ServerLinkHangUpApplicationTests {
 	}
 
 	@Test
-	void endsTheSearchingEngineWithItsChildrenAndExitsWithOne() {
+	void endsTheSearchingEngineWithItsChildrenAndStaysOffline() {
+		connections.connect("test");
 		SERVER.next(Hello.class, WAIT);
 		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
 		SERVER.next(Engines.class, WAIT);
@@ -81,8 +88,8 @@ class ServerLinkHangUpApplicationTests {
 
 		SERVER.hangUp();
 
-		await().atMost(WAIT).until(() -> exit.code().isPresent());
-		assertThat(exit.code()).contains(1);
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.LOST);
+		assertThat(exit.code()).isEmpty();
 		List<Long> seat = pids.subList(2, 4);
 		await().atMost(WAIT)
 			.untilAsserted(() -> assertThat(seat).as("alive").noneMatch(ServerLinkHangUpApplicationTests::alive));

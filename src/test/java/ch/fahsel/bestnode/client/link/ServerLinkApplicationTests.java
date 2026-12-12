@@ -38,10 +38,10 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * The client against a server the test plays: hello, the engine's description, pongs, one seat played, and an
- * exit with 1 when the server hangs up.
+ * The client against a server the test plays: offline until it is told to connect, then hello, the engine's
+ * description, pongs, one seat played, and the connection lost, without an exit, when the server hangs up.
  */
-@SpringBootTest(properties = { "bestnode.server.name=box-1", "bestnode.uci.quit-timeout=3s" })
+@SpringBootTest(properties = "bestnode.uci.quit-timeout=3s")
 @Import(RecordingExit.Config.class)
 @DirtiesContext
 class ServerLinkApplicationTests {
@@ -55,11 +55,17 @@ class ServerLinkApplicationTests {
 	@Autowired
 	private RecordingExit exit;
 
+	@Autowired
+	private Connections connections;
+
 	@DynamicPropertySource
 	static void server(DynamicPropertyRegistry registry) {
 		FakeEnginesProperties.register(registry, FakeEngines.engine("fake", "--log", LOG.toString()),
 				"bestnode.engines[0]");
-		registry.add("bestnode.server.url", () -> SERVER.url().toString());
+		// a list is bound from one property source: the whole server goes here
+		registry.add("bestnode.servers[0].id", () -> "test");
+		registry.add("bestnode.servers[0].name", () -> "box-1");
+		registry.add("bestnode.servers[0].url", () -> SERVER.url().toString());
 	}
 
 	@AfterAll
@@ -69,6 +75,9 @@ class ServerLinkApplicationTests {
 
 	@Test
 	void signsInDescribesItsEngineAndPlaysWhatItIsAssigned() {
+		await().during(Duration.ofSeconds(1)).atMost(WAIT).until(() -> SERVER.connections() == 0);
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.OFFLINE);
+		connections.connect("test");
 		Hello hello = SERVER.next(Hello.class, WAIT);
 		assertThat(hello.name()).isEqualTo("box-1");
 		assertThat(hello.token()).isNull();
@@ -95,9 +104,11 @@ class ServerLinkApplicationTests {
 		await().atMost(WAIT).until(() -> FakeEngines.received(LOG).contains("quit"));
 		assertThat(exit.code()).isEmpty();
 
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
+
 		SERVER.hangUp();
-		await().atMost(WAIT).until(() -> exit.code().isPresent());
-		assertThat(exit.code()).contains(1);
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.LOST);
+		assertThat(exit.code()).isEmpty();
 	}
 
 	private static Path temporary() {

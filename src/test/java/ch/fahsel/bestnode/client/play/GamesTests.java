@@ -414,7 +414,7 @@ class GamesTests {
 
 	private Games games(EngineProperties.Engine engine) {
 		var engines = new EngineProperties(List.of(engine), FakeEngines.LIMITS);
-		return new Games(new EngineLauncher(runner, engines), engines, new PlayProperties(Duration.ofMillis(100)));
+		return new Games(new EngineLauncher(runner, () -> engines), engines, new PlayProperties(Duration.ofMillis(100)));
 	}
 
 	private static Assign assign(Color color, String fen) {
