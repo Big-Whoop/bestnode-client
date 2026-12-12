@@ -8,7 +8,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 class ProcessConfiguration {
 
-	@Bean
+	/** Closed with the context, which disposes its virtual-thread scheduler. */
+	@Bean(destroyMethod = "close")
 	ProcessRunner processRunner(ProcessProperties properties) {
 		return new ReactiveProcessRunner(new WithheldEnvironment(properties.withheldEnvironment()));
 	}

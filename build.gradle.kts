@@ -17,11 +17,21 @@ java {
 
 repositories {
     mavenCentral()
+    // chesslib is published on JitPack only (ADR 0007 of the server); nothing else may come from there
+    exclusiveContent {
+        forRepository {
+            maven("https://jitpack.io")
+        }
+        filter {
+            includeGroup("com.github.bhlangonijr")
+        }
+    }
 }
 
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
     implementation("org.springframework.boot:spring-boot-starter-webflux")
+    implementation(libs.chesslib)
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("io.projectreactor:reactor-test")

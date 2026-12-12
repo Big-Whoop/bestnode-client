@@ -1,5 +1,8 @@
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 /**
  * A stand-in process for the tests of ReactiveProcess, started with the single-file source
@@ -42,6 +45,18 @@ public class Helper {
 				System.out.println("self " + ProcessHandle.current().pid());
 				System.out.println("child " + child.pid());
 				Thread.sleep(600_000);
+			}
+			case "spawner" -> {
+				// a child every 100 ms, each one's pid appended to the file, until the spawner is ended
+				String java = ProcessHandle.current().info().command().orElseThrow();
+				Path file = Path.of(args[2]);
+				while (true) {
+					Process child = new ProcessBuilder(java, args[1], "sleep").start();
+					Files.writeString(file, child.pid() + System.lineSeparator(), StandardOpenOption.CREATE,
+							StandardOpenOption.APPEND);
+					System.out.println("child " + child.pid());
+					Thread.sleep(100);
+				}
 			}
 			case "env" -> {
 				for (int i = 1; i < args.length; i++) {

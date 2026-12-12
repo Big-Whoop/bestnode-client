@@ -18,7 +18,8 @@ import java.util.Set;
  * @param environment variables added to the inherited environment
  * @param workingDirectory where the process runs, {@code null} for the client's own
  * @param charset how the process writes its output; Windows console tools use the OEM code page
- * @param timeout how long the process may run before it is ended
+ * @param timeout how long the process may run before it is ended, {@code null} for no limit: an engine runs as
+ *        long as its games, and the UCI layer limits each answer instead
  * @param input lines sent to stdin by {@link ProcessRunner#run} before stdin is closed
  * @param secrets values that never appear in a log or an output tail
  */
@@ -32,7 +33,6 @@ public record ProcessRequest(List<String> command, Map<String, String> environme
 		command = List.copyOf(command);
 		environment = Map.copyOf(environment);
 		Objects.requireNonNull(charset, "charset");
-		Objects.requireNonNull(timeout, "timeout");
 		input = List.copyOf(input);
 		secrets = Set.copyOf(secrets);
 	}
@@ -59,6 +59,11 @@ public record ProcessRequest(List<String> command, Map<String, String> environme
 
 	public ProcessRequest withTimeout(Duration changed) {
 		return new ProcessRequest(command, environment, workingDirectory, charset, changed, input, secrets);
+	}
+
+	/** A request for a process that runs until it exits or is cancelled. */
+	public ProcessRequest withoutTimeout() {
+		return new ProcessRequest(command, environment, workingDirectory, charset, null, input, secrets);
 	}
 
 	public ProcessRequest withInput(String... lines) {

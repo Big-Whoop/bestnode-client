@@ -8,3 +8,4 @@ so they never collide with the server's.
 | ADR | Title | Status |
 |---|---|---|
 | [1001](1001-process-executor-from-pius.md) | The process executor comes from PIUS | accepted |
+| [1002](1002-local-machine-wrapper.md) | Files and the host name go through `LocalMachine` | accepted |

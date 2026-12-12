@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -12,6 +13,7 @@ import ch.fahsel.bestnode.client.process.ProcessTimeoutException;
 import ch.fahsel.bestnode.client.process.ProcessResult;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
@@ -22,6 +24,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -36,6 +39,11 @@ class ReactiveProcessTests {
 	private static final Duration WAIT = Duration.ofSeconds(60);
 
 	private final ReactiveProcessRunner runner = new ReactiveProcessRunner();
+
+	@AfterEach
+	void closeRunner() {
+		runner.close();
+	}
 
 	@Test
 	void runReturnsTheExitCodeAndTheOutputTail() {
@@ -212,6 +220,85 @@ class ReactiveProcessTests {
 			Schedulers.resetFactory();
 			timers.dispose();
 			logger.detachAppender(logged);
+		}
+	}
+
+	/** An engine runs as long as its games: a process without a timeout runs until it exits, or is cancelled. */
+	@Test
+	void aProcessWithoutATimeoutRunsUntilItExitsOrIsCancelled() {
+		assertThat(helper("exit", "4").withoutTimeout().timeout()).isNull();
+		assertThat(runner.run(helper("exit", "4").withoutTimeout()).block(WAIT).exitCode()).isEqualTo(4);
+
+		ReactiveProcess process = runner.start(helper("sleep").withoutTimeout());
+		assertThat(process.output().take(1).collectList().block(WAIT)).containsExactly("sleeping");
+		var exit = process.exit();
+		assertThatThrownBy(() -> exit.block(WAIT)).isInstanceOf(CancellationException.class);
+	}
+
+	/** The conversation goes to the executable's logger at DEBUG: what it wrote as it is, what it got with "> ". */
+	@Test
+	void logsTheConversationAtDebug() {
+		Logger logger = (Logger) LoggerFactory.getLogger("ch.fahsel.bestnode.client.process.output.java");
+		ListAppender<ILoggingEvent> logged = new ListAppender<>();
+		logged.start();
+		logger.addAppender(logged);
+		Level level = logger.getLevel();
+		logger.setLevel(Level.DEBUG);
+		try {
+			ReactiveProcess process = runner.start(helper("echo"));
+			process.send("a");
+			process.send("quit");
+			process.output().blockLast(WAIT);
+
+			assertThat(logged.list).allMatch(event -> event.getLevel() == Level.DEBUG)
+				.extracting(ILoggingEvent::getFormattedMessage)
+				.contains("ready", "> a", "got: a", "> quit");
+		}
+		finally {
+			logger.setLevel(level);
+			logger.detachAppender(logged);
+		}
+	}
+
+	/** Children the process starts while it is being ended are ended too. */
+	@Test
+	void endingAProcessAlsoEndsTheChildrenItStartsMeanwhile() throws IOException {
+		Path pids = Files.createTempFile("bestnode-spawner", ".pids");
+		try {
+			ReactiveProcess process = runner.start(helper("spawner", helperSource().toString(), pids.toString()));
+
+			process.output().take(3).blockLast(WAIT);
+
+			// the spawner is gone once the exit is told; what it started up to then is in the file
+			var exit = process.exit();
+			assertThatThrownBy(() -> exit.block(WAIT)).isInstanceOf(CancellationException.class);
+			List<Long> children = Files.readAllLines(pids).stream().filter(line -> !line.isBlank()).map(Long::parseLong).toList();
+			assertThat(children).hasSizeGreaterThanOrEqualTo(3);
+			await().atMost(WAIT).untilAsserted(() -> assertThat(children).allSatisfy(pid ->
+					assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive)).isIn(Optional.empty(), Optional.of(false))));
+		}
+		finally {
+			Files.readAllLines(pids).stream().filter(line -> !line.isBlank())
+				.forEach(pid -> ProcessHandle.of(Long.parseLong(pid)).ifPresent(ProcessHandle::destroyForcibly));
+			Files.delete(pids);
+		}
+	}
+
+	/** Closing the runner, as Spring does when the context closes, disposes the scheduler it made, not one handed in. */
+	@Test
+	void closingTheRunnerDisposesItsOwnScheduler() {
+		ReactiveProcessRunner own = new ReactiveProcessRunner();
+		Scheduler handedIn = Schedulers.newSingle("handed-in");
+		ReactiveProcessRunner borrowing = new ReactiveProcessRunner(handedIn, WithheldEnvironment.NONE);
+		try {
+			own.close();
+			borrowing.close();
+
+			assertThat(own.isClosed()).isTrue();
+			assertThat(borrowing.isClosed()).isFalse();
+		}
+		finally {
+			handedIn.dispose();
 		}
 	}
 
