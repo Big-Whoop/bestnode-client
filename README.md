@@ -73,7 +73,9 @@ The client describes its engine (handshake, options, quit), connects, signs in a
 each seat it starts a new engine process, builds every UCI line from the typed fields of the server's
 messages, sends the engine's `info` at most every 100 ms and its `bestmove`, and quits the engine after
 the game. A client plays with one engine; with several configured, `bestnode.server.engine` names it, and
-several engines are played by starting several clients. When the connection ends, every engine is ended
+several engines are played by starting several clients. A tournament's MultiPV and Ponder setting are set
+as the engine's `MultiPV` and `Ponder` options when it has them, and with Ponder on the engine thinks on the
+opponent's time (`go ponder`, then `ponderhit` or `stop`). When the connection ends, every engine is ended
 and the client exits with 1. Self-play and a server exclude each other.
 
 The protocol module comes from GitHub Packages, so a local build needs a GitHub token with

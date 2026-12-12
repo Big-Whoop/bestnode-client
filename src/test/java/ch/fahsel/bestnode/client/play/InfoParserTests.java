@@ -25,6 +25,16 @@ class InfoParserTests {
 	}
 
 	@Test
+	void marksOutputWhilePondering() {
+		Info info = InfoParser.parse("info depth 3 score cp 12 pv g1f3", GAME, Color.WHITE, 2, true).orElseThrow();
+
+		assertThat(info.pondering()).isTrue();
+		assertThat(info.ply()).isEqualTo(2);
+		assertThat(InfoParser.parse("info depth 3 score cp 12 pv g1f3", GAME, Color.WHITE, 2).orElseThrow().ponder())
+			.isNull();
+	}
+
+	@Test
 	void readsMateAndStopsThePvAtTheFirstTokenThatIsNotAMove() {
 		Info info = InfoParser.parse("info depth 5 score mate -3 lowerbound pv e2e4 quit e7e5", GAME, Color.WHITE, 0)
 			.orElseThrow();

@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client.play;
 import ch.fahsel.bestnode.client.engine.Engine;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineExitedException;
+import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineLauncher;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.Fen;
@@ -19,6 +20,7 @@ import ch.fahsel.bestnode.protocol.SeatMessage;
 import ch.fahsel.bestnode.protocol.Stop;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -36,8 +39,10 @@ import reactor.core.publisher.Sinks;
 /**
  * Plays the seats the server assigns: a new engine process per seat, {@code ready} after its handshake,
  * {@code position} and {@code go} from the typed fields of {@code go}, throttled {@code info}, {@code bestmove}
- * with the time the engine took, and {@code quit} after {@code end}. A seat whose engine fails answers
- * {@code end}. Cancelling ends every engine process.
+ * with the time the engine took, and {@code quit} after {@code end}. {@code MultiPV} and {@code Ponder} are set
+ * from the assign when the engine has them; with pondering, the engine thinks on the opponent's time after a
+ * {@code bestmove} with a ponder move. A seat whose engine fails answers {@code end}. Cancelling ends every engine
+ * process.
  */
 @Component
 public class Games {
@@ -46,6 +51,9 @@ public class Games {
 
 	/** Added to the side's time and the grace before the client gives up waiting for {@code bestmove}. */
 	private static final Duration PATIENCE = Duration.ofSeconds(5);
+
+	/** The most lines a tournament may ask for. */
+	static final int MAX_MULTI_PV = 8;
 
 	private final EngineLauncher launcher;
 
@@ -97,6 +105,10 @@ public class Games {
 		if (!engineName.equals(assign.engine())) {
 			return Flux.just(end(assign, "this client plays " + engineName + ", not " + assign.engine()));
 		}
+		if (assign.lines() < 1 || assign.lines() > MAX_MULTI_PV) {
+			return Flux.just(end(assign, "the assign asks for " + assign.lines() + " lines, 1 to " + MAX_MULTI_PV
+					+ " are possible"));
+		}
 		Fen start;
 		try {
 			start = new Fen(String.valueOf(assign.startFen()));
@@ -104,15 +116,20 @@ public class Games {
 		catch (IllegalArgumentException ex) {
 			return Flux.just(end(assign, "the start position is not a FEN"));
 		}
-		LOG.info("Game {}: {} plays {} against {}", assign.gameId(), engineName, assign.color().name().toLowerCase(),
-				assign.opponent());
+		LOG.info("Game {}{}: {} plays {} against {}{}", assign.gameId(),
+				assign.tournament() == null ? "" : " (" + assign.tournament() + ", round " + assign.round() + ")",
+				engineName, assign.color().name().toLowerCase(), assign.opponent(),
+				assign.pondering() ? ", pondering" : "");
 		return Flux.defer(() -> {
 			Engine engine = launcher.launch(engineName);
+			Seating seating = new Seating(engine, assign, start);
 			AtomicBoolean ended = new AtomicBoolean();
 			AtomicLong searches = new AtomicLong();
+			AtomicLong arrivals = new AtomicLong();
 			Sinks.Many<Long> stopped = Sinks.many().replay().latest();
+			Sinks.Many<Long> arrived = Sinks.many().replay().latest();
 			Sinks.Empty<Void> done = Sinks.empty();
-			Flux<SeatMessage> conversation = engine.start(options(engineName))
+			Flux<SeatMessage> conversation = engine.start(info -> options(engineName, info, assign))
 				.then(engine.newGame())
 				.thenMany(Flux.concat(Mono.just(new Ready(assign.gameId(), assign.color())),
 						messages.map(message -> {
@@ -127,14 +144,17 @@ public class Games {
 								default -> {
 								}
 							}
-							return new Received(message, searches.get());
+							long arrival = arrivals.incrementAndGet();
+							arrived.tryEmitNext(arrival);
+							return new Received(message, searches.get(), arrival);
 						})
 							.takeUntil(received -> received.message() instanceof End)
 							// The server's messages are read as they arrive, while a search runs: a stop must not
-							// wait for the search it stops.
+							// wait for the search it stops, and pondering ends when the next message arrives.
 							.onBackpressureBuffer()
-							.concatMap(received -> handle(engine, assign, start, received.message(),
-									stopped.asFlux().filter(search -> search == received.search())))))
+							.concatMap(received -> handle(seating, received.message(),
+									stopped.asFlux().filter(search -> search == received.search()),
+									arrived.asFlux().filter(arrival -> arrival > received.arrival()).next().then()))))
 				.onErrorResume(error -> Flux.just(end(assign, failure(engine, error))))
 				.doFinally(signal -> done.tryEmitEmpty());
 			Mono<SeatMessage> exited = engine.run()
@@ -145,16 +165,22 @@ public class Games {
 		});
 	}
 
-	private Flux<SeatMessage> handle(Engine engine, Assign assign, Fen start, SeatMessage message,
-			Flux<Long> stops) {
+	private Flux<SeatMessage> handle(Seating seating, SeatMessage message, Flux<Long> stops, Mono<Void> next) {
+		Assign assign = seating.assign();
+		Engine engine = seating.engine();
 		return switch (message) {
-			case Go go -> go(engine, assign, start, go, stops);
+			case Go go -> go(seating, go, stops, next);
 			case End end -> {
 				LOG.info("Game {}: {} ({}, {})", assign.gameId(), end.result() == null ? "not counted" : end.result().pgn(),
 						end.termination() == null ? "" : end.termination().pgn(), end.reason());
+				if (seating.pondering().getAndSet(null) != null) {
+					engine.stop();
+				}
 				yield quit(engine).thenMany(Flux.empty());
 			}
-			case Stop stop -> Flux.empty();
+			case Stop stop -> seating.pondering().getAndSet(null) != null
+					? engine.stopPondering().thenMany(Flux.empty())
+					: Flux.empty();
 			default -> {
 				LOG.warn("Game {}: ignoring {}", assign.gameId(), message);
 				yield Flux.empty();
@@ -162,37 +188,51 @@ public class Games {
 		};
 	}
 
-	private Flux<SeatMessage> go(Engine engine, Assign assign, Fen start, Go go, Flux<Long> stops) {
-		List<UciMove> moves = new ArrayList<>();
-		for (String move : go.moves()) {
-			Optional<UciMove> parsed = move == null ? Optional.empty() : UciMove.parse(move);
-			if (parsed.isEmpty()) {
-				return Flux.just(end(assign, "the server sent a move that is not UCI notation"));
-			}
-			moves.add(parsed.get());
+	private Flux<SeatMessage> go(Seating seating, Go go, Flux<Long> stops, Mono<Void> next) {
+		Assign assign = seating.assign();
+		Engine engine = seating.engine();
+		Optional<List<UciMove>> parsed = moves(go.moves());
+		if (parsed.isEmpty()) {
+			return Flux.just(end(assign, "the server sent a move that is not UCI notation"));
 		}
-		String position = UciCommands.position(start, moves);
+		List<UciMove> moves = parsed.get();
+		String position = UciCommands.position(seating.start(), moves);
 		String goLine = UciCommands.go(Duration.ofMillis(go.whiteMs()), Duration.ofMillis(go.blackMs()),
 				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
 		long remaining = assign.color() == Color.WHITE ? go.whiteMs() : go.blackMs();
 		Duration limit = Duration.ofMillis(Math.max(0, remaining)).plus(engines.uci().bestmoveGrace()).plus(PATIENCE);
 		return Flux.defer(() -> {
+			List<UciMove> expected = seating.pondering().getAndSet(null);
+			boolean hit = moves.equals(expected);
+			// After a ponder miss the pondering search is stopped and its bestmove dropped before the new search.
+			Mono<Void> before = expected != null && !hit ? engine.stopPondering().cache() : Mono.empty();
+			if (expected != null) {
+				LOG.debug("Game {}: {}", assign.gameId(), hit ? "ponderhit" : "ponder miss, stopping");
+			}
 			AtomicBoolean halted = new AtomicBoolean();
+			AtomicReference<Engine.BestMove> played = new AtomicReference<>();
 			Sinks.Empty<Void> halting = Sinks.empty();
 			// Subscribed first: it writes position and go, so a stop always follows the go it stops. After a stop
 			// the engine has quit-timeout to answer; its late bestmove must not answer the next go.
-			Mono<Engine.BestMove> answer = engine.go(position, goLine, limit)
+			Mono<Engine.BestMove> answer = before.then(hit ? engine.ponderhit(limit) : engine.go(position, goLine, limit))
 				.timeout(halting.asMono().then(Mono.delay(engines.uci().quitTimeout())))
 				.cache();
 			Mono<SeatMessage> best = answer.filter(move -> !halted.get())
-				.<SeatMessage>map(move -> UciMove.parse(move.move()).isPresent()
-						? new BestMove(assign.gameId(), assign.color(), move.move(), move.took().toMillis())
-						: end(assign, engine.name() + " answered bestmove '" + printable(move.move())
-								+ "', which is not UCI notation"))
+				.<SeatMessage>map(move -> {
+					if (UciMove.parse(move.move()).isEmpty()) {
+						return end(assign, engine.name() + " answered bestmove '" + printable(move.move())
+								+ "', which is not UCI notation");
+					}
+					String reply = assign.pondering() && move.ponder() != null
+							&& UciMove.parse(move.ponder()).isPresent() ? move.ponder() : null;
+					played.set(new Engine.BestMove(move.move(), move.took(), reply));
+					return new BestMove(assign.gameId(), assign.color(), move.move(), move.took().toMillis(), reply);
+				})
 				.onErrorResume(TimeoutException.class, timeout -> halted.get()
 						? Mono.just(end(assign, engine.name() + " did not answer bestmove after stop"))
 						: Mono.error(timeout));
-			Flux<SeatMessage> infos = engine.lines()
+			Flux<SeatMessage> infos = before.onErrorComplete()
+				.thenMany(engine.lines())
 				.filter(line -> line.startsWith("info "))
 				.mapNotNull(line -> InfoParser.parse(line, assign.gameId(), assign.color(), moves.size()).orElse(null))
 				.sample(properties.infoInterval())
@@ -206,8 +246,57 @@ public class Games {
 				engine.stop();
 				halting.tryEmitEmpty();
 			}).takeUntilOther(answer.onErrorComplete()).then(Mono.empty());
-			return Flux.merge(best, infos, halt);
+			return Flux.merge(best, infos, halt).concatWith(Flux.defer(() -> {
+				Engine.BestMove move = played.get();
+				return move == null || move.ponder() == null ? Flux.empty() : ponder(seating, go, moves, move, next);
+			}));
 		});
+	}
+
+	/**
+	 * Lets the engine think on the opponent's time, in the position after its move and the reply it expects,
+	 * with the clocks of the last {@code go} and its own increment added. Its {@code info} is sent, marked as
+	 * pondering, until the server's next message arrives; that message decides between {@code ponderhit} and
+	 * {@code stop}.
+	 */
+	private Flux<SeatMessage> ponder(Seating seating, Go go, List<UciMove> moves, Engine.BestMove move,
+			Mono<Void> next) {
+		Assign assign = seating.assign();
+		Engine engine = seating.engine();
+		List<UciMove> line = new ArrayList<>(moves);
+		line.add(UciMove.parse(move.move()).orElseThrow());
+		line.add(UciMove.parse(move.ponder()).orElseThrow());
+		List<UciMove> expected = List.copyOf(line);
+		boolean white = assign.color() == Color.WHITE;
+		String position = UciCommands.position(seating.start(), expected);
+		String goPonder = UciCommands.goPonder(Duration.ofMillis(go.whiteMs() + (white ? go.whiteIncrementMs() : 0)),
+				Duration.ofMillis(go.blackMs() + (white ? 0 : go.blackIncrementMs())),
+				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
+		Flux<SeatMessage> infos = engine.lines()
+			.filter(text -> text.startsWith("info "))
+			.mapNotNull(text -> InfoParser.parse(text, assign.gameId(), assign.color(), expected.size(), true)
+				.orElse(null))
+			.sample(properties.infoInterval())
+			.cast(SeatMessage.class);
+		Mono<SeatMessage> pondering = Mono.fromRunnable(() -> {
+			seating.pondering().set(expected);
+			LOG.debug("Game {}: pondering on {}", assign.gameId(), move.ponder());
+			engine.ponder(position, goPonder);
+		});
+		// The infos listen before the engine is told to ponder.
+		return Flux.merge(infos, pondering).takeUntilOther(next);
+	}
+
+	private static Optional<List<UciMove>> moves(List<String> moves) {
+		List<UciMove> parsed = new ArrayList<>();
+		for (String move : moves) {
+			Optional<UciMove> uci = move == null ? Optional.empty() : UciMove.parse(move);
+			if (uci.isEmpty()) {
+				return Optional.empty();
+			}
+			parsed.add(uci.get());
+		}
+		return Optional.of(List.copyOf(parsed));
 	}
 
 	private Mono<Void> quit(Engine engine) {
@@ -220,6 +309,21 @@ public class Games {
 
 	private Map<String, String> options(String engineName) {
 		return engines.engine(engineName).map(EngineProperties.Engine::options).orElse(Map.of());
+	}
+
+	/** The configured options, with {@code MultiPV} and {@code Ponder} from the assign when the engine has them. */
+	private Map<String, String> options(String engineName, EngineInfo info, Assign assign) {
+		Map<String, String> options = new LinkedHashMap<>(options(engineName));
+		setting(info, options, "MultiPV", Integer.toString(assign.lines()));
+		setting(info, options, "Ponder", Boolean.toString(assign.pondering()));
+		return options;
+	}
+
+	private static void setting(EngineInfo info, Map<String, String> options, String name, String value) {
+		info.option(name).ifPresent(option -> {
+			options.keySet().removeIf(key -> key.strip().equalsIgnoreCase(name));
+			options.put(option.name(), value);
+		});
 	}
 
 	private static String failure(Engine engine, Throwable error) {
@@ -244,7 +348,21 @@ public class Games {
 	private record Seat(UUID gameId, Color color) {
 	}
 
-	/** A message from the server with the number of the search it belongs to, counted as it arrives. */
-	private record Received(SeatMessage message, long search) {
+	/**
+	 * A message from the server with the number of the search it belongs to and its own number, both counted as
+	 * it arrives.
+	 */
+	private record Received(SeatMessage message, long search, long arrival) {
+	}
+
+	/**
+	 * One seat's engine and assignment, and the moves of the position the engine ponders, if it does. Made per
+	 * subscription.
+	 */
+	private record Seating(Engine engine, Assign assign, Fen start, AtomicReference<List<UciMove>> pondering) {
+
+		Seating(Engine engine, Assign assign, Fen start) {
+			this(engine, assign, start, new AtomicReference<>());
+		}
 	}
 }
