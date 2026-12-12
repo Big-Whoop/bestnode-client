@@ -149,6 +149,36 @@ class GamesTests {
 	}
 
 	@Test
+	void theNextSearchIsAnsweredByItsOwnBestMove() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--slow", "1500"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		server.tryEmitNext(new Stop(GAME, Color.WHITE));
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of("e2e4", "e7e5"), 59_000, 60_000, 0, 0));
+
+		BestMove move = next(BestMove.class);
+		assertThat(move.engineTimeMs()).isGreaterThanOrEqualTo(1_000);
+		assertThat(FakeEngines.received(log)).containsSubsequence("go wtime 60000 btime 60000 winc 0 binc 0", "stop",
+				"position startpos moves e2e4 e7e5", "go wtime 59000 btime 60000 winc 0 binc 0");
+		assertThat(all).filteredOn(BestMove.class::isInstance).hasSize(1);
+	}
+
+	@Test
+	void anEngineThatIgnoresStopEndsTheSeat() {
+		play(FakeEngines.engine("fake", "--late-after", "0"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		server.tryEmitNext(new Stop(GAME, Color.WHITE));
+
+		assertThat(next(End.class).reason()).contains("did not answer bestmove after stop");
+	}
+
+	@Test
 	void anEndDuringTheSearchStopsItAndQuitsAtOnce() {
 		Path log = directory.resolve("received");
 		play(FakeEngines.engine("fake", "--log", log.toString(), "--slow", "20000", "--infos", "200"));

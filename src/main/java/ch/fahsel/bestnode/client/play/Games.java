@@ -78,9 +78,12 @@ public class Games {
 		return fromServer.groupBy(message -> new Seat(message.gameId(), message.color()))
 			.flatMap(seat -> seat.switchOnFirst((first, messages) -> {
 				if (first.get() instanceof Assign assign) {
-					if (assign.gameId() == null || assign.color() == null || assign.timeControl() == null) {
-						LOG.warn("Ignoring an assign without game, colour or time control: {}", assign);
+					if (assign.gameId() == null || assign.color() == null) {
+						LOG.warn("Ignoring an assign without game or colour: {}", assign);
 						return Flux.<SeatMessage>empty();
+					}
+					if (assign.timeControl() == null) {
+						return Flux.just(end(assign, "the assign has no time control"));
 					}
 					return seat(engineName, assign, messages.skip(1));
 				}
@@ -175,14 +178,20 @@ public class Games {
 		Duration limit = Duration.ofMillis(Math.max(0, remaining)).plus(engines.uci().bestmoveGrace()).plus(PATIENCE);
 		return Flux.defer(() -> {
 			AtomicBoolean halted = new AtomicBoolean();
-			// Subscribed first: it writes position and go, so a stop always follows the go it stops.
-			Mono<Engine.BestMove> answer = engine.go(position, goLine, limit).cache();
+			Sinks.Empty<Void> halting = Sinks.empty();
+			// Subscribed first: it writes position and go, so a stop always follows the go it stops. After a stop
+			// the engine has quit-timeout to answer; its late bestmove must not answer the next go.
+			Mono<Engine.BestMove> answer = engine.go(position, goLine, limit)
+				.timeout(halting.asMono().then(Mono.delay(engines.uci().quitTimeout())))
+				.cache();
 			Mono<SeatMessage> best = answer.filter(move -> !halted.get())
 				.<SeatMessage>map(move -> UciMove.parse(move.move()).isPresent()
 						? new BestMove(assign.gameId(), assign.color(), move.move(), move.took().toMillis())
 						: end(assign, engine.name() + " answered bestmove '" + printable(move.move())
 								+ "', which is not UCI notation"))
-				.onErrorResume(error -> halted.get() ? Mono.empty() : Mono.error(error));
+				.onErrorResume(TimeoutException.class, timeout -> halted.get()
+						? Mono.just(end(assign, engine.name() + " did not answer bestmove after stop"))
+						: Mono.error(timeout));
 			Flux<SeatMessage> infos = engine.lines()
 				.filter(line -> line.startsWith("info "))
 				.mapNotNull(line -> InfoParser.parse(line, assign.gameId(), assign.color(), moves.size()).orElse(null))
@@ -190,11 +199,12 @@ public class Games {
 				.filter(info -> !halted.get())
 				.cast(SeatMessage.class)
 				.takeUntilOther(answer.onErrorComplete());
-			// A stopped search still ends with its bestmove, which is dropped: the next go must not take it.
+			// A stopped search still ends with its bestmove, which is dropped.
 			Mono<SeatMessage> halt = stops.next().doOnNext(stop -> {
 				halted.set(true);
 				LOG.info("Game {}: the search was stopped", assign.gameId());
 				engine.stop();
+				halting.tryEmitEmpty();
 			}).takeUntilOther(answer.onErrorComplete()).then(Mono.empty());
 			return Flux.merge(best, infos, halt);
 		});
