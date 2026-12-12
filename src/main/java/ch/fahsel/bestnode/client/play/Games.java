@@ -222,6 +222,8 @@ public class Games {
 				.then(engine.newGame())
 				.thenMany(Flux.concat(Mono.just(new Ready(assign.gameId(), assign.color())),
 						messages.map(message -> {
+							// a re-assign or a repeated go after a lost connection is no next message: pondering goes on
+							boolean next = true;
 							switch (message) {
 								case End end -> {
 									// an end while the engine thinks stops the search, so that quit follows at once
@@ -233,18 +235,24 @@ public class Games {
 									if (!go.moves().equals(lastGo.getAndSet(go.moves()))) {
 										searches.incrementAndGet();
 									}
+									else {
+										next = false;
+									}
 								}
 								case Assign reassign -> {
 									LOG.info("Game {}: the server assigned {} again; the engine plays on", assign.gameId(),
 											assign.color().name().toLowerCase());
 									again.tryEmitNext(new Ready(assign.gameId(), assign.color()));
+									next = false;
 								}
 								case Stop stop -> stopped.tryEmitNext(searches.get());
 								default -> {
 								}
 							}
-							long arrival = arrivals.incrementAndGet();
-							arrived.tryEmitNext(arrival);
+							long arrival = next ? arrivals.incrementAndGet() : arrivals.get();
+							if (next) {
+								arrived.tryEmitNext(arrival);
+							}
 							return new Received(message, searches.get(), arrival);
 						})
 							.takeUntil(received -> received.message() instanceof End)

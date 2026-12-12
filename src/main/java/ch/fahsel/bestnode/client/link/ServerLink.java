@@ -344,6 +344,11 @@ public class ServerLink {
 					&& assign.color() != null && !seated.draining()) {
 				here.add(new SeatKey(assign.gameId(), assign.color()));
 			}
+			if (message instanceof End end && end.gameId() != null && end.color() != null) {
+				SeatKey seat = new SeatKey(end.gameId(), end.color());
+				held.remove(seat);
+				sentHere.remove(seat);
+			}
 			return seated.admit(message, seats);
 		}
 
@@ -358,6 +363,7 @@ public class ServerLink {
 					: new SeatKey(message.gameId(), message.color());
 			if (message instanceof End) {
 				held.remove(seat);
+				sentHere.remove(seat);
 			}
 			if (outbound != null && (seat == null || here.contains(seat))) {
 				if (message instanceof BestMove bestMove) {
@@ -503,7 +509,8 @@ public class ServerLink {
 			}
 			String seat = message.gameId() + "/" + message.color();
 			switch (message) {
-				case Assign assign -> games.put(seat, new GameView(assign.gameId(), assign.color(), assign.engine(),
+				// a seat assigned again after a lost connection keeps its view
+				case Assign assign -> games.putIfAbsent(seat, new GameView(assign.gameId(), assign.color(), assign.engine(),
 						assign.opponent(), assign.tournament(), assign.round(), assign.timeControl(), Instant.now(), 0,
 						assign.timeControl() == null ? null : assign.timeControl().initialMs(),
 						assign.timeControl() == null ? null : assign.timeControl().initialMs(), url(assign.gameId())));
