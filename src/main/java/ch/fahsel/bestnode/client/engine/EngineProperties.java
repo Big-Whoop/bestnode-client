@@ -1,0 +1,91 @@
+package ch.fahsel.bestnode.client.engine;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+/**
+ * {@code bestnode.engines} and {@code bestnode.uci}: the engines the client may start, and how long it waits
+ * for their answers. The client starts no program that is not listed here.
+ *
+ * @param engines the engines, by unique name
+ * @param uci the limits of the UCI conversation
+ */
+@ConfigurationProperties("bestnode")
+public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue Uci uci) {
+
+	public EngineProperties {
+		engines = List.copyOf(engines);
+		Set<String> names = new HashSet<>();
+		for (int i = 0; i < engines.size(); i++) {
+			Engine engine = engines.get(i);
+			if (engine.name() == null || engine.name().isBlank()) {
+				throw new IllegalArgumentException("bestnode.engines[" + i + "].name must not be blank");
+			}
+			if (engine.command() == null || engine.command().isBlank()) {
+				throw new IllegalArgumentException("bestnode.engines[" + i + "].command must not be blank");
+			}
+			if (!names.add(engine.name())) {
+				throw new IllegalArgumentException(
+						"bestnode.engines[" + i + "].name: " + engine.name() + " is configured twice");
+			}
+		}
+	}
+
+	/** The engine with this name, if one is configured. */
+	public Optional<Engine> engine(String name) {
+		return engines.stream().filter(engine -> engine.name().equals(name)).findFirst();
+	}
+
+	/**
+	 * One engine.
+	 *
+	 * @param name unique, used in logs, file names and the PGN
+	 * @param command the executable
+	 * @param arguments its arguments
+	 * @param workingDirectory where it runs, {@code null} for the client's own
+	 * @param options the UCI options to set, by name; a name with spaces or underscores is written in brackets,
+	 *        {@code "[Skill Level]": 10}
+	 */
+	public record Engine(String name, String command, @DefaultValue List<String> arguments, Path workingDirectory,
+			@DefaultValue Map<String, String> options) {
+
+		public Engine {
+			arguments = List.copyOf(arguments);
+			options = Map.copyOf(options);
+		}
+	}
+
+	/**
+	 * @param handshakeTimeout how long an engine may take for {@code uciok} and {@code readyok}
+	 * @param bestmoveGrace what is added to a side's remaining time while its {@code bestmove} is waited for
+	 * @param quitTimeout how long an engine may take to exit after {@code quit} before it is ended
+	 */
+	public record Uci(@DefaultValue("10s") Duration handshakeTimeout, @DefaultValue("1s") Duration bestmoveGrace,
+			@DefaultValue("5s") Duration quitTimeout) {
+
+		public Uci {
+			positive("bestnode.uci.handshake-timeout", handshakeTimeout);
+			positive("bestnode.uci.quit-timeout", quitTimeout);
+			if (bestmoveGrace.isNegative()) {
+				throw new IllegalArgumentException("bestnode.uci.bestmove-grace must not be negative: " + bestmoveGrace);
+			}
+		}
+
+		public Uci withHandshakeTimeout(Duration changed) {
+			return new Uci(changed, bestmoveGrace, quitTimeout);
+		}
+
+		private static void positive(String property, Duration value) {
+			if (value.isNegative() || value.isZero()) {
+				throw new IllegalArgumentException(property + " must be positive: " + value);
+			}
+		}
+	}
+}

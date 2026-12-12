@@ -1,0 +1,153 @@
+import com.github.bhlangonijr.chesslib.Board;
+import com.github.bhlangonijr.chesslib.move.Move;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * A UCI engine for the tests, started with the single-file source launcher and chesslib on the class path:
+ * {@code java -cp chesslib.jar FakeEngine.java [flags]}. It plays random legal moves, a mate when it has one,
+ * and misbehaves when told to:
+ *
+ * <ul>
+ * <li>{@code --pid-file <path>}: appends its pid, and the pid of a child it starts, to the file</li>
+ * <li>{@code --log <path>}: appends every line it receives to the file</li>
+ * <li>{@code --seed <n>}: the seed of its moves</li>
+ * <li>{@code --child <path of this file>}: starts a child process that sleeps</li>
+ * <li>{@code --silent-handshake}: never answers {@code uci}</li>
+ * <li>{@code --no-readyok}: never answers {@code isready}</li>
+ * <li>{@code --late-after <n>}: after n moves, thinks forever</li>
+ * <li>{@code --slow <ms>}: takes this long for every move</li>
+ * <li>{@code --illegal-after <n>}: after n moves, plays a1a1</li>
+ * <li>{@code --exit-after <n>}: after n moves, exits instead of moving</li>
+ * <li>{@code --ignore-quit}: stays after {@code quit} and the end of its input</li>
+ * <li>{@code --sleep}: only sleeps, as the child does</li>
+ * </ul>
+ */
+public class FakeEngine {
+
+	private static final String[] OPTIONS = {
+			"option name Debug Log File type string default <empty>",
+			"option name Threads type spin default 1 min 1 max 1024",
+			"option name Hash type spin default 16 min 1 max 33554432",
+			"option name Clear Hash type button",
+			"option name Ponder type check default false",
+			"option name MultiPV type spin default 1 min 1 max 256",
+			"option name Skill Level type spin default 20 min 0 max 20",
+			"option name Move Overhead type spin default 10 min 0 max 5000",
+			"option name UCI_Chess960 type check default false",
+			"option name UCI_Elo type spin default 1320 min 1320 max 3190",
+			"option name SyzygyPath type string default <empty>",
+			"option name Style type combo default Normal var Solid var Normal var Risky" };
+
+	public static void main(String[] args) throws Exception {
+		List<String> flags = List.of(args);
+		if (flags.contains("--sleep")) {
+			Thread.sleep(600_000);
+			return;
+		}
+		Path pidFile = path(flags, "--pid-file");
+		Path log = path(flags, "--log");
+		Random random = new Random(number(flags, "--seed", 1));
+		int lateAfter = number(flags, "--late-after", -1);
+		int slow = number(flags, "--slow", 0);
+		int illegalAfter = number(flags, "--illegal-after", -1);
+		int exitAfter = number(flags, "--exit-after", -1);
+		append(pidFile, Long.toString(ProcessHandle.current().pid()));
+		Path self = path(flags, "--child");
+		if (self != null) {
+			String java = ProcessHandle.current().info().command().orElseThrow();
+			Process child = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), self.toString(), "--sleep").start();
+			append(pidFile, Long.toString(child.pid()));
+		}
+		Board board = new Board();
+		int moves = 0;
+		BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
+		for (String line = in.readLine(); line != null; line = in.readLine()) {
+			append(log, line);
+			if (line.equals("uci") && !flags.contains("--silent-handshake")) {
+				System.out.println("id name FakeEngine " + ProcessHandle.current().pid());
+				System.out.println("id author BestNode tests");
+				for (String option : OPTIONS) {
+					System.out.println(option);
+				}
+				System.out.println("uciok");
+			}
+			else if (line.equals("isready") && !flags.contains("--no-readyok")) {
+				System.out.println("readyok");
+			}
+			else if (line.startsWith("position ")) {
+				board = position(line);
+			}
+			else if (line.startsWith("go")) {
+				if (moves == lateAfter) {
+					Thread.sleep(600_000);
+				}
+				if (moves == exitAfter) {
+					System.exit(3);
+				}
+				if (slow > 0) {
+					Thread.sleep(slow);
+				}
+				System.out.println("info depth 1 score cp 0 pv x");
+				System.out.println("bestmove " + (moves == illegalAfter ? "a1a1" : choose(board, random)));
+				moves++;
+			}
+			else if (line.equals("quit") && !flags.contains("--ignore-quit")) {
+				return;
+			}
+			System.out.flush();
+		}
+		if (flags.contains("--ignore-quit")) {
+			Thread.sleep(600_000);
+		}
+	}
+
+	private static Board position(String line) {
+		Board board = new Board();
+		String[] parts = line.split(" moves ", 2);
+		if (parts[0].startsWith("position fen ")) {
+			board.loadFromFen(parts[0].substring("position fen ".length()));
+		}
+		if (parts.length == 2) {
+			for (String move : parts[1].trim().split(" ")) {
+				board.doMove(new Move(move, board.getSideToMove()));
+			}
+		}
+		return board;
+	}
+
+	/** A mate if there is one, otherwise a random legal move. */
+	private static String choose(Board board, Random random) {
+		List<Move> legal = board.legalMoves();
+		for (Move move : legal) {
+			board.doMove(move);
+			boolean mate = board.isMated();
+			board.undoMove();
+			if (mate) {
+				return move.toString();
+			}
+		}
+		return legal.get(random.nextInt(legal.size())).toString();
+	}
+
+	private static Path path(List<String> flags, String flag) {
+		int i = flags.indexOf(flag);
+		return i < 0 ? null : Path.of(flags.get(i + 1));
+	}
+
+	private static int number(List<String> flags, String flag, int otherwise) {
+		int i = flags.indexOf(flag);
+		return i < 0 ? otherwise : Integer.parseInt(flags.get(i + 1));
+	}
+
+	private static void append(Path file, String line) throws Exception {
+		if (file != null) {
+			Files.writeString(file, line + System.lineSeparator(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+		}
+	}
+}

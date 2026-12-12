@@ -4,6 +4,8 @@ spring:
   main:
     # The client listens on no port: it only connects out to the server.
     web-application-type: none
+    # Its work runs on daemon threads, so the JVM is kept alive until the context closes.
+    keep-alive: true
 
 bestnode:
   process:
@@ -11,3 +13,27 @@ bestnode:
     # configuration, the server token among it, stays in the client.
     withheld-environment:
       - BESTNODE_*
+  # The engines the client may start. Only these programs are ever started. Example:
+  #   engines:
+  #     - name: stockfish
+  #       command: /usr/bin/stockfish
+  #       arguments: []
+  #       working-directory:
+  #       options:
+  #         Hash: 64
+  #         Threads: 1
+  #         "[Skill Level]": 20   # names with spaces or underscores go in brackets
+  engines: []
+  uci:
+    handshake-timeout: 10s   # uciok and readyok
+    bestmove-grace: 1s       # added to the remaining time while bestmove is waited for
+    quit-timeout: 5s         # after quit, before the engine is ended
+  # One game between two configured engines, written as PGN; the client exits afterwards.
+  selfplay:
+    enabled: false
+    white:
+    black:
+    time: 60s
+    increment: 1s
+    start-fen:               # empty: the start position
+    pgn-directory: games

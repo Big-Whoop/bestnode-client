@@ -10,11 +10,16 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
-/** The client's {@link ProcessRunner}: every process a {@link ReactiveProcess} on virtual threads. */
+/**
+ * The client's {@link ProcessRunner}: every process a {@link ReactiveProcess} on virtual threads. Closing it
+ * disposes the scheduler it made itself; one handed in belongs to whoever handed it in.
+ */
 @SchedulerWrapper
-public final class ReactiveProcessRunner implements ProcessRunner {
+public final class ReactiveProcessRunner implements ProcessRunner, AutoCloseable {
 
 	private final Scheduler scheduler;
+
+	private final boolean ownsScheduler;
 
 	private final Predicate<String> withheld;
 
@@ -25,12 +30,31 @@ public final class ReactiveProcessRunner implements ProcessRunner {
 
 	/** @param withheld the inherited environment variables, by name, that no process gets */
 	public ReactiveProcessRunner(Predicate<String> withheld) {
-		this(Schedulers.fromExecutorService(Executors.newVirtualThreadPerTaskExecutor(), "bestnode-process"), withheld);
+		this(Schedulers.fromExecutorService(Executors.newVirtualThreadPerTaskExecutor(), "bestnode-process"), withheld,
+				true);
 	}
 
 	public ReactiveProcessRunner(Scheduler scheduler, Predicate<String> withheld) {
+		this(scheduler, withheld, false);
+	}
+
+	private ReactiveProcessRunner(Scheduler scheduler, Predicate<String> withheld, boolean ownsScheduler) {
 		this.scheduler = scheduler;
 		this.withheld = withheld;
+		this.ownsScheduler = ownsScheduler;
+	}
+
+	/** Disposes the scheduler, if this runner made it. Called by Spring when the context closes. */
+	@Override
+	public void close() {
+		if (ownsScheduler) {
+			scheduler.dispose();
+		}
+	}
+
+	/** Whether the scheduler is disposed, for the tests. */
+	boolean isClosed() {
+		return scheduler.isDisposed();
 	}
 
 	@Override

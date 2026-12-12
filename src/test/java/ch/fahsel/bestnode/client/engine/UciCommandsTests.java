@@ -1,0 +1,96 @@
+package ch.fahsel.bestnode.client.engine;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class UciCommandsTests {
+
+	private final EngineInfo engine = new EngineInfo("Fake", "tests",
+			List.of(new UciOption.Spin("Hash", 16, 1, 1024), new UciOption.Check("Ponder", false),
+					new UciOption.Combo("Style", "Normal", List.of("Solid", "Normal", "Risky")),
+					new UciOption.Text("SyzygyPath", ""), new UciOption.Button("Clear Hash"),
+					new UciOption.Spin("Skill Level", 20, 0, 20)));
+
+	@Test
+	void setsReportedOptionsUnderTheirReportedNames() {
+		Map<String, String> wanted = new LinkedHashMap<>();
+		wanted.put("hash", "64");
+		wanted.put("Ponder", "TRUE");
+		wanted.put("style", "risky");
+		wanted.put("SyzygyPath", "/tb/a b");
+		wanted.put("Skill Level", "3");
+		wanted.put("syzygypath", "");
+
+		assertThat(UciCommands.setOptions(engine, wanted)).containsExactly("setoption name Hash value 64",
+				"setoption name Ponder value true", "setoption name Style value Risky",
+				"setoption name SyzygyPath value /tb/a b", "setoption name Skill Level value 3",
+				"setoption name SyzygyPath value <empty>");
+	}
+
+	@Test
+	void rejectsWhatTheEngineDoesNotTake() {
+		assertThatThrownBy(() -> UciCommands.setOptions(engine, Map.of("Threads", "2")))
+			.hasMessageContaining("no option Threads");
+		assertThatThrownBy(() -> UciCommands.setOptions(engine, Map.of("Hash", "2048")))
+			.hasMessageContaining("Hash takes 1 to 1024");
+		assertThatThrownBy(() -> UciCommands.setOptions(engine, Map.of("Hash", "lots")))
+			.hasMessageContaining("whole number");
+		assertThatThrownBy(() -> UciCommands.setOptions(engine, Map.of("Ponder", "yes")))
+			.hasMessageContaining("true or false");
+		assertThatThrownBy(() -> UciCommands.setOptions(engine, Map.of("Style", "Wild")))
+			.hasMessageContaining("Style takes one of");
+		assertThatThrownBy(() -> UciCommands.setOptions(engine, Map.of("SyzygyPath", "/tb\nquit")))
+			.hasMessageContaining("line break");
+		assertThatThrownBy(() -> UciCommands.setOptions(engine, Map.of("Clear Hash", "true")))
+			.hasMessageContaining("button");
+	}
+
+	@Test
+	void buildsPositionsFromTypedValues() {
+		assertThat(UciCommands.position(Fen.START, List.of())).isEqualTo("position startpos");
+		assertThat(UciCommands.position(Fen.START, List.of(new UciMove("e2e4"), new UciMove("e7e5"))))
+			.isEqualTo("position startpos moves e2e4 e7e5");
+		assertThat(UciCommands.position(new Fen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1"), List.of(new UciMove("a7a8q"))))
+			.isEqualTo("position fen 4k3/P7/8/8/8/8/8/4K3 w - - 0 1 moves a7a8q");
+	}
+
+	@Test
+	void rejectsFensWithWrongSyntax() {
+		assertThat(new Fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1").isStart()).isFalse();
+		for (String wrong : List.of("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP w KQkq - 0 1",
+				"rnbqkbnr/pppppppp/9/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQQBNR w KQkq - 0 1",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x KQkq - 0 1",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQxq - 0 1",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq e4 0 1",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 0",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\nquit",
+				"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 moves e2e4")) {
+			assertThatThrownBy(() -> new Fen(wrong)).as(wrong).isInstanceOf(IllegalArgumentException.class);
+		}
+	}
+
+	@Test
+	void rejectsMovesNotInUciNotation() {
+		for (String wrong : List.of("e4", "Nf3", "e2e4 quit", "e7e8k", "i2i4", "e2e9", "0000", "(none)", "")) {
+			assertThatThrownBy(() -> new UciMove(wrong)).as(wrong).isInstanceOf(IllegalArgumentException.class);
+			assertThat(UciMove.parse(wrong)).as(wrong).isEmpty();
+		}
+		assertThat(UciMove.parse("e7e8n")).contains(new UciMove("e7e8n"));
+	}
+
+	@Test
+	void sendsTheClocksInMilliseconds() {
+		assertThat(UciCommands.go(Duration.ofSeconds(59).plusMillis(250), Duration.ofSeconds(60), Duration.ofSeconds(1),
+				Duration.ofMillis(500))).isEqualTo("go wtime 59250 btime 60000 winc 1000 binc 500");
+		assertThat(UciCommands.go(Duration.ofMillis(-5), Duration.ZERO, Duration.ZERO, Duration.ZERO))
+			.isEqualTo("go wtime 0 btime 0 winc 0 binc 0");
+	}
+}

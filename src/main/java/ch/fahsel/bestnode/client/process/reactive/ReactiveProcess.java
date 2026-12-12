@@ -12,7 +12,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -41,13 +43,17 @@ public final class ReactiveProcess implements RunningProcess {
 
 	private static final int TAIL_LINES = 50;
 
+	/** How often the descendants of a process are looked for and ended before the process itself, see {@link #endTree}. */
+	private static final int END_ROUNDS = 5;
+
 	/** How long the lines are read on after the process exited, for what the pipe still holds. */
 	private static final Duration PIPE_GRACE = Duration.ofSeconds(5);
 
 	/**
-	 * Parent of the loggers that carry the output of every process, one logger per executable below it.
-	 * The lines go out as the process wrote them, at INFO. Configuring this one name sets the level
-	 * for all processes.
+	 * Parent of the loggers that carry the conversation with every process, one logger per executable below it.
+	 * What the process wrote goes out as it wrote it, what was sent to it with {@code > } in front, both at DEBUG:
+	 * an engine's {@code info} lines would flood the log otherwise. Configuring this one name sets the level for
+	 * all processes.
 	 */
 	private static final String OUTPUT_LOGGER = "ch.fahsel.bestnode.client.process.output.";
 
@@ -65,8 +71,13 @@ public final class ReactiveProcess implements RunningProcess {
 
 	private final Deque<String> tail = new ArrayDeque<>();
 
-	/** Where the process's lines go: a logger named after the executable, so its output can be filtered on its own. */
+	/**
+	 * Where the conversation goes, what the process wrote and what it was sent: a logger named after the
+	 * executable, so it can be filtered on its own.
+	 */
 	private final Consumer<String> outputLine;
+
+	private final Consumer<String> inputLine;
 
 	private final AtomicBoolean timedOut = new AtomicBoolean();
 
@@ -82,8 +93,10 @@ public final class ReactiveProcess implements RunningProcess {
 		this.withheld = withheld;
 		// the executable's name without its extension, so the logger is a plain dotted name that a
 		// logging.level key can address: ch.fahsel.bestnode.client.process.output.stockfish, not stockfish.exe
-		this.outputLine = LoggerFactory.getLogger(OUTPUT_LOGGER + Path.of(request.command().getFirst()).getFileName()
-				.toString().replaceFirst("(?i)\\.(exe|cmd|bat|ps1|sh)$", ""))::info;
+		Logger conversation = LoggerFactory.getLogger(OUTPUT_LOGGER + Path.of(request.command().getFirst()).getFileName()
+				.toString().replaceFirst("(?i)\\.(exe|cmd|bat|ps1|sh)$", ""));
+		this.outputLine = line -> conversation.debug("{}", line);
+		this.inputLine = line -> conversation.debug("> {}", line);
 	}
 
 	/** The output, line by line. Subscribing starts the process. Completes once it has exited. */
@@ -142,7 +155,11 @@ public final class ReactiveProcess implements RunningProcess {
 				lines(process, exited).subscribeOn(scheduler));
 	}
 
+	/** The end of a process that runs past its timeout; none for a process without one. */
 	private Mono<Long> deadline(Process process) {
+		if (request.timeout() == null) {
+			return Mono.empty();
+		}
 		return Mono.delay(request.timeout()).doOnNext(ignored -> {
 			timedOut.set(true);
 			LOG.warn("{} ran past {}, ending it", request, request.timeout());
@@ -203,9 +220,35 @@ public final class ReactiveProcess implements RunningProcess {
 		outcome.tryEmitError(new CancellationException("cancelled: " + request));
 	}
 
-	private static void endTree(Process process) {
-		process.descendants().forEach(ProcessHandle::destroyForcibly);
+	/**
+	 * Ends the process and everything it started, also what it starts while it is being ended. A process that
+	 * has been ended has no children any more: they belong to the system then and cannot be found. So the
+	 * descendants are ended in rounds while the process still runs, until a round finds none or the rounds run
+	 * out, then the process itself, then once more whatever is still found below it. What each round finds is
+	 * remembered, and their own descendants are ended too, also after the process is gone.
+	 */
+	static void endTree(Process process) {
+		Set<ProcessHandle> seen = new LinkedHashSet<>();
+		for (int round = 0; round < END_ROUNDS; round++) {
+			List<ProcessHandle> found = process.descendants().toList();
+			if (found.isEmpty()) {
+				break;
+			}
+			found.forEach(child -> endWithDescendants(child, seen));
+		}
 		process.destroyForcibly();
+		process.descendants().forEach(child -> endWithDescendants(child, seen));
+		List.copyOf(seen).forEach(handle -> handle.descendants().forEach(child -> endWithDescendants(child, seen)));
+	}
+
+	private static void endWithDescendants(ProcessHandle handle, Set<ProcessHandle> seen) {
+		seen.add(handle);
+		List<ProcessHandle> below = handle.descendants().toList();
+		handle.destroyForcibly();
+		below.forEach(child -> {
+			seen.add(child);
+			child.destroyForcibly();
+		});
 	}
 
 	private void write(Process process, String data) {
@@ -213,9 +256,7 @@ public final class ReactiveProcess implements RunningProcess {
 			OutputStream out = process.getOutputStream();
 			out.write(data.getBytes(request.charset()));
 			out.flush();
-			if (LOG.isDebugEnabled()) {
-				LOG.debug("stdin of {}: {}", request, request.mask(data.strip()));
-			}
+			inputLine.accept(request.mask(data.strip()));
 		}
 		catch (IOException ex) {
 			LOG.debug("stdin of {} not written, the process is gone", request, ex);
