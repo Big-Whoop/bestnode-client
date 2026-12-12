@@ -30,7 +30,8 @@ import reactor.core.publisher.Sinks;
  *
  * <p>Once a connection made by hand has been signed in, a lost connection is reconnected by itself (F06, server
  * ADR 0021): at once, then with the {@link Backoff}, until it is signed in again or the user disconnects. Not after
- * a disconnect, a refusal or an incompatible protocol. The engines of the lost connection are not kept.
+ * a disconnect, a refusal or an incompatible protocol. The games and their engines are kept across a lost connection
+ * (F12, server ADR 0022): they belong to the connect by hand, its {@link ServerLink.Table}, and end with it.
  */
 @Component
 public class Connections implements SmartLifecycle {
@@ -163,18 +164,26 @@ public class Connections implements SmartLifecycle {
 		if (!command.connect()) {
 			return Flux.empty();
 		}
-		// Each attempt yields the server to try next, or nothing; expand loops without nesting the attempts.
+		// Each attempt yields the server to try next, or nothing; expand loops without nesting the attempts. The
+		// games outlive each attempt and end with the last one, or with a disconnect.
 		return Flux.defer(() -> {
 			var tries = new Tries();
-			return Mono.just(command.server()).expand(server -> attempt(server, tries)).then().flux();
+			ServerLink.Table table = link.table(command.server(), drain.get().asMono());
+			Flux<Void> attempts = Mono.just(command.server())
+				.expand(server -> attempt(server, tries, table))
+				.then()
+				.doFinally(signal -> table.close())
+				.flux();
+			return Flux.merge(table.run(), attempts);
 		});
 	}
 
 	/** One connection to the server; when it ends, the server to connect to again, if the client reconnects. */
-	private Mono<ServersProperties.Server> attempt(ServersProperties.Server server, Tries tries) {
+	private Mono<ServersProperties.Server> attempt(ServersProperties.Server server, Tries tries,
+			ServerLink.Table table) {
 		LOG.info("Connecting to {} ({})", server.id(), server.url());
 		tries.begin();
-		return link.connect(server, drain.get().asMono(), event -> {
+		return link.connect(server, table, event -> {
 			switch (event) {
 				case ServerLink.Event.SignedIn signedIn -> {
 					tries.signedIn();

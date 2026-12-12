@@ -12,7 +12,7 @@ The server, the web UI and the shared protocol live in
 
 F10: the client has a web UI for its engines, servers and limits, starts offline and connects to one server
 when the user says so; it plays with several engines within its limits (F09). Self-play (F01) still works
-without the UI. F06: a lost connection is reconnected by itself. The feature plan is in the server repository, `docs/features/`.
+without the UI. F06: a lost connection is reconnected by itself; F12: the engines play on across it. The feature plan is in the server repository, `docs/features/`.
 
 ## Build
 
@@ -37,7 +37,9 @@ The client starts **offline** and opens the default browser on its web UI, `http
 - add the servers you play for and connect to one of them. The client never connects by itself at start; once
   a connection made by hand is signed in, the client reconnects by itself when it is lost (at once, then from
   1 s doubling to 30 s), but not after a refusal or an incompatible protocol, and Disconnect stops it. Engines
-  are not kept across a lost connection: a game the server continues starts them fresh. Disconnecting while games run asks whether to wait for them (new games are refused) or to
+  are kept across a lost connection (F12): a searching engine searches on, its `bestmove` is sent as soon as
+  the server assigns the seat again, and a seat not assigned again within 30 s (`bestnode.reassign-timeout`)
+  is ended with its engine. Disconnecting while games run asks whether to wait for them (new games are refused) or to
   leave now (the games are lost);
 - set how many engines may be loaded and busy at once (General);
 - follow the connection, the running games, the engines in use and the log (Status).
@@ -142,7 +144,7 @@ each seat it starts a new engine process, builds every UCI line from the typed f
 messages, sends the engine's `info` at most every 100 ms and its `bestmove`, and quits the engine after
 the game. A tournament's MultiPV and Ponder setting are set
 as the engine's `MultiPV` and `Ponder` options when it has them, and with Ponder on the engine thinks on the
-opponent's time (`go ponder`, then `ponderhit` or `stop`). When the connection ends, every engine is ended
+opponent's time (`go ponder`, then `ponderhit` or `stop`). When you disconnect, every engine is ended
 and the client stays offline until you connect again. A `bestnode.server.url` of an older configuration is
 taken over once as the server `default`.
 
