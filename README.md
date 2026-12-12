@@ -3,15 +3,16 @@
 BestNode runs tournaments between UCI chess engines. Every engine plays from its owner's machine, so
 engine and hardware compete together: the best node wins. This client is the part that runs on that
 machine. It starts the user's UCI engines locally, connects out to a BestNode server, and plays the games
-the server assigns. It listens on no port.
+the server assigns. It is set up and run from its own web UI in the browser.
 
 The server, the web UI and the shared protocol live in
 [bestnode-server](https://github.com/Big-Whoop/bestnode-server).
 
 ## Status
 
-F02: the client connects to a BestNode server and plays the games it is assigned with one configured
-engine. Self-play (F01) still works without a server. Reconnects follow with F06. The feature plan is in the server repository, `docs/features/`.
+F10: the client has a web UI for its engines, servers and limits, starts offline and connects to one server
+when the user says so; it plays with several engines within its limits (F09). Self-play (F01) still works
+without the UI. Reconnects follow with F06. The feature plan is in the server repository, `docs/features/`.
 
 ## Build
 
@@ -21,10 +22,55 @@ Java 25 and the Gradle wrapper (Kotlin DSL):
 ./gradlew build
 ```
 
+## Start and the web UI
+
+```sh
+java -jar bestnode-client.jar
+```
+
+The client starts **offline** and opens the default browser on its web UI, `http://localhost:8357`. There you
+
+- add, edit, enable, disable and remove engines: pick the UCI executable with the file selector, then let the
+  client read the engine's options and change them in a form built from what the engine reports (only values
+  that differ from the engine's defaults are saved; `MultiPV`, `Ponder` and `UCI_ShowWDL` are set by the
+  tournament);
+- add the servers you play for and connect to one of them. Connecting is always done by hand; a lost connection
+  is not reconnected. Disconnecting while games run asks whether to wait for them (new games are refused) or to
+  leave now (the games are lost);
+- set how many engines may be loaded and busy at once (General);
+- follow the connection, the running games, the engines in use and the log (Status).
+
+Everything is saved in one YAML file, `~/.bestnode/client.yaml` (`--bestnode.settings-file=...` to put it
+elsewhere). It uses the client's property names, so it can also be edited by hand while the client is not
+running; the UI rewrites it on every save and does not keep comments. It may hold tokens and is readable only
+by you. Settings for engines, servers or limits in a profile file (`application-<profile>.yml`) win over it, so
+keep them there or in the file.
+
+**Protection.** The UI can make the client start programs, so only the browser it opened gets in: each start
+creates a key, the browser is opened on `http://localhost:8357/?key=...` and gets a cookie for this start; the
+address with the key is also logged and written to `ui-key` next to the settings file. Requests from other web
+pages, with a foreign `Host` or without the cookie are refused. Starting the client a second time with the same
+settings file opens the browser on the running one and exits.
+
+**Another machine's browser.** By default the UI listens on `127.0.0.1` only. On a machine without a desktop,
+either tunnel (`ssh -L 8357:localhost:8357 host`, then open the logged address) or start the client with
+`--bestnode.ui.address=0.0.0.0`: the UI then answers to the machine's host name and addresses (and the names in
+`bestnode.ui.allowed-hosts`), and the client logs one address with the key per interface. It is plain HTTP:
+whoever can read the traffic can take the key, so use this only in a trusted network (home LAN, VPN).
+
+| Property | Default | |
+|---|---|---|
+| `bestnode.settings-file` | `~/.bestnode/client.yaml` | the file the UI writes |
+| `bestnode.ui.port` | `8357` | |
+| `bestnode.ui.address` | `127.0.0.1` | `0.0.0.0` for a browser on another machine |
+| `bestnode.ui.open-browser` | `true` | without a desktop the client only logs the address |
+| `bestnode.ui.allowed-hosts` | none | further host names beyond loopback |
+
 ## Configuration
 
-`src/main/resources/application.yml`, overridden by environment variables or an `application-local.yml`
-next to the jar (ignored by git). Never commit a token.
+`src/main/resources/application.yml` holds the technical settings (UCI timeouts, the process environment,
+the UI's address), overridden by environment variables or an `application-local.yml` next to the jar (ignored
+by git). Never commit a token.
 
 ## Self-play
 
@@ -58,25 +104,44 @@ DEBUG under `ch.fahsel.bestnode.client.process.output.<executable>`.
 
 ## Playing for a server
 
+The web UI writes this into the settings file; it can also be written by hand:
+
 ```yaml
 bestnode:
   engines:
     - name: stockfish
       command: /usr/bin/stockfish
-  server:
-    url: ws://bestnode.example.org/ws/client
-    name: box-1               # enough on an open server
-    # token: ...              # when the server's configuration has one for this client
+    - name: lc0
+      enabled: false          # a disabled engine is neither announced nor started
+      command: /opt/lc0/lc0
+  servers:
+    - id: homelab
+      url: ws://bestnode.example.org/ws/client
+      name: box-1             # enough on an open server
+      # token: ...            # when the server's configuration has one for this client
+  limits:
+    announced:                # the first n engines are offered to the server; empty: all
+    loaded: 2                 # engine processes running at once
+    busy: 1                   # engines searching or pondering at once
 ```
 
-The client describes its engine (handshake, options, quit), connects, signs in and waits for games. For
+Run **one client per machine** with all its engines: the limits are what keep the engines of one machine from
+sharing its CPU and memory during a game, and the server cannot see that two clients share a machine. With
+the defaults the client plays one game at a time; two of its engines may meet, but only without pondering
+(with pondering both would search at once). The server schedules within the limits and only enters a second
+engine of a client in a tournament when the two can ever meet; the client answers an assignment beyond its
+limits with `end`.
+
+When you connect, the client describes its announced engines (the first `announced` enabled ones) one after
+the other (handshake, options, quit), connects, signs in and waits for games. Changes to engines or limits
+reach the server at the next connect; the UI offers to reconnect. For
 each seat it starts a new engine process, builds every UCI line from the typed fields of the server's
 messages, sends the engine's `info` at most every 100 ms and its `bestmove`, and quits the engine after
-the game. A client plays with one engine; with several configured, `bestnode.server.engine` names it, and
-several engines are played by starting several clients. A tournament's MultiPV and Ponder setting are set
+the game. A tournament's MultiPV and Ponder setting are set
 as the engine's `MultiPV` and `Ponder` options when it has them, and with Ponder on the engine thinks on the
 opponent's time (`go ponder`, then `ponderhit` or `stop`). When the connection ends, every engine is ended
-and the client exits with 1. Self-play and a server exclude each other.
+and the client stays offline until you connect again. A `bestnode.server.url` of an older configuration is
+taken over once as the server `default`.
 
 The protocol module comes from Peter's Nexus (`http://truenas.lan.fahsel.ch:8081/repository/maven-public/`),
 which needs no login but is reachable only in his LAN until the protocol is on Maven Central. Elsewhere, run

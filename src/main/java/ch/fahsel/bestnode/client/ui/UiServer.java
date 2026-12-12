@@ -1,0 +1,196 @@
+package ch.fahsel.bestnode.client.ui;
+
+import ch.fahsel.bestnode.client.ApplicationExit;
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
+import ch.fahsel.bestnode.client.selfplay.SelfPlayProperties;
+import ch.fahsel.bestnode.client.settings.Settings;
+import java.net.BindException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.http.codec.json.JacksonJsonDecoder;
+import org.springframework.http.codec.json.JacksonJsonEncoder;
+import org.springframework.http.server.reactive.HttpHandler;
+import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.server.HandlerStrategies;
+import org.springframework.web.reactive.function.server.RouterFunctions;
+import reactor.core.Disposable;
+import reactor.core.publisher.Mono;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.server.HttpServer;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Starts the web UI (F10, ADR 1003) when the client starts, unless it plays self-play: it takes the lock next to
+ * the settings file, listens on {@code bestnode.ui.address} and {@code bestnode.ui.port}, writes the address with
+ * this start's key to {@code ui-key} next to the settings file, logs it and opens the default browser on it. When
+ * another client already holds the lock, it opens the browser on that client's UI instead and exits with 0.
+ */
+@Component
+public class UiServer implements SmartLifecycle {
+
+	private static final Logger LOG = LoggerFactory.getLogger(UiServer.class);
+
+	private final UiProperties properties;
+
+	private final SelfPlayProperties selfPlay;
+
+	private final Settings settings;
+
+	private final LocalMachine machine;
+
+	private final ApplicationExit exit;
+
+	private final UiAccess access;
+
+	private final HttpHandler handler;
+
+	private volatile Disposable running;
+
+	private volatile boolean started;
+
+	private volatile int port = -1;
+
+	public UiServer(UiProperties properties, SelfPlayProperties selfPlay, Settings settings, LocalMachine machine,
+			ApplicationExit exit, UiApi api, JsonMapper json) {
+		this.properties = properties;
+		this.selfPlay = selfPlay;
+		this.settings = settings;
+		this.machine = machine;
+		this.exit = exit;
+		this.access = new UiAccess(Clock.systemUTC());
+		HandlerStrategies strategies = HandlerStrategies.builder().codecs(codecs -> {
+			codecs.defaultCodecs().jacksonJsonEncoder(new JacksonJsonEncoder(json));
+			codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(json));
+		}).build();
+		this.handler = RouterFunctions.toHttpHandler(api.routes().filter(new UiGuard(access)), strategies);
+	}
+
+	@Override
+	public void start() {
+		started = true;
+		if (selfPlay.enabled()) {
+			LOG.info("Self-play: the web UI is not started");
+			return;
+		}
+		Path folder = settings.file().getParent();
+		Path lock = folder.resolve("ui.lock");
+		Path keyFile = folder.resolve("ui-key");
+		running = machine.lock(lock)
+			.flatMap(ours -> ours ? serve(keyFile) : handOver(keyFile))
+			.subscribe(ignored -> {
+			}, error -> {
+				if (portInUse(error)) {
+					LOG.error("The web UI cannot listen on {}:{}, another program uses the port; set bestnode.ui.port",
+							properties.address().getHostAddress(), properties.port());
+				}
+				else {
+					LOG.error("The web UI failed: {}", error.getMessage(), error);
+				}
+				exit.exit(1);
+			});
+	}
+
+	@Override
+	public void stop() {
+		started = false;
+		Disposable subscription = running;
+		if (subscription != null) {
+			subscription.dispose();
+		}
+	}
+
+	@Override
+	public boolean isRunning() {
+		return started;
+	}
+
+	/** The port the UI listens on, -1 before it does; for tests with port 0. */
+	public int port() {
+		return port;
+	}
+
+	/** This start's key; for tests. */
+	String key() {
+		return access.key();
+	}
+
+	/** Who is let in; for tests. */
+	UiAccess access() {
+		return access;
+	}
+
+	private Mono<Void> serve(Path keyFile) {
+		HttpServer server = HttpServer.create()
+			.bindAddress(() -> new InetSocketAddress(properties.address(), properties.port()))
+			.handle(new ReactorHttpHandlerAdapter(handler));
+		return Mono.usingWhen(server.bind(), bound -> listening(bound, keyFile).then(Mono.never()),
+				bound -> Mono.fromRunnable(bound::dispose));
+	}
+
+	private Mono<Void> listening(DisposableServer bound, Path keyFile) {
+		port = bound.port();
+		URI local = URI.create("http://localhost:" + port + "/?key=" + access.key());
+		Mono<List<String>> names = properties.loopback() ? Mono.just(List.of())
+				: Mono.zip(machine.hostName(), machine.addresses()).map(found -> {
+					List<String> all = new ArrayList<>(found.getT2());
+					all.add(found.getT1());
+					all.addAll(properties.allowedHosts());
+					return all;
+				});
+		return names.doOnNext(extra -> {
+			access.bound(port, extra);
+			LOG.info("The web UI is at {}", local);
+			if (!properties.loopback()) {
+				LOG.warn("The web UI listens on {} and is reachable from the network over plain HTTP: whoever reads the "
+						+ "traffic can take its key and make this client start programs. Use it only in a trusted network.",
+						properties.address().getHostAddress());
+				extra.stream().filter(name -> !name.equals("?")).distinct()
+					.forEach(name -> LOG.info("The web UI is at http://{}:{}/?key={}",
+							name.contains(":") ? "[" + name + "]" : name, port, access.key()));
+			}
+		})
+			.then(machine.replace(keyFile, local::toString))
+			.then(properties.openBrowser() ? machine.browse(local) : Mono.just(true))
+			.doOnNext(opened -> {
+				if (!opened) {
+					LOG.info("No browser can be opened on this machine; open the address above");
+				}
+			})
+			.then();
+	}
+
+	private Mono<Void> handOver(Path keyFile) {
+		return machine.read(keyFile).flatMap(address -> {
+			if (address.isEmpty()) {
+				LOG.error("Another BestNode client with the settings {} is starting; try again", settings.file());
+				exit.exit(1);
+				return Mono.<Void>empty();
+			}
+			LOG.info("A BestNode client with the settings {} already runs; opening its web UI", settings.file());
+			return machine.browse(URI.create(address.get().strip())).doOnNext(opened -> {
+				if (!opened) {
+					LOG.info("Its web UI is at {}", address.get().strip());
+				}
+				exit.exit(0);
+			}).then();
+		});
+	}
+
+	private static boolean portInUse(Throwable error) {
+		for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+			if (cause instanceof BindException
+					|| String.valueOf(cause.getMessage()).contains("Address already in use")) {
+				return true;
+			}
+		}
+		return false;
+	}
+}

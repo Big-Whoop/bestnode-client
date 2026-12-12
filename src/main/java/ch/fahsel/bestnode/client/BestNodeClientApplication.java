@@ -10,6 +10,9 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 public class BestNodeClientApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(BestNodeClientApplication.class, args);
+		SpringApplication application = new SpringApplication(BestNodeClientApplication.class);
+		// so that the web UI can open the default browser (F10); without a desktop it only logs its address
+		application.setHeadless(false);
+		application.run(args);
 	}
 }

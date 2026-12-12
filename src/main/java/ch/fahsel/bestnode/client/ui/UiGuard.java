@@ -1,0 +1,94 @@
+package ch.fahsel.bestnode.client.ui;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.util.Set;
+import org.springframework.http.HttpCookie;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseCookie;
+import org.springframework.web.reactive.function.server.HandlerFilterFunction;
+import org.springframework.web.reactive.function.server.HandlerFunction;
+import org.springframework.web.reactive.function.server.ServerRequest;
+import org.springframework.web.reactive.function.server.ServerResponse;
+import reactor.core.publisher.Mono;
+
+/**
+ * Checks every request to the web UI before it is handled (spec F10, "Protecting the UI"): an allowed
+ * {@code Host}; for a request that changes something an {@code Origin} of the UI itself and a JSON body; then the
+ * session cookie, which only {@code GET /?key=<this start's key>} hands out.
+ */
+final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerResponse> {
+
+	private static final Set<HttpMethod> READING = Set.of(HttpMethod.GET, HttpMethod.HEAD);
+
+	private static final String HOW_TO_OPEN = """
+			<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+			<title>BestNode client</title></head><body style="font-family: system-ui, sans-serif; margin: 2rem">
+			<h1>BestNode client</h1>
+			<p>This browser has not been let in. Open the address with the key that the client wrote to its log at
+			startup, or start the client again on this machine: it opens the UI in the default browser.</p>
+			</body></html>
+			""";
+
+	private final UiAccess access;
+
+	UiGuard(UiAccess access) {
+		this.access = access;
+	}
+
+	@Override
+	public Mono<ServerResponse> filter(ServerRequest request, HandlerFunction<ServerResponse> next) {
+		String host = request.headers().firstHeader(HttpHeaders.HOST);
+		if (!access.allowedHost(host)) {
+			return problem(HttpStatus.FORBIDDEN, "the UI does not answer to the host " + host);
+		}
+		boolean reading = READING.contains(request.method());
+		if (!reading) {
+			if (!UiAccess.sameOrigin(request.headers().firstHeader(HttpHeaders.ORIGIN), host)) {
+				return problem(HttpStatus.FORBIDDEN, "a change must come from the UI itself");
+			}
+			boolean hasBody = request.method() == HttpMethod.POST || request.method() == HttpMethod.PUT;
+			if (hasBody && !request.headers().contentType().map(MediaType.APPLICATION_JSON::isCompatibleWith).orElse(false)) {
+				return problem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "the UI takes JSON only");
+			}
+		}
+		String address = request.remoteAddress().map(InetSocketAddress::getAddress).map(UiAccess::urlHost).orElse("?");
+		if (reading && request.path().equals("/") && request.queryParam("key").isPresent()) {
+			return enter(request.queryParam("key").get(), address);
+		}
+		HttpCookie cookie = request.cookies().getFirst(access.cookie());
+		if (cookie == null || !access.validSession(cookie.getValue())) {
+			if (request.path().startsWith("/api/")) {
+				return problem(HttpStatus.UNAUTHORIZED, "open the UI with the address the client logged at startup");
+			}
+			return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
+		}
+		return next.handle(request);
+	}
+
+	private Mono<ServerResponse> enter(String key, String address) {
+		if (access.refused(address)) {
+			return problem(HttpStatus.TOO_MANY_REQUESTS, "too many wrong keys, try again in a minute");
+		}
+		if (!access.checkKey(key, address)) {
+			return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
+		}
+		ResponseCookie cookie = ResponseCookie.from(access.cookie(), access.session())
+			.httpOnly(true)
+			.sameSite("Strict")
+			.path("/")
+			.build();
+		return ServerResponse.seeOther(URI.create("/")).cookie(cookie).build();
+	}
+
+	static Mono<ServerResponse> problem(HttpStatus status, String message) {
+		return ServerResponse.status(status).contentType(MediaType.APPLICATION_JSON).bodyValue(new Problem(message));
+	}
+
+	/** The body of every error the API answers. */
+	record Problem(String error) {
+	}
+}

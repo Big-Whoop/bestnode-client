@@ -11,11 +11,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param url the server's WebSocket endpoint, {@code ws://} or {@code wss://}, ending in {@code /ws/client}
  * @param name the client's name; enough on an open server, ignored when a token is given
  * @param token the client's token from the server's configuration; at least 32 characters
- * @param engine the configured engine this client plays with; may be left out when only one is configured
  * @param connectTimeout how long connecting may take
  */
 @ConfigurationProperties("bestnode.server")
-public record ServerProperties(URI url, String name, String token, String engine,
+public record ServerProperties(URI url, String name, String token,
 		@DefaultValue("10s") Duration connectTimeout) {
 
 	/** The shortest token a server accepts. */
@@ -27,9 +26,6 @@ public record ServerProperties(URI url, String name, String token, String engine
 		}
 		if (name != null && name.isBlank()) {
 			name = null;
-		}
-		if (engine != null && engine.isBlank()) {
-			engine = null;
 		}
 		if (url != null) {
 			if (!"ws".equals(url.getScheme()) && !"wss".equals(url.getScheme())) {
@@ -43,8 +39,8 @@ public record ServerProperties(URI url, String name, String token, String engine
 			throw new IllegalArgumentException(
 					"bestnode.server.token must have at least " + MIN_TOKEN_LENGTH + " characters");
 		}
-		if (name != null && (name.length() > 100 || name.chars().anyMatch(Character::isISOControl))) {
-			throw new IllegalArgumentException("bestnode.server.name must be at most 100 printable characters");
+		if (name != null && (name.length() > 100 || name.chars().anyMatch(Character::isISOControl) || name.contains("/"))) {
+			throw new IllegalArgumentException("bestnode.server.name must be at most 100 printable characters without /");
 		}
 		if (connectTimeout.isNegative() || connectTimeout.isZero()) {
 			throw new IllegalArgumentException("bestnode.server.connect-timeout must be positive: " + connectTimeout);
@@ -54,6 +50,6 @@ public record ServerProperties(URI url, String name, String token, String engine
 	@Override
 	public String toString() {
 		return "ServerProperties[url=" + url + ", name=" + name + ", token=" + (token == null ? null : "***")
-				+ ", engine=" + engine + ", connectTimeout=" + connectTimeout + "]";
+				+ ", connectTimeout=" + connectTimeout + "]";
 	}
 }

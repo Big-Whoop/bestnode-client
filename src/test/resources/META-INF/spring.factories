@@ -1,0 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+ch.fahsel.bestnode.client.TestSettingsEnvironment

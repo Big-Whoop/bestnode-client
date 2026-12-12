@@ -1,21 +1,35 @@
 spring:
   application:
     name: bestnode-client
+  # The settings the web UI writes, read like any configuration file (F10). Settings for engines, servers or
+  # limits in a profile file (application-<profile>.yml) would win over it; keep them here or in the file.
+  config:
+    import: optional:file:${bestnode.settings-file}
   main:
-    # The client listens on no port: it only connects out to the server.
+    # Spring starts no web server: the web UI's server is started by the client itself (ui.UiServer), on the
+    # loopback interface unless bestnode.ui.address says otherwise.
     web-application-type: none
     # Its work runs on daemon threads, so the JVM is kept alive until the context closes.
     keep-alive: true
 
 bestnode:
+  # The YAML file the web UI writes: engines, limits and servers.
+  settings-file: ${user.home}/.bestnode/client.yaml
+  ui:
+    port: 8357
+    address: 127.0.0.1       # 0.0.0.0 makes the UI reachable from other machines: plain HTTP, trusted networks only
+    open-browser: true
+    allowed-hosts: []        # further host names the UI answers to when bound beyond loopback
   process:
     # Inherited environment variables an engine process does not get. The client's own
     # configuration, the server token among it, stays in the client.
     withheld-environment:
       - BESTNODE_*
-  # The engines the client may start. Only these programs are ever started. Example:
+  # The engines the client may start, usually written by the web UI. Only these programs are ever started.
+  # Example:
   #   engines:
   #     - name: stockfish
+  #       enabled: true
   #       command: /usr/bin/stockfish
   #       arguments: []
   #       working-directory:
@@ -37,14 +51,26 @@ bestnode:
     increment: 1s
     start-fen:               # empty: the start position
     pgn-directory: games
-  # The server this client plays for. Without a URL it connects nowhere; with one, self-play must be off.
-  # The client plays with one engine: the only one configured, or the one named here. Several engines
-  # are played by starting several clients.
+  # The servers this client can play for; it connects to one of them only when the user says so in the web UI.
+  #   servers:
+  #     - id: homelab
+  #       url: wss://bestnode.example.org/ws/client
+  #       name: ryzen            # the client's name on this server; enough on an open server
+  #       token:                 # from the server's configuration, if it has one (at least 32 characters)
+  #       connect-timeout: 10s
+  servers: []
+  # Before F10 a client had one server. A URL here is taken over once into bestnode.servers as "default".
   server:
-    url:                     # e.g. ws://bestnode.example.org/ws/client (wss:// with TLS)
-    name:                    # the client's name; enough on an open server
-    token:                   # from the server's configuration, if it has one (at least 32 characters)
-    engine:                  # one of bestnode.engines; may stay empty with a single engine
+    url:
+    name:
+    token:
     connect-timeout: 10s
+  # How much of this machine the engines may use at once, so that engines of one machine never share its
+  # hardware in a game against others. Run one client per machine. With the defaults the client plays one
+  # game at a time: two of its engines may meet, but only without pondering.
+  limits:
+    announced:               # the first n of bestnode.engines are offered to the server; empty: all
+    loaded: 2                # engine processes running at once
+    busy: 1                  # engines searching or pondering at once; at most loaded
   # The engine's info lines are sent to the server at most once per interval.
   info-interval: 100ms

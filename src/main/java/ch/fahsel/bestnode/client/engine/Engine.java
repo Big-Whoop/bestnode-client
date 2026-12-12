@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.SignalType;
 import reactor.core.publisher.Sinks;
 
 /**
@@ -56,11 +57,17 @@ public final class Engine {
 	 * has exited; a question still waiting then fails with {@link EngineExitedException}.
 	 */
 	public Mono<Void> run() {
+		// The questions learn of the end only after the end itself has gone downstream, so that a process that
+		// cannot start fails run() with its own error first. A cancel tells them nothing: whoever cancels run()
+		// cancels its questions too, and an error sent now would be dropped by them.
 		return process.output()
 			.doOnNext(line -> lines.tryEmitNext(line.strip()))
-			.doOnComplete(() -> lines.tryEmitError(new EngineExitedException(name)))
-			.doOnError(ex -> lines.tryEmitError(new EngineExitedException(name)))
-			.then();
+			.then()
+			.doFinally(signal -> {
+				if (signal != SignalType.CANCEL) {
+					lines.tryEmitError(new EngineExitedException(name));
+				}
+			});
 	}
 
 	/**

@@ -23,10 +23,19 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue Uci uci) {
 
 	public EngineProperties {
-		engines = List.copyOf(engines);
+		engines = checked(engines);
+	}
+
+	/**
+	 * The engines, checked: names and commands set, names unique.
+	 *
+	 * @throws IllegalArgumentException naming the property that is wrong
+	 */
+	public static List<Engine> checked(List<Engine> engines) {
+		List<Engine> copy = List.copyOf(engines);
 		Set<String> names = new HashSet<>();
-		for (int i = 0; i < engines.size(); i++) {
-			Engine engine = engines.get(i);
+		for (int i = 0; i < copy.size(); i++) {
+			Engine engine = copy.get(i);
 			if (engine.name() == null || engine.name().isBlank()) {
 				throw new IllegalArgumentException("bestnode.engines[" + i + "].name must not be blank");
 			}
@@ -38,6 +47,7 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 						"bestnode.engines[" + i + "].name: " + engine.name() + " is configured twice");
 			}
 		}
+		return copy;
 	}
 
 	/** The engine with this name, if one is configured. */
@@ -54,14 +64,23 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	 * @param workingDirectory where it runs, {@code null} for the client's own
 	 * @param options the UCI options to set, by name; a name with spaces or underscores is written in brackets,
 	 *        {@code "[Skill Level]": 10}
+	 * @param enabled whether it plays; a disabled engine is neither announced nor started for a game (F10)
 	 */
 	public record Engine(String name, String command, @DefaultValue List<String> arguments, Path workingDirectory,
-			@DefaultValue Map<String, String> options) {
+			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled) {
 
 		public Engine {
 			arguments = List.copyOf(arguments);
 			// in the order they were written, so that setoption goes out in that order
 			options = Collections.unmodifiableMap(new LinkedHashMap<>(options));
+		}
+
+		public Engine withEnabled(boolean changed) {
+			return new Engine(name, command, arguments, workingDirectory, options, changed);
+		}
+
+		public Engine withOptions(Map<String, String> changed) {
+			return new Engine(name, command, arguments, workingDirectory, changed, enabled);
 		}
 	}
 

@@ -8,8 +8,9 @@ span both repositories, the feature process and the protocol live in
 ## What the client is
 
 A Spring Boot application without a web server. It runs the user's UCI engines as local processes,
-connects out to a BestNode server over one WebSocket and plays the games it is assigned. It never accepts
-a connection and never runs anything the server sends as text: every UCI line is built by the client from
+connects out to a BestNode server over one WebSocket and plays the games it is assigned. It accepts
+connections only for its web UI (ADR 1003), from a browser holding the start key, on the loopback interface
+unless started with `bestnode.ui.address`, and it never runs anything the server sends as text: every UCI line is built by the client from
 typed protocol fields and checked (FEN syntax, moves in UCI notation, only options the engine reported).
 It starts only programs from its own configuration.
 
@@ -27,13 +28,14 @@ running. Timers are `Mono.delay` and `Flux.interval`.
 in classes annotated `@SchedulerWrapper`. Annotating another class is a decision with an ADR.
 
 **Subscribe only in a Lifecycle.** `subscribe` is called only in the `start` of a Spring `Lifecycle`;
-everything else is a branch of the stream it belongs to, so that a cancel reaches every engine process.
+everything else is a branch of the stream it belongs to, or is returned to the web UI's server, so that a
+cancel reaches every engine process.
 
 **State lives in the subscription.** What a pipeline accumulates lives in its operators or inside
 `Flux.defer`, never in a field captured when the pipeline is built.
 
-**Only the process executor starts processes** (`process.reactive`), and **only `link` talks to the
-server**.
+**Only the process executor starts processes** (`process.reactive`), **only `link` talks to the
+server**, and **only `ui` serves HTTP** (ADR 1003).
 
 **Conventions.** Constructor injection only; configuration through `@ConfigurationProperties` records named
 `*Properties`, never `@Value`; host names and URLs only in configuration; no deprecated API; no generic
