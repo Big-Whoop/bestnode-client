@@ -39,8 +39,8 @@ public record ServerProperties(URI url, String name, String token,
 			throw new IllegalArgumentException(
 					"bestnode.server.token must have at least " + MIN_TOKEN_LENGTH + " characters");
 		}
-		if (name != null && (name.length() > 100 || name.chars().anyMatch(Character::isISOControl))) {
-			throw new IllegalArgumentException("bestnode.server.name must be at most 100 printable characters");
+		if (name != null && (name.length() > 100 || name.chars().anyMatch(Character::isISOControl) || name.contains("/"))) {
+			throw new IllegalArgumentException("bestnode.server.name must be at most 100 printable characters without /");
 		}
 		if (connectTimeout.isNegative() || connectTimeout.isZero()) {
 			throw new IllegalArgumentException("bestnode.server.connect-timeout must be positive: " + connectTimeout);
