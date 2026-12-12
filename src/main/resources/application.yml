@@ -37,3 +37,14 @@ bestnode:
     increment: 1s
     start-fen:               # empty: the start position
     pgn-directory: games
+  # The server this client plays for. Without a URL it connects nowhere; with one, self-play must be off.
+  # The client plays with one engine: the only one configured, or the one named here. Several engines
+  # are played by starting several clients.
+  server:
+    url:                     # e.g. ws://bestnode.example.org/ws/client (wss:// with TLS)
+    name:                    # the client's name; enough on an open server
+    token:                   # from the server's configuration, if it has one (at least 32 characters)
+    engine:                  # one of bestnode.engines; may stay empty with a single engine
+    connect-timeout: 10s
+  # The engine's info lines are sent to the server at most once per interval.
+  info-interval: 100ms

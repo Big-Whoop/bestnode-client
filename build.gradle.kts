@@ -26,12 +26,34 @@ repositories {
             includeGroup("com.github.bhlangonijr")
         }
     }
+    // The protocol module, published by bestnode-server. GitHub Packages needs a token even to read:
+    // GITHUB_ACTOR/GITHUB_TOKEN in CI, gpr.user/gpr.key in ~/.gradle/gradle.properties locally. With
+    // -Pbestnode.local-protocol it comes from mavenLocal instead (publishToMavenLocal in bestnode-server).
+    exclusiveContent {
+        forRepository {
+            if (providers.gradleProperty("bestnode.local-protocol").isPresent) {
+                mavenLocal()
+            } else {
+                maven("https://maven.pkg.github.com/Big-Whoop/bestnode-server") {
+                    name = "BestNodeProtocol"
+                    credentials {
+                        username = providers.gradleProperty("gpr.user").orElse(providers.environmentVariable("GITHUB_ACTOR")).orNull
+                        password = providers.gradleProperty("gpr.key").orElse(providers.environmentVariable("GITHUB_TOKEN")).orNull
+                    }
+                }
+            }
+        }
+        filter {
+            includeGroup("ch.fahsel.bestnode")
+        }
+    }
 }
 
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
     implementation("org.springframework.boot:spring-boot-starter-webflux")
     implementation(libs.chesslib)
+    implementation(libs.bestnode.protocol)
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("io.projectreactor:reactor-test")

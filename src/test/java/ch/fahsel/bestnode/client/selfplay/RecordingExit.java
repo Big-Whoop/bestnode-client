@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 /** Remembers the exit code instead of ending the JVM of the tests. */
-class RecordingExit implements ApplicationExit {
+public class RecordingExit implements ApplicationExit {
 
 	private final AtomicReference<Integer> code = new AtomicReference<>();
 
@@ -17,12 +17,12 @@ class RecordingExit implements ApplicationExit {
 		code.compareAndSet(null, status);
 	}
 
-	Optional<Integer> code() {
+	public Optional<Integer> code() {
 		return Optional.ofNullable(code.get());
 	}
 
 	@TestConfiguration(proxyBeanMethods = false)
-	static class Config {
+	public static class Config {
 
 		@Bean
 		@Primary

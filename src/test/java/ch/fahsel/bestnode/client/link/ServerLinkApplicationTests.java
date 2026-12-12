@@ -1,0 +1,111 @@
+package ch.fahsel.bestnode.client.link;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import ch.fahsel.bestnode.client.engine.FakeEngines;
+import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
+import ch.fahsel.bestnode.client.selfplay.RecordingExit;
+import ch.fahsel.bestnode.protocol.Assign;
+import ch.fahsel.bestnode.protocol.BestMove;
+import ch.fahsel.bestnode.protocol.Color;
+import ch.fahsel.bestnode.protocol.End;
+import ch.fahsel.bestnode.protocol.Engines;
+import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Hello;
+import ch.fahsel.bestnode.protocol.Notation;
+import ch.fahsel.bestnode.protocol.Ping;
+import ch.fahsel.bestnode.protocol.Pong;
+import ch.fahsel.bestnode.protocol.Ready;
+import ch.fahsel.bestnode.protocol.Result;
+import ch.fahsel.bestnode.protocol.Termination;
+import ch.fahsel.bestnode.protocol.TimeControl;
+import ch.fahsel.bestnode.protocol.Version;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+/**
+ * The client against a server the test plays: hello, the engine's description, pongs, one seat played, and an
+ * exit with 1 when the server hangs up.
+ */
+@SpringBootTest(properties = { "bestnode.server.name=box-1", "bestnode.uci.quit-timeout=3s" })
+@Import(RecordingExit.Config.class)
+@DirtiesContext
+class ServerLinkApplicationTests {
+
+	private static final Duration WAIT = Duration.ofSeconds(30);
+
+	private static final FakeServer SERVER = new FakeServer();
+
+	private static final Path LOG = temporary().resolve("received");
+
+	@Autowired
+	private RecordingExit exit;
+
+	@DynamicPropertySource
+	static void server(DynamicPropertyRegistry registry) {
+		FakeEnginesProperties.register(registry, FakeEngines.engine("fake", "--log", LOG.toString()),
+				"bestnode.engines[0]");
+		registry.add("bestnode.server.url", () -> SERVER.url().toString());
+	}
+
+	@AfterAll
+	static void stopServer() {
+		SERVER.close();
+	}
+
+	@Test
+	void signsInDescribesItsEngineAndPlaysWhatItIsAssigned() {
+		Hello hello = SERVER.next(Hello.class, WAIT);
+		assertThat(hello.name()).isEqualTo("box-1");
+		assertThat(hello.token()).isNull();
+		assertThat(hello.protocol()).isEqualTo(Version.current());
+
+		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
+		Engines engines = SERVER.next(Engines.class, WAIT);
+		assertThat(engines.engines()).singleElement().satisfies(engine -> {
+			assertThat(engine.name()).isEqualTo("fake");
+			assertThat(engine.idName()).startsWith("FakeEngine ");
+		});
+
+		SERVER.send(new Ping(42));
+		assertThat(SERVER.next(Pong.class, WAIT).nonce()).isEqualTo(42);
+
+		UUID game = UUID.randomUUID();
+		SERVER.send(new Assign(game, Color.BLACK, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "other"));
+		assertThat(SERVER.next(Ready.class, WAIT)).isEqualTo(new Ready(game, Color.BLACK));
+		SERVER.send(new Go(game, Color.BLACK, List.of("e2e4"), 59_000, 60_000, 0, 0));
+		BestMove move = SERVER.next(BestMove.class, WAIT);
+		assertThat(move.gameId()).isEqualTo(game);
+		assertThat(Notation.isUciMove(move.move())).isTrue();
+		SERVER.send(new End(game, Color.BLACK, Result.WHITE_WINS, Termination.ABANDONED, "white left"));
+		await().atMost(WAIT).until(() -> FakeEngines.received(LOG).contains("quit"));
+		assertThat(exit.code()).isEmpty();
+
+		SERVER.hangUp();
+		await().atMost(WAIT).until(() -> exit.code().isPresent());
+		assertThat(exit.code()).contains(1);
+	}
+
+	private static Path temporary() {
+		try {
+			return Files.createTempDirectory("bestnode-link");
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException(ex);
+		}
+	}
+}

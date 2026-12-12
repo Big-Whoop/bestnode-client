@@ -1,0 +1,269 @@
+package ch.fahsel.bestnode.client.play;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import ch.fahsel.bestnode.client.engine.EngineLauncher;
+import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.FakeEngines;
+import ch.fahsel.bestnode.client.process.reactive.ReactiveProcessRunner;
+import ch.fahsel.bestnode.protocol.Assign;
+import ch.fahsel.bestnode.protocol.BestMove;
+import ch.fahsel.bestnode.protocol.Color;
+import ch.fahsel.bestnode.protocol.End;
+import ch.fahsel.bestnode.protocol.EngineDescription;
+import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Info;
+import ch.fahsel.bestnode.protocol.Notation;
+import ch.fahsel.bestnode.protocol.Ready;
+import ch.fahsel.bestnode.protocol.Result;
+import ch.fahsel.bestnode.protocol.SeatMessage;
+import ch.fahsel.bestnode.protocol.Stop;
+import ch.fahsel.bestnode.protocol.Termination;
+import ch.fahsel.bestnode.protocol.TimeControl;
+import ch.fahsel.bestnode.protocol.UciOption;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import reactor.core.Disposable;
+import reactor.core.publisher.Sinks;
+
+/** Assigned seats with the fake engine, without a network: the test plays the server. */
+class GamesTests {
+
+	private static final Duration WAIT = Duration.ofSeconds(30);
+
+	private static final UUID GAME = UUID.fromString("00000000-0000-0000-0000-000000000011");
+
+	private final ReactiveProcessRunner runner = new ReactiveProcessRunner();
+
+	private final Sinks.Many<SeatMessage> server = Sinks.many().unicast().onBackpressureBuffer();
+
+	private final BlockingQueue<SeatMessage> sent = new LinkedBlockingQueue<>();
+
+	private final List<SeatMessage> all = new CopyOnWriteArrayList<>();
+
+	private Disposable playing;
+
+	@TempDir
+	Path directory;
+
+	@AfterEach
+	void stop() {
+		if (playing != null) {
+			playing.dispose();
+		}
+		runner.close();
+	}
+
+	@Test
+	void describesTheEngineWithItsTypedOptions() {
+		Games games = games(FakeEngines.engine("fake", Map.of("Hash", "32")));
+
+		EngineDescription description = games.describe("fake").block(WAIT);
+
+		assertThat(description.name()).isEqualTo("fake");
+		assertThat(description.idName()).startsWith("FakeEngine ");
+		assertThat(description.options()).contains(new UciOption.Spin("Hash", 16, 1, 33554432),
+				new UciOption.Combo("Style", "Normal", List.of("Solid", "Normal", "Risky")));
+	}
+
+	@Test
+	void playsAnAssignedSeatWithTypedCommandsAndQuitsAfterTheEnd() {
+		Path log = directory.resolve("received");
+		Path pids = directory.resolve("pids");
+		play(FakeEngines.engine("fake", Map.of("Hash", "32"), "--log", log.toString(), "--pid-file", pids.toString()));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		assertThat(next()).isEqualTo(new Ready(GAME, Color.WHITE));
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 59_000, 1_000, 1_000));
+		BestMove first = next(BestMove.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(first.move(), "e7e5"), 58_000, 57_000, 1_000, 1_000));
+		next(BestMove.class);
+		server.tryEmitNext(new End(GAME, Color.WHITE, Result.DRAW, Termination.NORMAL, "stalemate"));
+
+		await().atMost(WAIT).until(() -> FakeEngines.received(log).contains("quit"));
+		assertThat(FakeEngines.received(log)).containsSubsequence("uci", "setoption name Hash value 32", "isready",
+				"ucinewgame", "isready", "position startpos", "go wtime 60000 btime 59000 winc 1000 binc 1000",
+				"position startpos moves " + first.move() + " e7e5", "go wtime 58000 btime 57000 winc 1000 binc 1000",
+				"quit");
+		assertThat(first.engineTimeMs()).isNotNegative();
+		assertThat(FakeEngines.pids(pids)).hasSize(1);
+	}
+
+	@Test
+	void runsOneProcessPerSeatAndStartsFromTheAssignedPosition() {
+		Path log = directory.resolve("received");
+		Path pids = directory.resolve("pids");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--pid-file", pids.toString()));
+		String fen = "k7/8/8/8/8/8/1p6/7K b - - 0 40";
+
+		server.tryEmitNext(assign(Color.WHITE, fen));
+		server.tryEmitNext(assign(Color.BLACK, fen));
+		next(Ready.class);
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.BLACK, List.of(), 1_000, 1_000, 0, 0));
+		next(BestMove.class);
+
+		assertThat(FakeEngines.pids(pids)).hasSize(2).doesNotHaveDuplicates();
+		assertThat(FakeEngines.received(log)).contains("position fen " + fen);
+	}
+
+	@Test
+	void sendsInfoAtMostOncePerInterval() {
+		play(FakeEngines.engine("fake", "--slow", "1000", "--infos", "50"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of("e2e4", "e7e5"), 60_000, 60_000, 0, 0));
+		next(BestMove.class);
+
+		List<Info> infos = all.stream().filter(Info.class::isInstance).map(Info.class::cast).toList();
+		assertThat(infos).hasSizeBetween(5, 12).allSatisfy(info -> {
+			assertThat(info.ply()).isEqualTo(2);
+			assertThat(info.pv()).containsExactly("e2e4", "e7e5");
+		});
+	}
+
+	@Test
+	void stopsTheSearchAndDropsItsBestMove() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--slow", "1500"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		server.tryEmitNext(new Stop(GAME, Color.WHITE));
+
+		await().atMost(WAIT).until(() -> FakeEngines.received(log).contains("stop"));
+		assertThat(poll(Duration.ofSeconds(2))).isNull();
+	}
+
+	@Test
+	void theNextSearchIsAnsweredByItsOwnBestMove() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--slow", "1500"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		server.tryEmitNext(new Stop(GAME, Color.WHITE));
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of("e2e4", "e7e5"), 59_000, 60_000, 0, 0));
+
+		BestMove move = next(BestMove.class);
+		assertThat(move.engineTimeMs()).isGreaterThanOrEqualTo(1_000);
+		assertThat(FakeEngines.received(log)).containsSubsequence("go wtime 60000 btime 60000 winc 0 binc 0", "stop",
+				"position startpos moves e2e4 e7e5", "go wtime 59000 btime 60000 winc 0 binc 0");
+		assertThat(all).filteredOn(BestMove.class::isInstance).hasSize(1);
+	}
+
+	@Test
+	void anEngineThatIgnoresStopEndsTheSeat() {
+		play(FakeEngines.engine("fake", "--late-after", "0"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		server.tryEmitNext(new Stop(GAME, Color.WHITE));
+
+		assertThat(next(End.class).reason()).contains("did not answer bestmove after stop");
+	}
+
+	@Test
+	void anEndDuringTheSearchStopsItAndQuitsAtOnce() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--slow", "20000", "--infos", "200"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		next(Info.class);
+		server.tryEmitNext(new End(GAME, Color.WHITE, Result.BLACK_WINS, Termination.ABANDONED, "white left"));
+
+		await().atMost(Duration.ofSeconds(10)).until(() -> FakeEngines.received(log).contains("quit"));
+		assertThat(FakeEngines.received(log)).containsSubsequence("go wtime 60000 btime 60000 winc 0 binc 0", "stop", "quit");
+		assertThat(poll(Duration.ofSeconds(1))).isNull();
+		assertThat(all).noneMatch(BestMove.class::isInstance);
+	}
+
+	@Test
+	void refusesWhatItCannotSendToAnEngine() {
+		Path pids = directory.resolve("pids");
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--pid-file", pids.toString(), "--log", log.toString()));
+		UUID other = UUID.randomUUID();
+
+		server.tryEmitNext(new Assign(other, Color.WHITE, "stockfish", Notation.START_FEN, new TimeControl(1_000, 0), "x"));
+		assertThat(next(End.class).reason()).contains("not stockfish");
+		server.tryEmitNext(new Assign(other, Color.BLACK, "fake", "8/8/8 w - - 0 1", new TimeControl(1_000, 0), "x"));
+		assertThat(next(End.class).reason()).contains("not a FEN");
+		assertThat(FakeEngines.pids(pids)).isEmpty();
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of("e2e4\nquit"), 1_000, 1_000, 0, 0));
+		assertThat(next(End.class).reason()).contains("not UCI notation");
+		assertThat(FakeEngines.received(log)).noneMatch(line -> line.startsWith("position"));
+	}
+
+	@Test
+	void reportsAnEngineThatExitsDuringTheGame() {
+		play(FakeEngines.engine("fake", "--exit-after", "0"));
+
+		server.tryEmitNext(assign(Color.BLACK, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.BLACK, List.of("e2e4"), 1_000, 1_000, 0, 0));
+
+		assertThat(next(End.class).reason()).contains("exited");
+	}
+
+	private void play(EngineProperties.Engine engine) {
+		playing = games(engine).play(engine.name(), server.asFlux()).subscribe(message -> {
+			all.add(message);
+			sent.add(message);
+		});
+	}
+
+	private Games games(EngineProperties.Engine engine) {
+		var engines = new EngineProperties(List.of(engine), FakeEngines.LIMITS);
+		return new Games(new EngineLauncher(runner, engines), engines, new PlayProperties(Duration.ofMillis(100)));
+	}
+
+	private static Assign assign(Color color, String fen) {
+		return new Assign(GAME, color, "fake", fen, new TimeControl(60_000, 1_000), "other (box)");
+	}
+
+	private SeatMessage next() {
+		SeatMessage message = poll(WAIT);
+		assertThat(message).as("a message within %s", WAIT).isNotNull();
+		return message;
+	}
+
+	private <T extends SeatMessage> T next(Class<T> type) {
+		while (true) {
+			SeatMessage message = next();
+			if (type.isInstance(message)) {
+				return type.cast(message);
+			}
+		}
+	}
+
+	private SeatMessage poll(Duration timeout) {
+		try {
+			return sent.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(ex);
+		}
+	}
+}
