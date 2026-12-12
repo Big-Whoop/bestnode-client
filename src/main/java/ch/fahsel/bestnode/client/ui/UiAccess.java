@@ -48,8 +48,19 @@ final class UiAccess {
 
 	private final Map<String, Deque<Instant>> wrongKeys = new ConcurrentHashMap<>();
 
-	UiAccess(Clock clock) {
+	private final boolean keyNeeded;
+
+	/**
+	 * @param keyNeeded whether a browser needs this start's key: only when the UI is bound beyond loopback; on
+	 * loopback the {@code Host} and {@code Origin} checks alone keep web pages out (Peter, 2026-12-12)
+	 */
+	UiAccess(Clock clock, boolean keyNeeded) {
 		this.clock = clock;
+		this.keyNeeded = keyNeeded;
+	}
+
+	boolean keyNeeded() {
+		return keyNeeded;
 	}
 
 	String key() {

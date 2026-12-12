@@ -29,8 +29,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Starts the web UI (F10, ADR 1003) when the client starts, unless it plays self-play: it takes the lock next to
- * the settings file, listens on {@code bestnode.ui.address} and {@code bestnode.ui.port}, writes the address with
- * this start's key to {@code ui-key} next to the settings file, logs it and opens the default browser on it. When
+ * the settings file, listens on {@code bestnode.ui.address} and {@code bestnode.ui.port}, writes the address (beyond
+ * loopback with this start's key) to {@code ui-key} next to the settings file, logs it and opens the default browser on it. When
  * another client already holds the lock, it opens the browser on that client's UI instead and exits with 0.
  */
 @Component
@@ -65,7 +65,7 @@ public class UiServer implements SmartLifecycle {
 		this.settings = settings;
 		this.machine = machine;
 		this.exit = exit;
-		this.access = new UiAccess(Clock.systemUTC());
+		this.access = new UiAccess(Clock.systemUTC(), !properties.loopback());
 		HandlerStrategies strategies = HandlerStrategies.builder().codecs(codecs -> {
 			codecs.defaultCodecs().jacksonJsonEncoder(new JacksonJsonEncoder(json));
 			codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(json));
@@ -137,7 +137,8 @@ public class UiServer implements SmartLifecycle {
 
 	private Mono<Void> listening(DisposableServer bound, Path keyFile) {
 		port = bound.port();
-		URI local = URI.create("http://localhost:" + port + "/?key=" + access.key());
+		// on loopback the UI needs no key (Peter, 2026-12-12); beyond it the browser comes in with this start's key
+		URI local = URI.create("http://localhost:" + port + "/" + (access.keyNeeded() ? "?key=" + access.key() : ""));
 		Mono<List<String>> names = properties.loopback() ? Mono.just(List.of())
 				: Mono.zip(machine.hostName(), machine.addresses()).map(found -> {
 					List<String> all = new ArrayList<>(found.getT2());

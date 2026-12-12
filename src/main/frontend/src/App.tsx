@@ -42,7 +42,7 @@ export function App() {
       <div className="mx-auto max-w-xl p-6">
         <h1 className="mb-2 text-lg font-bold">BestNode client</h1>
         <p>
-          This browser has not been let in. Open the address with the key that the client wrote to its log at startup, or start
+          This browser has not been let in. The client listens beyond this machine, so open the address with the key that it wrote to its log at startup, or start
           the client again on its machine: it opens the UI in the default browser.
         </p>
       </div>

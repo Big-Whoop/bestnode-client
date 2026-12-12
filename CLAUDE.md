@@ -9,8 +9,8 @@ span both repositories, the feature process and the protocol live in
 
 A Spring Boot application without a web server. It runs the user's UCI engines as local processes,
 connects out to a BestNode server over one WebSocket and plays the games it is assigned. It accepts
-connections only for its web UI (ADR 1003), from a browser holding the start key, on the loopback interface
-unless started with `bestnode.ui.address`, and it never runs anything the server sends as text: every UCI line is built by the client from
+connections only for its web UI (ADR 1003): on the loopback interface, or from a browser holding the start key
+when started with `bestnode.ui.address`; and it never runs anything the server sends as text: every UCI line is built by the client from
 typed protocol fields and checked (FEN syntax, moves in UCI notation, only options the engine reported).
 It starts only programs from its own configuration.
 

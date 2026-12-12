@@ -17,10 +17,13 @@ when reachable from the network, for everyone on it.
 - The client serves a web UI and its JSON API on `bestnode.ui.address` (default `127.0.0.1`) and
   `bestnode.ui.port` (default 8357). Its own Reactor Netty server, started by `ui.UiServer` (a `Lifecycle`), serves
   router functions; Spring Boot starts no web server (`web-application-type: none`), and self-play starts none.
-- Every request needs the session cookie that only `GET /?key=<key>` hands out, with a key that is new at every
-  start (32 random bytes) and is written, readable only by the user, next to the settings file; an allowed `Host`
+- Every request needs an allowed `Host`
   (loopback names, and beyond loopback the machine's names and addresses and `bestnode.ui.allowed-hosts`); and for
-  a change an `Origin` of the UI itself and a JSON body. Wrong keys are limited per address.
+  a change an `Origin` of the UI itself and a JSON body. Bound beyond loopback, every request also needs the
+  session cookie that only `GET /?key=<key>` hands out, with a key that is new at every start (32 random bytes)
+  and is written, readable only by the user, next to the settings file; wrong keys are limited per address. On
+  loopback there is no key (amended 2026-12-12, Peter: "Mach das Secret auf http://localhost:8357 weg"): every
+  program and user of the machine can use the UI, web pages in the browser still cannot.
 - Beyond loopback the UI is plain HTTP and is meant for a trusted network only; the client says so at WARN.
 - The settings the UI edits live in one YAML file in the client's own property format, imported at startup and
   rewritten atomically, readable only by the user, on every save. The client still starts only programs from its
@@ -34,7 +37,7 @@ when reachable from the network, for everyone on it.
 ## Consequences
 
 - "It never accepts a connection" in `CLAUDE.md` becomes "it accepts connections only for its web UI, from a
-  browser holding the start key".
+  browser on loopback, or one holding the start key beyond it".
 - Whoever can read the traffic of a UI bound beyond loopback can take the key; TLS for the UI would be a later
   decision.
 - A client restarted on a machine without a desktop needs someone to open its UI (SSH tunnel, or the address it
