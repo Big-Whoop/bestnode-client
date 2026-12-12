@@ -1,0 +1,46 @@
+import { describe as group, expect, it } from 'vitest';
+import { active, clock, describe, disconnectAction, timeControl, tone } from '@/lib/connection';
+import type { ConnectionState } from '@/lib/types';
+
+const state = (o: Partial<ConnectionState>): ConnectionState => ({
+  server: 'homelab',
+  phase: 'CONNECTED',
+  since: '2026-12-12T13:00:00Z',
+  software: null,
+  protocol: null,
+  code: null,
+  reason: null,
+  ...o,
+});
+
+group('the connection state', () => {
+  it('names the server unless offline', () => {
+    expect(describe(state({}))).toBe('Connected: homelab');
+    expect(describe(state({ phase: 'OFFLINE' }))).toBe('Offline');
+    expect(describe(state({ phase: 'REFUSED' }))).toBe('Refused: homelab');
+  });
+
+  it('is active while connecting, connected and disconnecting', () => {
+    expect(active(state({ phase: 'CONNECTING' }))).toBe(true);
+    expect(active(state({ phase: 'DISCONNECTING' }))).toBe(true);
+    expect(active(state({ phase: 'LOST' }))).toBe(false);
+    expect(tone('LOST')).toBe('danger');
+    expect(tone('CONNECTED')).toBe('success');
+  });
+
+  it('shows clocks and time controls', () => {
+    expect(clock(61_500)).toBe('1:01');
+    expect(clock(3_725_000)).toBe('1:02:05');
+    expect(clock(null)).toBe('–');
+    expect(timeControl({ initialMs: 60_000, incrementMs: 1_000 })).toBe('1+1');
+    expect(timeControl({ initialMs: 20_000, incrementMs: 200 })).toBe('20s+0.2');
+  });
+});
+
+group('disconnecting', () => {
+  it('asks only while games run and the client does not wait for them yet', () => {
+    expect(disconnectAction('CONNECTED', 0)).toBe('now');
+    expect(disconnectAction('CONNECTED', 2)).toBe('ask');
+    expect(disconnectAction('DISCONNECTING', 2)).toBe('now');
+  });
+});

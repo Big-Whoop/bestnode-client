@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.play;
 
 import ch.fahsel.bestnode.client.engine.Engine;
+import ch.fahsel.bestnode.client.engine.EngineCatalog;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineExitedException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
@@ -17,7 +18,6 @@ import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Info;
-import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.SeatMessage;
 import ch.fahsel.bestnode.protocol.Stop;
@@ -61,16 +61,22 @@ public class Games {
 	/** The most lines a tournament may ask for. */
 	static final int MAX_MULTI_PV = 8;
 
+	/** How often a reading waits for a free engine slot to be checked again. */
+	private static final Duration SLOT_POLL = Duration.ofMillis(250);
+
 	private final EngineLauncher launcher;
 
-	private final EngineProperties engines;
+	private final EngineCatalog catalog;
 
 	private final PlayProperties properties;
 
-	public Games(EngineLauncher launcher, EngineProperties engines, PlayProperties properties) {
+	private final Machine machine;
+
+	public Games(EngineLauncher launcher, EngineCatalog catalog, MachineLimits limits, PlayProperties properties) {
 		this.launcher = launcher;
-		this.engines = engines;
+		this.catalog = catalog;
 		this.properties = properties;
+		this.machine = new Machine(limits);
 	}
 
 	/**
@@ -78,22 +84,53 @@ public class Games {
 	 * it. Fails with an {@link EngineException} when it cannot be started or rejects its options.
 	 */
 	public Mono<EngineDescription> describe(String engineName) {
-		return Mono.defer(() -> {
+		return read(engineName, true).map(info -> Descriptions.of(engineName, info));
+	}
+
+	/**
+	 * Starts the engine once, runs its handshake without setting any option, reads what it reports, with the
+	 * defaults of its options, and quits it; for the web UI's options form (F10).
+	 */
+	public Mono<EngineInfo> inspect(String engineName) {
+		return read(engineName, false);
+	}
+
+	/** How many engines are loaded and busy now, against the limits. */
+	public Load load() {
+		return machine.load();
+	}
+
+	/**
+	 * Reads an engine: it is loaded for the moment, so it waits for a free slot of {@code loaded} (F10) and holds it
+	 * until the engine has exited.
+	 */
+	private Mono<EngineInfo> read(String engineName, boolean configured) {
+		Object reading = new Object();
+		Mono<Object> slot = Mono.fromSupplier(() -> machine.takeReading(reading))
+			.filter(Boolean::booleanValue)
+			.map(taken -> reading)
+			.repeatWhenEmpty(Integer.MAX_VALUE, ticks -> ticks.delayElements(SLOT_POLL));
+		return Mono.usingWhen(slot, held -> Mono.defer(() -> {
 			Engine engine = launcher.launch(engineName);
-			Mono<EngineDescription> description = engine.start(options(engineName))
-				.map(info -> Descriptions.of(engineName, info))
-				.flatMap(described -> quit(engine).thenReturn(described));
-			return Flux.merge(engine.run().then(Mono.<EngineDescription>empty()), description).next();
-		});
+			// An engine that exits is reported once, below: run() ends first, and a question that learns of the
+			// exit later must not fail a second time.
+			Mono<EngineInfo> info = engine.start(configured ? options(engineName) : Map.of())
+				.flatMap(read -> quit(engine).thenReturn(read))
+				.onErrorResume(EngineExitedException.class, exited -> Mono.empty());
+			return Flux.merge(engine.run().then(Mono.<EngineInfo>empty()), info)
+				.next()
+				.switchIfEmpty(Mono.error(() -> new EngineExitedException(engineName)));
+		}), held -> Mono.fromRunnable(() -> machine.releaseReading(held)))
+			.onErrorMap(error -> !(error instanceof EngineException),
+					error -> new EngineException(engineName + " cannot be started: " + error.getMessage(), error));
 	}
 
 	/**
 	 * Plays every seat the server's messages assign to one of the announced engines, within the client's limits,
 	 * and emits the messages for the server.
 	 */
-	public Flux<SeatMessage> play(List<String> engineNames, Limits limits, Flux<SeatMessage> fromServer) {
+	public Flux<SeatMessage> play(List<String> engineNames, Flux<SeatMessage> fromServer) {
 		return Flux.defer(() -> {
-			var machine = new Machine(limits);
 			// A seat is given back with its game's end, so that the server's next assign finds it free even while
 			// the old engine is still quitting.
 			return fromServer.doOnNext(message -> {
@@ -226,7 +263,7 @@ public class Games {
 		String goLine = UciCommands.go(Duration.ofMillis(go.whiteMs()), Duration.ofMillis(go.blackMs()),
 				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
 		long remaining = assign.color() == Color.WHITE ? go.whiteMs() : go.blackMs();
-		Duration limit = Duration.ofMillis(Math.max(0, remaining)).plus(engines.uci().bestmoveGrace()).plus(PATIENCE);
+		Duration limit = Duration.ofMillis(Math.max(0, remaining)).plus(catalog.engines().uci().bestmoveGrace()).plus(PATIENCE);
 		return Flux.defer(() -> {
 			List<UciMove> expected = seating.pondering().getAndSet(null);
 			boolean hit = moves.equals(expected);
@@ -241,7 +278,7 @@ public class Games {
 			// Subscribed first: it writes position and go, so a stop always follows the go it stops. After a stop
 			// the engine has quit-timeout to answer; its late bestmove must not answer the next go.
 			Mono<Engine.BestMove> answer = before.then(hit ? engine.ponderhit(limit) : engine.go(position, goLine, limit))
-				.timeout(halting.asMono().then(Mono.delay(engines.uci().quitTimeout())))
+				.timeout(halting.asMono().then(Mono.delay(catalog.engines().uci().quitTimeout())))
 				.cache();
 			Mono<SeatMessage> best = answer.filter(move -> !halted.get())
 				.<SeatMessage>map(move -> {
@@ -350,7 +387,7 @@ public class Games {
 	}
 
 	private Mono<Void> quit(Engine engine) {
-		Duration timeout = engines.uci().quitTimeout();
+		Duration timeout = catalog.engines().uci().quitTimeout();
 		return Mono.fromRunnable(engine::quit)
 			.then(engine.exited()
 				.timeout(timeout, Mono.fromRunnable(
@@ -358,7 +395,7 @@ public class Games {
 	}
 
 	private Map<String, String> options(String engineName) {
-		return engines.engine(engineName).map(EngineProperties.Engine::options).orElse(Map.of());
+		return catalog.engines().engine(engineName).map(EngineProperties.Engine::options).orElse(Map.of());
 	}
 
 	/**

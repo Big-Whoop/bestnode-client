@@ -9,3 +9,4 @@ so they never collide with the server's.
 |---|---|---|
 | [1001](1001-process-executor-from-pius.md) | The process executor comes from PIUS | accepted |
 | [1002](1002-local-machine-wrapper.md) | Files and the host name go through `LocalMachine` | accepted |
+| [1003](1003-web-ui-on-the-client.md) | The client has a web UI and listens for it | accepted |

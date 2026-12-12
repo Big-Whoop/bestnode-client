@@ -9,17 +9,20 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 
-/** Prepares the configured engines, through the process executor. Starts nothing that is not configured. */
+/**
+ * Prepares the configured engines, through the process executor. Starts nothing that is not configured now: the
+ * catalog is asked at every launch.
+ */
 @Component
 public class EngineLauncher {
 
 	private final ProcessRunner processes;
 
-	private final EngineProperties properties;
+	private final EngineCatalog catalog;
 
-	public EngineLauncher(ProcessRunner processes, EngineProperties properties) {
+	public EngineLauncher(ProcessRunner processes, EngineCatalog catalog) {
 		this.processes = processes;
-		this.properties = properties;
+		this.catalog = catalog;
 	}
 
 	/**
@@ -28,6 +31,7 @@ public class EngineLauncher {
 	 * @throws IllegalArgumentException when no engine of this name is configured
 	 */
 	public Engine launch(String name) {
+		EngineProperties properties = catalog.engines();
 		EngineProperties.Engine engine = properties.engine(name)
 			.orElseThrow(() -> new IllegalArgumentException("No engine named " + name + " is configured"));
 		List<String> command = new ArrayList<>();

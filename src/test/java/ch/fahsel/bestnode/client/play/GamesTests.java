@@ -456,15 +456,20 @@ class GamesTests {
 
 	private void play(Limits limits, EngineProperties.Engine... engines) {
 		List<String> names = java.util.Arrays.stream(engines).map(EngineProperties.Engine::name).toList();
-		playing = games(engines).play(names, limits, server.asFlux()).subscribe(message -> {
+		playing = games(limits, engines).play(names, server.asFlux()).subscribe(message -> {
 			all.add(message);
 			sent.add(message);
 		});
 	}
 
 	private Games games(EngineProperties.Engine... configured) {
+		return games(new Limits(2, 1), configured);
+	}
+
+	private Games games(Limits limits, EngineProperties.Engine... configured) {
 		var engines = new EngineProperties(List.of(configured), FakeEngines.LIMITS);
-		return new Games(new EngineLauncher(runner, engines), engines, new PlayProperties(Duration.ofMillis(100)));
+		return new Games(new EngineLauncher(runner, () -> engines), () -> engines, () -> limits,
+				new PlayProperties(Duration.ofMillis(100)));
 	}
 
 	private static Assign assign(Color color, String fen) {

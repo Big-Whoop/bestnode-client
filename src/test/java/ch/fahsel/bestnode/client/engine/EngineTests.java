@@ -146,7 +146,7 @@ class EngineTests {
 
 	@Test
 	void runsOnlyConfiguredEngines() {
-		EngineLauncher launcher = new EngineLauncher(runner, new EngineProperties(List.of(FakeEngines.engine("fake")), FakeEngines.LIMITS));
+		EngineLauncher launcher = new EngineLauncher(runner, () -> new EngineProperties(List.of(FakeEngines.engine("fake")), FakeEngines.LIMITS));
 
 		assertThatThrownBy(() -> launcher.launch("/bin/sh")).isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("No engine named /bin/sh is configured");
@@ -157,7 +157,7 @@ class EngineTests {
 	}
 
 	private Engine launch(EngineProperties.Engine definition, EngineProperties.Uci limits) {
-		return new EngineLauncher(runner, new EngineProperties(List.of(definition), limits)).launch(definition.name());
+		return new EngineLauncher(runner, () -> new EngineProperties(List.of(definition), limits)).launch(definition.name());
 	}
 
 	/** The question, with the engine running beside it; then {@code quit} and its exit. */

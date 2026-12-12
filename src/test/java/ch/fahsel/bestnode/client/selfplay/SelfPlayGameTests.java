@@ -197,7 +197,7 @@ class SelfPlayGameTests {
 	}
 
 	private EngineLauncher launcher(EngineProperties engines) {
-		return new EngineLauncher(runner, engines);
+		return new EngineLauncher(runner, () -> engines);
 	}
 
 	private static EngineProperties engines(EngineProperties.Engine... engines) {

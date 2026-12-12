@@ -4,6 +4,7 @@ import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.Limits;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -12,16 +13,38 @@ import java.util.UUID;
  * The seats this client holds and what they cost its machine, by the server's rules (ADR 0019 of bestnode-server):
  * each seat one loaded and one busy engine, except that the two seats of one game cost one busy engine without
  * pondering. A seat counts from its {@code assign} to its game's {@code end}. Guards the machine against a server
- * that assigns more than the limits allow. One per connection, created inside its subscription.
+ * that assigns more than the limits allow. An engine started only to read what it reports (F10) counts as one
+ * loaded engine while it runs. One per client, because readings and games of all connections share the machine;
+ * every seat and reading is given back when its subscription ends. The limits are asked for at each check, so a
+ * change in the web UI applies at once.
  */
 final class Machine {
 
-	private final Limits limits;
+	private final MachineLimits source;
 
 	private final Map<UUID, Game> games = new HashMap<>();
 
-	Machine(Limits limits) {
-		this.limits = limits;
+	private final Set<Object> readings = new HashSet<>();
+
+	Machine(MachineLimits source) {
+		this.source = source;
+	}
+
+	/** Takes a loaded slot for reading an engine, if one is free. */
+	synchronized boolean takeReading(Object reading) {
+		if (loaded() + 1 > source.limits().loaded()) {
+			return false;
+		}
+		return readings.add(reading);
+	}
+
+	synchronized void releaseReading(Object reading) {
+		readings.remove(reading);
+	}
+
+	synchronized Load load() {
+		Limits limits = source.limits();
+		return new Load(loaded(), busy(), limits.loaded(), limits.busy());
 	}
 
 	/**
@@ -35,6 +58,7 @@ final class Machine {
 		if (!seats.add(color)) {
 			return "the seat is already taken";
 		}
+		Limits limits = source.limits();
 		var after = new Game(seats, ponder);
 		int loaded = loaded() - (before == null ? 0 : before.loaded()) + after.loaded();
 		int busy = busy() - (before == null ? 0 : before.busy()) + after.busy();
@@ -64,7 +88,7 @@ final class Machine {
 	}
 
 	synchronized int loaded() {
-		return games.values().stream().mapToInt(Game::loaded).sum();
+		return games.values().stream().mapToInt(Game::loaded).sum() + readings.size();
 	}
 
 	synchronized int busy() {

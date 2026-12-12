@@ -6,3 +6,7 @@
 application-local.yml
 .gradle/
 build/
+src/main/frontend/node_modules/
+src/main/frontend/dist/
+src/main/frontend/.vite/
+src/main/frontend/.vitest-cache/

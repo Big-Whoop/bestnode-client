@@ -6,10 +6,13 @@ import java.time.Duration;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
+import reactor.netty.http.websocket.WebsocketOutbound;
 import tools.jackson.databind.json.JsonMapper;
 
 /** A server with one WebSocket endpoint, played by the test: it sends what the test says and keeps what it gets. */
@@ -19,17 +22,29 @@ final class FakeServer implements AutoCloseable {
 
 	private final BlockingQueue<Message> received = new LinkedBlockingQueue<>();
 
-	private final Sinks.Many<String> outgoing = Sinks.many().unicast().onBackpressureBuffer();
+	/** The messages to the client of the current connection; each connection gets its own. */
+	private final AtomicReference<Sinks.Many<String>> outgoing = new AtomicReference<>(
+			Sinks.many().unicast().onBackpressureBuffer());
 
 	private final DisposableServer server;
+
+	private final AtomicInteger connections = new AtomicInteger();
+
+	private final AtomicReference<WebsocketOutbound> current = new AtomicReference<>();
 
 	FakeServer() {
 		server = HttpServer.create()
 			.host("127.0.0.1")
 			.port(0)
 			.route(routes -> routes.ws("/ws/client",
-					(in, out) -> Mono.firstWithSignal(out.sendString(outgoing.asFlux()).then(),
-							in.receive().asString().doOnNext(text -> received.add(json.readValue(text, Message.class))).then())))
+					(in, out) -> Mono.defer(() -> {
+						Sinks.Many<String> messages = connections.getAndIncrement() == 0 ? outgoing.get()
+								: Sinks.many().unicast().onBackpressureBuffer();
+						outgoing.set(messages);
+						current.set(out);
+						return Mono.firstWithSignal(out.sendString(messages.asFlux()).then(),
+							in.receive().asString().doOnNext(text -> received.add(json.readValue(text, Message.class))).then());
+					})))
 			.bindNow();
 	}
 
@@ -38,12 +53,22 @@ final class FakeServer implements AutoCloseable {
 	}
 
 	void send(Message message) {
-		outgoing.tryEmitNext(json.writeValueAsString(message));
+		outgoing.get().tryEmitNext(json.writeValueAsString(message));
+	}
+
+	/** How many connections the client opened. */
+	int connections() {
+		return connections.get();
+	}
+
+	/** Closes the connection with a close code, as a server that refuses the client does. */
+	void refuse(int code, String reason) {
+		current.get().sendClose(code, reason).subscribe();
 	}
 
 	/** Ends the connection from the server's side. */
 	void hangUp() {
-		outgoing.tryEmitComplete();
+		outgoing.get().tryEmitComplete();
 	}
 
 	/** The next message of the given type from the client; messages of other types before it are skipped. */

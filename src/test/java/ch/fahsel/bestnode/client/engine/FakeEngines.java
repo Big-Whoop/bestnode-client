@@ -26,7 +26,7 @@ public final class FakeEngines {
 	public static EngineProperties.Engine engine(String name, Map<String, String> options, String... flags) {
 		List<String> arguments = new ArrayList<>(List.of("-cp", chesslib(), source().toString()));
 		arguments.addAll(Arrays.asList(flags));
-		return new EngineProperties.Engine(name, java(), arguments, null, options);
+		return new EngineProperties.Engine(name, java(), arguments, null, options, true);
 	}
 
 	public static EngineProperties.Engine engine(String name, String... flags) {
