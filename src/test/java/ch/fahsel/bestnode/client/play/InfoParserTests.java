@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Score;
+import ch.fahsel.bestnode.protocol.Wdl;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,15 @@ class InfoParserTests {
 
 		assertThat(InfoParser.parse(line, GAME, Color.BLACK, 1)).contains(new Info(GAME, Color.BLACK, 1, 2, 24, 31,
 				new Score(-18, null, Score.Bound.UPPER), 1_849_264L, 1_201_000L, 1_540L, List.of("e7e5", "g1f3", "b8c6", "f1b5")));
+	}
+
+	@Test
+	void readsWinDrawAndLossChances() {
+		String line = "info depth 42 seldepth 33 multipv 1 score cp 0 wdl 4 992 4 nodes 35790923 nps 40259755 hashfull 30 "
+				+ "tbhits 0 time 889 pv g3g4 d7c6";
+
+		assertThat(InfoParser.parse(line, GAME, Color.WHITE, 60).orElseThrow().score())
+			.isEqualTo(new Score(0, null, null, new Wdl(4, 992, 4)));
 	}
 
 	@Test

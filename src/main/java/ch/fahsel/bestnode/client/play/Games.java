@@ -340,7 +340,8 @@ public class Games {
 	}
 
 	/**
-	 * The configured options, with {@code MultiPV} and {@code Ponder} from the assign when the engine has them.
+	 * The configured options, with {@code MultiPV} and {@code Ponder} from the assign when the engine has them,
+	 * and {@code UCI_ShowWDL} on when the engine has it and the configuration does not set it.
 	 * Fails with an {@link EngineException} when the assign needs an option the engine lacks, which the server
 	 * should have checked already.
 	 */
@@ -358,6 +359,9 @@ public class Games {
 		Map<String, String> options = new LinkedHashMap<>(options(engineName));
 		setting(info, options, "MultiPV", Integer.toString(assign.lines()));
 		setting(info, options, "Ponder", Boolean.toString(assign.pondering()));
+		if (options.keySet().stream().noneMatch(key -> key.strip().equalsIgnoreCase("UCI_ShowWDL"))) {
+			setting(info, options, "UCI_ShowWDL", "true");
+		}
 		return options;
 	}
 
