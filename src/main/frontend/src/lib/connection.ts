@@ -61,3 +61,11 @@ export function timeControl(tc: { initialMs: number; incrementMs: number } | nul
   const initial = tc.initialMs % 60000 === 0 ? `${tc.initialMs / 60000}` : `${tc.initialMs / 1000}s`;
   return `${initial}+${tc.incrementMs / 1000}`;
 }
+
+/**
+ * What the Disconnect button does: leave at once when no game runs or the client already waits for its games
+ * (then it reads "Leave now"), otherwise ask whether to wait for the running games.
+ */
+export function disconnectAction(phase: Phase, runningGames: number): 'now' | 'ask' {
+  return phase === 'DISCONNECTING' || runningGames === 0 ? 'now' : 'ask';
+}

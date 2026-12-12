@@ -30,6 +30,11 @@ const view: OptionsView = {
 };
 
 describe('the options form', () => {
+  it('drops a configured option the engine does not report', () => {
+    const stale: OptionsView = { ...view, configured: { hash: '256', 'Old Option': '3' }, unknown: ['Old Option'] };
+    expect(valuesToSave(stale, initialValues(stale))).toEqual({ Hash: '256' });
+  });
+
   it('starts with the configured values, in any case, and the defaults elsewhere', () => {
     const values = initialValues(view);
     expect(values.Hash).toBe('256');

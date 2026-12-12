@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input } from '@/components/ui/field';
 import { api } from '@/lib/api';
-import { active, describe } from '@/lib/connection';
+import { active, describe, disconnectAction } from '@/lib/connection';
 import type { ConnectionState, GameView, ServerView, Settings } from '@/lib/types';
 
 export function ServersPage({
@@ -25,7 +25,7 @@ export function ServersPage({
   const busy = connection !== null && active(connection);
   const holds = (id: string) => busy && connection?.server === id;
   const disconnect = () => {
-    if (games.length === 0) {
+    if (disconnectAction(connection?.phase ?? 'OFFLINE', games.length) === 'now') {
       api.disconnect('now').catch((e: Error) => setError(e.message));
     } else {
       setDisconnecting(true);
@@ -60,15 +60,9 @@ export function ServersPage({
                   </div>
                 </div>
                 {holds(server.id) ? (
-                  connection?.phase === 'DISCONNECTING' ? (
-                    <Button variant="danger" onClick={() => api.disconnect('now').catch((e: Error) => setError(e.message))}>
-                      Leave now
-                    </Button>
-                  ) : (
-                    <Button variant="danger" onClick={disconnect}>
-                      Disconnect
-                    </Button>
-                  )
+                  <Button variant="danger" onClick={disconnect}>
+                    {connection?.phase === 'DISCONNECTING' ? 'Leave now' : 'Disconnect'}
+                  </Button>
                 ) : (
                   <Button disabled={busy} onClick={() => api.connect(server.id).then(() => setError(null)).catch((e: Error) => setError(e.message))}>
                     Connect

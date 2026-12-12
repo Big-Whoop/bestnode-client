@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { active, clock, describe, timeControl, tone } from '@/lib/connection';
+import { active, clock, describe, disconnectAction, timeControl, tone } from '@/lib/connection';
 import type { ConnectionState } from '@/lib/types';
 
 const state = (o: Partial<ConnectionState>): ConnectionState => ({
@@ -34,5 +34,13 @@ group('the connection state', () => {
     expect(clock(null)).toBe('–');
     expect(timeControl({ initialMs: 60_000, incrementMs: 1_000 })).toBe('1+1');
     expect(timeControl({ initialMs: 20_000, incrementMs: 200 })).toBe('20s+0.2');
+  });
+});
+
+group('disconnecting', () => {
+  it('asks only while games run and the client does not wait for them yet', () => {
+    expect(disconnectAction('CONNECTED', 0)).toBe('now');
+    expect(disconnectAction('CONNECTED', 2)).toBe('ask');
+    expect(disconnectAction('DISCONNECTING', 2)).toBe('now');
   });
 });

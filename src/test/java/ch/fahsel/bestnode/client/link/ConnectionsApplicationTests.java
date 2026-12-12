@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.FakeEngines;
 import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
 import ch.fahsel.bestnode.client.selfplay.RecordingExit;
@@ -148,6 +149,30 @@ class ConnectionsApplicationTests {
 		SERVER.send(new End(game, Color.BLACK, Result.DRAW, Termination.NORMAL, "agreed"));
 		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.OFFLINE);
 		assertThat(connections.state().reason()).isEqualTo("disconnected after the running games");
+	}
+
+	@Test
+	void aGameWhoseEngineIsRemovedPlaysToItsEnd() {
+		connections.connect("one");
+		signIn();
+		UUID game = UUID.randomUUID();
+		SERVER.send(new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(600_000, 0), "other"));
+		SERVER.next(Ready.class, WAIT);
+		long seat = FakeEngines.pids(PIDS).getLast();
+		EngineProperties.Engine fake = settings.current().engine("fake").orElseThrow();
+		try {
+			settings.update(current -> current.withoutEngine("fake"));
+
+			SERVER.send(new Go(game, Color.WHITE, List.of(), 600_000, 600_000, 0, 0));
+			SERVER.next(Info.class, WAIT);
+			assertThat(alive(seat)).isTrue();
+			SERVER.send(new End(game, Color.WHITE, Result.DRAW, Termination.NORMAL, "agreed"));
+			await().atMost(WAIT).until(() -> !alive(seat));
+			assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
+		}
+		finally {
+			settings.update(current -> current.withEngine(fake));
+		}
 	}
 
 	@Test
