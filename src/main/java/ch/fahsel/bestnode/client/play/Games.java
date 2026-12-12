@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.play;
 
 import ch.fahsel.bestnode.client.engine.Engine;
+import ch.fahsel.bestnode.client.engine.EngineCatalog;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineExitedException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
@@ -41,7 +42,8 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 /**
- * Plays the seats the server assigns: a new engine process per seat, {@code ready} after its handshake,
+ * Plays the seats the server assigns to its announced engines within the client's limits (a seat beyond them is
+ * answered with {@code end}): a new engine process per seat, {@code ready} after its handshake,
  * {@code position} and {@code go} from the typed fields of {@code go}, {@code info} throttled per line, {@code bestmove}
  * with the time the engine took, and {@code quit} after {@code end}. {@code MultiPV} and {@code Ponder} are set
  * from the assign when the engine has them; with pondering, the engine thinks on the opponent's time after a
@@ -59,16 +61,22 @@ public class Games {
 	/** The most lines a tournament may ask for. */
 	static final int MAX_MULTI_PV = 8;
 
+	/** How often a reading waits for a free engine slot to be checked again. */
+	private static final Duration SLOT_POLL = Duration.ofMillis(250);
+
 	private final EngineLauncher launcher;
 
-	private final EngineProperties engines;
+	private final EngineCatalog catalog;
 
 	private final PlayProperties properties;
 
-	public Games(EngineLauncher launcher, EngineProperties engines, PlayProperties properties) {
+	private final Machine machine;
+
+	public Games(EngineLauncher launcher, EngineCatalog catalog, MachineLimits limits, PlayProperties properties) {
 		this.launcher = launcher;
-		this.engines = engines;
+		this.catalog = catalog;
 		this.properties = properties;
+		this.machine = new Machine(limits);
 	}
 
 	/**
@@ -76,39 +84,83 @@ public class Games {
 	 * it. Fails with an {@link EngineException} when it cannot be started or rejects its options.
 	 */
 	public Mono<EngineDescription> describe(String engineName) {
-		return Mono.defer(() -> {
+		return read(engineName, true).map(info -> Descriptions.of(engineName, info));
+	}
+
+	/**
+	 * Starts the engine once, runs its handshake without setting any option, reads what it reports, with the
+	 * defaults of its options, and quits it; for the web UI's options form (F10).
+	 */
+	public Mono<EngineInfo> inspect(String engineName) {
+		return read(engineName, false);
+	}
+
+	/** How many engines are loaded and busy now, against the limits. */
+	public Load load() {
+		return machine.load();
+	}
+
+	/**
+	 * Reads an engine: it is loaded for the moment, so it waits for a free slot of {@code loaded} (F10) and holds it
+	 * until the engine has exited.
+	 */
+	private Mono<EngineInfo> read(String engineName, boolean configured) {
+		Object reading = new Object();
+		Mono<Object> slot = Mono.fromSupplier(() -> machine.takeReading(reading))
+			.filter(Boolean::booleanValue)
+			.map(taken -> reading)
+			.repeatWhenEmpty(Integer.MAX_VALUE, ticks -> ticks.delayElements(SLOT_POLL));
+		return Mono.usingWhen(slot, held -> Mono.defer(() -> {
 			Engine engine = launcher.launch(engineName);
-			Mono<EngineDescription> description = engine.start(options(engineName))
-				.map(info -> Descriptions.of(engineName, info))
-				.flatMap(described -> quit(engine).thenReturn(described));
-			return Flux.merge(engine.run().then(Mono.<EngineDescription>empty()), description).next();
+			Mono<EngineInfo> info = engine.start(configured ? options(engineName) : Map.of())
+				.flatMap(read -> quit(engine).thenReturn(read));
+			return Flux.merge(engine.run().then(Mono.<EngineInfo>empty()), info).next();
+		}), held -> Mono.fromRunnable(() -> machine.releaseReading(held)));
+	}
+
+	/**
+	 * Plays every seat the server's messages assign to one of the announced engines, within the client's limits,
+	 * and emits the messages for the server.
+	 */
+	public Flux<SeatMessage> play(List<String> engineNames, Flux<SeatMessage> fromServer) {
+		return Flux.defer(() -> {
+			// A seat is given back with its game's end, so that the server's next assign finds it free even while
+			// the old engine is still quitting.
+			return fromServer.doOnNext(message -> {
+				if (message instanceof End end && end.gameId() != null && end.color() != null) {
+					machine.release(end.gameId(), end.color());
+				}
+			})
+				.groupBy(message -> new Seat(message.gameId(), message.color()))
+				.flatMap(seat -> seat.switchOnFirst((first, messages) -> {
+					if (first.get() instanceof Assign assign) {
+						if (assign.gameId() == null || assign.color() == null) {
+							LOG.warn("Ignoring an assign without game or colour: {}", assign);
+							return Flux.<SeatMessage>empty();
+						}
+						if (assign.timeControl() == null) {
+							return Flux.just(end(assign, "the assign has no time control"));
+						}
+						if (!engineNames.contains(assign.engine())) {
+							return Flux.just(end(assign, "this client does not announce " + assign.engine()));
+						}
+						String over = machine.take(assign.gameId(), assign.color(), assign.pondering());
+						if (over != null) {
+							LOG.warn("Game {}: refusing {} for {}: {}", assign.gameId(), assign.color().name().toLowerCase(),
+									assign.engine(), over);
+							return Flux.just(end(assign, over));
+						}
+						return seat(assign.engine(), assign, messages.skip(1))
+							.doFinally(signal -> machine.release(assign.gameId(), assign.color()));
+					}
+					// e.g. the server's end for a seat this client already ended
+					LOG.debug("Ignoring {} for a seat that is not assigned", first.get());
+					return Flux.<SeatMessage>empty();
+				}), Integer.MAX_VALUE);
 		});
 	}
 
-	/** Plays every seat the server's messages assign, and emits the messages for the server. */
-	public Flux<SeatMessage> play(String engineName, Flux<SeatMessage> fromServer) {
-		return fromServer.groupBy(message -> new Seat(message.gameId(), message.color()))
-			.flatMap(seat -> seat.switchOnFirst((first, messages) -> {
-				if (first.get() instanceof Assign assign) {
-					if (assign.gameId() == null || assign.color() == null) {
-						LOG.warn("Ignoring an assign without game or colour: {}", assign);
-						return Flux.<SeatMessage>empty();
-					}
-					if (assign.timeControl() == null) {
-						return Flux.just(end(assign, "the assign has no time control"));
-					}
-					return seat(engineName, assign, messages.skip(1));
-				}
-				// e.g. the server's end for a seat this client already ended
-				LOG.debug("Ignoring {} for a seat that is not assigned", first.get());
-				return Flux.<SeatMessage>empty();
-			}), Integer.MAX_VALUE);
-	}
-
 	private Flux<SeatMessage> seat(String engineName, Assign assign, Flux<SeatMessage> messages) {
-		if (!engineName.equals(assign.engine())) {
-			return Flux.just(end(assign, "this client plays " + engineName + ", not " + assign.engine()));
-		}
 		if (assign.lines() < 1 || assign.lines() > MAX_MULTI_PV) {
 			return Flux.just(end(assign, "the assign asks for " + assign.lines() + " lines, 1 to " + MAX_MULTI_PV
 					+ " are possible"));
@@ -204,7 +256,7 @@ public class Games {
 		String goLine = UciCommands.go(Duration.ofMillis(go.whiteMs()), Duration.ofMillis(go.blackMs()),
 				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
 		long remaining = assign.color() == Color.WHITE ? go.whiteMs() : go.blackMs();
-		Duration limit = Duration.ofMillis(Math.max(0, remaining)).plus(engines.uci().bestmoveGrace()).plus(PATIENCE);
+		Duration limit = Duration.ofMillis(Math.max(0, remaining)).plus(catalog.engines().uci().bestmoveGrace()).plus(PATIENCE);
 		return Flux.defer(() -> {
 			List<UciMove> expected = seating.pondering().getAndSet(null);
 			boolean hit = moves.equals(expected);
@@ -219,7 +271,7 @@ public class Games {
 			// Subscribed first: it writes position and go, so a stop always follows the go it stops. After a stop
 			// the engine has quit-timeout to answer; its late bestmove must not answer the next go.
 			Mono<Engine.BestMove> answer = before.then(hit ? engine.ponderhit(limit) : engine.go(position, goLine, limit))
-				.timeout(halting.asMono().then(Mono.delay(engines.uci().quitTimeout())))
+				.timeout(halting.asMono().then(Mono.delay(catalog.engines().uci().quitTimeout())))
 				.cache();
 			Mono<SeatMessage> best = answer.filter(move -> !halted.get())
 				.<SeatMessage>map(move -> {
@@ -328,7 +380,7 @@ public class Games {
 	}
 
 	private Mono<Void> quit(Engine engine) {
-		Duration timeout = engines.uci().quitTimeout();
+		Duration timeout = catalog.engines().uci().quitTimeout();
 		return Mono.fromRunnable(engine::quit)
 			.then(engine.exited()
 				.timeout(timeout, Mono.fromRunnable(
@@ -336,7 +388,7 @@ public class Games {
 	}
 
 	private Map<String, String> options(String engineName) {
-		return engines.engine(engineName).map(EngineProperties.Engine::options).orElse(Map.of());
+		return catalog.engines().engine(engineName).map(EngineProperties.Engine::options).orElse(Map.of());
 	}
 
 	/**

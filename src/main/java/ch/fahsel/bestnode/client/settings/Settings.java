@@ -2,7 +2,10 @@ package ch.fahsel.bestnode.client.settings;
 
 import ch.fahsel.bestnode.client.engine.EngineCatalog;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.play.LimitsProperties;
+import ch.fahsel.bestnode.client.play.MachineLimits;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
+import ch.fahsel.bestnode.protocol.Limits;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
@@ -19,7 +22,7 @@ import reactor.core.publisher.Sinks;
  * settings file. The rest of the client asks for them each time it needs them.
  */
 @Component
-public class Settings implements EngineCatalog {
+public class Settings implements EngineCatalog, MachineLimits {
 
 	private static final Logger LOG = LoggerFactory.getLogger(Settings.class);
 
@@ -55,6 +58,11 @@ public class Settings implements EngineCatalog {
 	@Override
 	public EngineProperties engines() {
 		return new EngineProperties(current().engines(), uci);
+	}
+
+	@Override
+	public Limits limits() {
+		return current().limits().limits();
 	}
 
 	/** The current settings, then every change. */

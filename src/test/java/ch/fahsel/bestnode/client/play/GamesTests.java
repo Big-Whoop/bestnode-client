@@ -14,6 +14,7 @@ import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Info;
+import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Notation;
 import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.Result;
@@ -123,6 +124,49 @@ class GamesTests {
 	}
 
 	@Test
+	void playsTwoEnginesOfTheClientAgainstEachOther() {
+		Path pids = directory.resolve("pids");
+		play(new Limits(2, 1), FakeEngines.engine("fake", "--pid-file", pids.toString()),
+				FakeEngines.engine("other", "--pid-file", pids.toString()));
+
+		server.tryEmitNext(new Assign(GAME, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		server.tryEmitNext(new Assign(GAME, Color.BLACK, "other", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		next(Ready.class);
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 1_000, 1_000, 0, 0));
+		BestMove white = next(BestMove.class);
+		server.tryEmitNext(new Go(GAME, Color.BLACK, List.of(white.move()), 1_000, 1_000, 0, 0));
+
+		assertThat(next(BestMove.class).color()).isEqualTo(Color.BLACK);
+		assertThat(FakeEngines.pids(pids)).hasSize(2).doesNotHaveDuplicates();
+	}
+
+	@Test
+	void answersAnAssignBeyondTheLimitsOrForAnEngineItDoesNotAnnounceWithEnd() {
+		UUID third = UUID.fromString("00000000-0000-0000-0000-000000000013");
+		play(new Limits(2, 1), FakeEngines.engine("fake"), FakeEngines.engine("other"));
+
+		server.tryEmitNext(new Assign(GAME, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		next(Ready.class);
+		// a second game against another client would make two engines busy at once
+		server.tryEmitNext(new Assign(OTHER, Color.BLACK, "other", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		assertThat(next(End.class)).satisfies(end -> {
+			assertThat(end.gameId()).isEqualTo(OTHER);
+			assertThat(end.reason()).contains("over the client's limits");
+		});
+		// both seats of the first game with pondering: two busy engines
+		server.tryEmitNext(tournamentAssign(GAME, Color.BLACK, 1, true));
+		assertThat(next(End.class).reason()).contains("over the client's limits");
+		server.tryEmitNext(new Assign(third, Color.WHITE, "komodo", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		assertThat(next(End.class).reason()).contains("does not announce komodo");
+
+		// the game's end gives the seat back at once
+		server.tryEmitNext(new End(GAME, Color.WHITE, Result.DRAW, Termination.NORMAL, "agreed"));
+		server.tryEmitNext(new Assign(third, Color.BLACK, "other", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		assertThat(next(Ready.class).gameId()).isEqualTo(third);
+	}
+
+	@Test
 	void sendsInfoAtMostOncePerInterval() {
 		play(FakeEngines.engine("fake", "--slow", "1000", "--infos", "50"));
 
@@ -227,7 +271,7 @@ class GamesTests {
 		UUID other = UUID.randomUUID();
 
 		server.tryEmitNext(new Assign(other, Color.WHITE, "stockfish", Notation.START_FEN, new TimeControl(1_000, 0), "x"));
-		assertThat(next(End.class).reason()).contains("not stockfish");
+		assertThat(next(End.class).reason()).contains("does not announce stockfish");
 		server.tryEmitNext(new Assign(other, Color.BLACK, "fake", "8/8/8 w - - 0 1", new TimeControl(1_000, 0), "x"));
 		assertThat(next(End.class).reason()).contains("not a FEN");
 		assertThat(FakeEngines.pids(pids)).isEmpty();
@@ -253,7 +297,8 @@ class GamesTests {
 	@Test
 	void setsMultiPvAndPonderFromTheAssign() {
 		Path log = directory.resolve("received");
-		play(FakeEngines.engine("fake", Map.of("multipv", "2", "Hash", "32"), "--log", log.toString()));
+		// two games at once, which the default limits would not allow
+		play(new Limits(2, 2), FakeEngines.engine("fake", Map.of("multipv", "2", "Hash", "32"), "--log", log.toString()));
 
 		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 3, true));
 		next(Ready.class);
@@ -406,15 +451,25 @@ class GamesTests {
 	}
 
 	private void play(EngineProperties.Engine engine) {
-		playing = games(engine).play(engine.name(), server.asFlux()).subscribe(message -> {
+		play(new Limits(2, 1), engine);
+	}
+
+	private void play(Limits limits, EngineProperties.Engine... engines) {
+		List<String> names = java.util.Arrays.stream(engines).map(EngineProperties.Engine::name).toList();
+		playing = games(limits, engines).play(names, server.asFlux()).subscribe(message -> {
 			all.add(message);
 			sent.add(message);
 		});
 	}
 
-	private Games games(EngineProperties.Engine engine) {
-		var engines = new EngineProperties(List.of(engine), FakeEngines.LIMITS);
-		return new Games(new EngineLauncher(runner, () -> engines), engines, new PlayProperties(Duration.ofMillis(100)));
+	private Games games(EngineProperties.Engine... configured) {
+		return games(new Limits(2, 1), configured);
+	}
+
+	private Games games(Limits limits, EngineProperties.Engine... configured) {
+		var engines = new EngineProperties(List.of(configured), FakeEngines.LIMITS);
+		return new Games(new EngineLauncher(runner, () -> engines), () -> engines, () -> limits,
+				new PlayProperties(Duration.ofMillis(100)));
 	}
 
 	private static Assign assign(Color color, String fen) {

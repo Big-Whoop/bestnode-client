@@ -10,9 +10,11 @@ import ch.fahsel.bestnode.protocol.Assign;
 import ch.fahsel.bestnode.protocol.BestMove;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
+import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hello;
+import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Notation;
 import ch.fahsel.bestnode.protocol.Ping;
 import ch.fahsel.bestnode.protocol.Pong;
@@ -62,6 +64,9 @@ class ServerLinkApplicationTests {
 	static void server(DynamicPropertyRegistry registry) {
 		FakeEnginesProperties.register(registry, FakeEngines.engine("fake", "--log", LOG.toString()),
 				"bestnode.engines[0]");
+		FakeEnginesProperties.register(registry, FakeEngines.engine("second"), "bestnode.engines[1]");
+		FakeEnginesProperties.register(registry, FakeEngines.engine("unannounced"), "bestnode.engines[2]");
+		registry.add("bestnode.limits.announced", () -> "2");
 		// a list is bound from one property source: the whole server goes here
 		registry.add("bestnode.servers[0].id", () -> "test");
 		registry.add("bestnode.servers[0].name", () -> "box-1");
@@ -74,7 +79,7 @@ class ServerLinkApplicationTests {
 	}
 
 	@Test
-	void signsInDescribesItsEngineAndPlaysWhatItIsAssigned() {
+	void signsInDescribesItsEnginesAndPlaysWhatItIsAssigned() {
 		await().during(Duration.ofSeconds(1)).atMost(WAIT).until(() -> SERVER.connections() == 0);
 		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.OFFLINE);
 		connections.connect("test");
@@ -85,10 +90,9 @@ class ServerLinkApplicationTests {
 
 		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
 		Engines engines = SERVER.next(Engines.class, WAIT);
-		assertThat(engines.engines()).singleElement().satisfies(engine -> {
-			assertThat(engine.name()).isEqualTo("fake");
-			assertThat(engine.idName()).startsWith("FakeEngine ");
-		});
+		assertThat(engines.engines()).extracting(EngineDescription::name).containsExactly("fake", "second");
+		assertThat(engines.engines().getFirst().idName()).startsWith("FakeEngine ");
+		assertThat(engines.limits()).isEqualTo(new Limits(2, 1));
 
 		SERVER.send(new Ping(42));
 		assertThat(SERVER.next(Pong.class, WAIT).nonce()).isEqualTo(42);

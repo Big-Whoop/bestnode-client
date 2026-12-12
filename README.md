@@ -63,17 +63,30 @@ bestnode:
   engines:
     - name: stockfish
       command: /usr/bin/stockfish
+    - name: lc0
+      command: /opt/lc0/lc0
   server:
     url: ws://bestnode.example.org/ws/client
     name: box-1               # enough on an open server
     # token: ...              # when the server's configuration has one for this client
+  limits:
+    announced:                # the first n engines are offered to the server; empty: all
+    loaded: 2                 # engine processes running at once
+    busy: 1                   # engines searching or pondering at once
 ```
 
-The client describes its engine (handshake, options, quit), connects, signs in and waits for games. For
+Run **one client per machine** with all its engines: the limits are what keep the engines of one machine from
+sharing its CPU and memory during a game, and the server cannot see that two clients share a machine. With
+the defaults the client plays one game at a time; two of its engines may meet, but only without pondering
+(with pondering both would search at once). The server schedules within the limits and only enters a second
+engine of a client in a tournament when the two can ever meet; the client answers an assignment beyond its
+limits with `end`.
+
+The client describes its announced engines one after the other (handshake, options, quit), connects, signs
+in and waits for games. For
 each seat it starts a new engine process, builds every UCI line from the typed fields of the server's
 messages, sends the engine's `info` at most every 100 ms and its `bestmove`, and quits the engine after
-the game. A client plays with one engine; with several configured, `bestnode.server.engine` names it, and
-several engines are played by starting several clients. A tournament's MultiPV and Ponder setting are set
+the game. A tournament's MultiPV and Ponder setting are set
 as the engine's `MultiPV` and `Ponder` options when it has them, and with Ponder on the engine thinks on the
 opponent's time (`go ponder`, then `ponderhit` or `stop`). When the connection ends, every engine is ended
 and the client exits with 1. Self-play and a server exclude each other.

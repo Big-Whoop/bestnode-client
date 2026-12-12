@@ -1,12 +1,10 @@
 package ch.fahsel.bestnode.client.ui;
 
-import ch.fahsel.bestnode.client.engine.Engine;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
-import ch.fahsel.bestnode.client.engine.EngineLauncher;
 import ch.fahsel.bestnode.client.engine.UciOption;
+import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsNotFoundException;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -15,7 +13,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -28,28 +25,25 @@ class EngineOptions {
 	/** Set by the client per game from the tournament (F04, protocol 0.4); not editable. */
 	static final Set<String> SET_BY_THE_TOURNAMENT = Set.of("multipv", "ponder", "uci_showwdl");
 
-	private final EngineLauncher launcher;
+	private final Games games;
 
 	private final Settings settings;
 
 	private final Map<String, EngineInfo> read = new ConcurrentHashMap<>();
 
-	EngineOptions(EngineLauncher launcher, Settings settings) {
-		this.launcher = launcher;
+	EngineOptions(Games games, Settings settings) {
+		this.games = games;
 		this.settings = settings;
 	}
 
-	/** Starts the engine, reads its {@code id} and options and quits it. */
+	/**
+	 * Starts the engine, reads its {@code id} and options and quits it; it counts as a loaded engine meanwhile, so
+	 * it waits for a free slot while the client plays.
+	 */
 	Mono<EngineInfo> read(String name) {
 		return Mono.defer(() -> {
 			settings.current().engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
-			Engine engine = launcher.launch(name);
-			Duration quitTimeout = settings.engines().uci().quitTimeout();
-			Mono<EngineInfo> info = engine.start(Map.of())
-				.flatMap(reported -> Mono.fromRunnable(engine::quit)
-					.then(engine.exited().timeout(quitTimeout, Mono.empty()))
-					.thenReturn(reported));
-			return Flux.merge(engine.run().then(Mono.<EngineInfo>empty()), info).next();
+			return games.inspect(name);
 		}).doOnNext(info -> read.put(name, info));
 	}
 

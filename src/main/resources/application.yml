@@ -51,11 +51,6 @@ bestnode:
     increment: 1s
     start-fen:               # empty: the start position
     pgn-directory: games
-  # How much of the machine the engines may use at once (F09).
-  limits:
-    announced:               # how many engines are announced, the first ones; empty: all
-    loaded: 2                # engine processes at the same time
-    busy: 1                  # engines searching or pondering at the same time
   # The servers this client can play for; it connects to one of them only when the user says so in the web UI.
   #   servers:
   #     - id: homelab
@@ -69,7 +64,13 @@ bestnode:
     url:
     name:
     token:
-    engine:
     connect-timeout: 10s
+  # How much of this machine the engines may use at once, so that engines of one machine never share its
+  # hardware in a game against others. Run one client per machine. With the defaults the client plays one
+  # game at a time: two of its engines may meet, but only without pondering.
+  limits:
+    announced:               # the first n of bestnode.engines are offered to the server; empty: all
+    loaded: 2                # engine processes running at once
+    busy: 1                  # engines searching or pondering at once; at most loaded
   # The engine's info lines are sent to the server at most once per interval.
   info-interval: 100ms

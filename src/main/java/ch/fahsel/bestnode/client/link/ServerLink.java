@@ -2,6 +2,7 @@ package ch.fahsel.bestnode.client.link;
 
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.play.Games;
+import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.protocol.Assign;
@@ -11,6 +12,7 @@ import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hello;
+import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Message;
 import ch.fahsel.bestnode.protocol.Ping;
 import ch.fahsel.bestnode.protocol.Pong;
@@ -27,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -42,10 +45,11 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * One connection to a server, for as long as it is subscribed: it describes the engine (handshake, options,
- * quit), connects, sends {@code hello} and, after the server's {@code hello}, the engine's description. It answers
- * pings at once and hands the messages of the games to {@link Games}. Cancelling it ends every engine process.
- * {@link Connections} decides when to connect (F10).
+ * One connection to a server, for as long as it is subscribed: it describes the announced engines one after the
+ * other (handshake, options, quit), connects, sends {@code hello} and, after the server's {@code hello}, the
+ * engines' descriptions with the client's limits (ADR 0019 of bestnode-server). It answers pings at once and hands
+ * the messages of the games to {@link Games}. Cancelling it ends every engine process. {@link Connections} decides
+ * when to connect (F10).
  */
 @Component
 public class ServerLink {
@@ -56,17 +60,14 @@ public class ServerLink {
 
 	private final Settings settings;
 
-	private final ServerProperties legacy;
-
 	private final Games games;
 
 	private final JsonMapper json;
 
 	private final Sinks.Many<List<GameView>> playing = Sinks.many().replay().latest();
 
-	public ServerLink(Settings settings, ServerProperties legacy, Games games, JsonMapper json) {
+	public ServerLink(Settings settings, Games games, JsonMapper json) {
 		this.settings = settings;
-		this.legacy = legacy;
 		this.games = games;
 		this.json = json;
 		playing.tryEmitNext(List.of());
@@ -80,8 +81,11 @@ public class ServerLink {
 	 */
 	public Mono<Void> connect(ServersProperties.Server server, Mono<Void> drain, Consumer<Event> events) {
 		return Mono.defer(() -> {
-			String engine = engine();
-			return games.describe(engine).flatMap(description -> connect(server, engine, description, drain, events));
+			List<String> announced = announced();
+			return Flux.fromIterable(announced)
+				.concatMap(games::describe)
+				.collectList()
+				.flatMap(descriptions -> connect(server, announced, descriptions, drain, events));
 		}).doFinally(signal -> playing.tryEmitNext(List.of()));
 	}
 
@@ -90,17 +94,21 @@ public class ServerLink {
 		return playing.asFlux();
 	}
 
-	private Mono<Void> connect(ServersProperties.Server server, String engine, EngineDescription description,
-			Mono<Void> drain, Consumer<Event> events) {
-		LOG.info("Connecting to {} with {} ({})", server.url(), description.name(), description.idName());
+	private Mono<Void> connect(ServersProperties.Server server, List<String> announced,
+			List<EngineDescription> descriptions, Mono<Void> drain, Consumer<Event> events) {
+		LimitsProperties limits = settings.current().limits();
+		LOG.info("Connecting to {} with {} engines ({}), {} loaded and {} busy at most", server.url(), descriptions.size(),
+				descriptions.stream().map(description -> description.name() + " (" + description.idName() + ")")
+					.collect(Collectors.joining(", ")),
+				limits.loaded(), limits.busy());
 		var http = HttpClient.create()
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
 		return new ReactorNettyWebSocketClient(http).execute(server.url(),
-				session -> session(session, server, engine, description, drain, events));
+				session -> session(session, server, announced, descriptions, limits.limits(), drain, events));
 	}
 
-	private Mono<Void> session(WebSocketSession session, ServersProperties.Server server, String engine,
-			EngineDescription description, Mono<Void> drain, Consumer<Event> events) {
+	private Mono<Void> session(WebSocketSession session, ServersProperties.Server server, List<String> announced,
+			List<EngineDescription> descriptions, Limits limits, Mono<Void> drain, Consumer<Event> events) {
 		return Mono.defer(() -> {
 			var outbound = new Outbound();
 			var seated = new Seated(server, playing);
@@ -111,9 +119,9 @@ public class ServerLink {
 			Mono<Void> sending = session.send(outbound.messages().map(message -> session.textMessage(encode(message))));
 			Mono<Void> receiving = session.receive()
 				.map(WebSocketMessage::getPayloadAsText)
-				.doOnNext(text -> receive(text, server, description, outbound, seats, seated, draining, events))
+				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, seats, seated, draining, events))
 				.then();
-			Mono<Void> play = games.play(engine, seats.asFlux()).doOnNext(message -> {
+			Mono<Void> play = games.play(announced, seats.asFlux()).doOnNext(message -> {
 				seated.sent(message);
 				outbound.send(message);
 				if (draining.get() && seated.empty()) {
@@ -147,8 +155,8 @@ public class ServerLink {
 		});
 	}
 
-	private void receive(String text, ServersProperties.Server server, EngineDescription description,
-			Outbound outbound, Sinks.Many<SeatMessage> seats, Seated seated, AtomicBoolean draining,
+	private void receive(String text, ServersProperties.Server server, List<EngineDescription> descriptions,
+			Limits limits, Outbound outbound, Sinks.Many<SeatMessage> seats, Seated seated, AtomicBoolean draining,
 			Consumer<Event> events) {
 		Message message;
 		try {
@@ -168,7 +176,7 @@ public class ServerLink {
 				LOG.info("Connected to {} ({})", server.url(), hello.software());
 				events.accept(new Event.SignedIn(hello.software(),
 						hello.protocol().major() + "." + hello.protocol().minor()));
-				outbound.send(new Engines(List.of(description)));
+				outbound.send(new Engines(descriptions, limits));
 			}
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
 			case Assign assign when draining.get() -> {
@@ -187,21 +195,29 @@ public class ServerLink {
 		return json.writeValueAsString(message);
 	}
 
-	/** The engine this client plays: the one {@code bestnode.server.engine} names, or the only enabled one. */
-	private String engine() {
-		List<EngineProperties.Engine> enabled = settings.current().engines().stream()
+	/**
+	 * The engines announced to the server: the first {@code bestnode.limits.announced} of the enabled engines, in
+	 * configuration order, or all of them; at least one.
+	 */
+	private List<String> announced() {
+		var current = settings.current();
+		List<String> names = current.engines().stream()
 			.filter(EngineProperties.Engine::enabled)
+			.map(EngineProperties.Engine::name)
 			.toList();
-		if (legacy.engine() != null) {
-			return enabled.stream().map(EngineProperties.Engine::name).filter(legacy.engine()::equals).findFirst()
-				.orElseThrow(() -> new IllegalArgumentException(
-						"bestnode.server.engine " + legacy.engine() + " is not an enabled engine"));
+		if (names.isEmpty()) {
+			throw new IllegalArgumentException("no engine is enabled; enable one to play for a server");
 		}
-		if (enabled.size() != 1) {
-			throw new IllegalArgumentException("a client plays one engine and " + enabled.size()
-					+ " are enabled: enable one, or name it in bestnode.server.engine");
+		names.stream().filter(name -> name.contains("/")).findFirst().ifPresent(name -> {
+			throw new IllegalArgumentException(
+					"bestnode.engines: the name " + name + " contains /, which a server does not accept");
+		});
+		Integer announced = current.limits().announced();
+		int count = announced == null ? names.size() : Math.min(announced, names.size());
+		if (count < names.size()) {
+			LOG.info("Not announced (bestnode.limits.announced is {}): {}", count, names.subList(count, names.size()));
 		}
-		return enabled.getFirst().name();
+		return List.copyOf(names.subList(0, count));
 	}
 
 	private static String version() {

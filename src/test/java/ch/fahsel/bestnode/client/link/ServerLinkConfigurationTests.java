@@ -2,6 +2,8 @@ package ch.fahsel.bestnode.client.link;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.fahsel.bestnode.client.play.LimitsProperties;
+import ch.fahsel.bestnode.protocol.Limits;
 import java.net.URI;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -9,8 +11,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * {@code bestnode.server} of F02 is still checked when the client starts; since F10 it is only taken over into
- * {@code bestnode.servers}.
+ * {@code bestnode.server} of F02 and {@code bestnode.limits} of F09 are checked when the client starts; since F10
+ * {@code bestnode.server} is only taken over into {@code bestnode.servers}.
  */
 class ServerLinkConfigurationTests {
 
@@ -27,6 +29,22 @@ class ServerLinkConfigurationTests {
 			assertThat(server.url()).isEqualTo(URI.create("ws://localhost:8080/ws/client"));
 			assertThat(server.name()).isEqualTo("box-1");
 		});
+	}
+
+	@Test
+	void theLimitsDefaultToTwoLoadedAndOneBusyAndAreChecked() {
+		contexts.run(context -> {
+			LimitsProperties limits = context.getBean(LimitsProperties.class);
+			assertThat(limits.announced()).isNull();
+			assertThat(limits.limits()).isEqualTo(new Limits(2, 1));
+		});
+		contexts.withPropertyValues("bestnode.limits.loaded=0")
+			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("bestnode.limits.loaded must be at least 1"));
+		contexts.withPropertyValues("bestnode.limits.busy=3")
+			.run(context -> assertThat(context).getFailure()
+				.hasStackTraceContaining("bestnode.limits.busy must be at least 1 and at most bestnode.limits.loaded"));
+		contexts.withPropertyValues("bestnode.limits.announced=0")
+			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("bestnode.limits.announced must be at least 1"));
 	}
 
 	@Test
@@ -55,7 +73,7 @@ class ServerLinkConfigurationTests {
 	}
 
 	@Configuration(proxyBeanMethods = false)
-	@EnableConfigurationProperties(ServerProperties.class)
+	@EnableConfigurationProperties({ ServerProperties.class, LimitsProperties.class })
 	static class Beans {
 	}
 }

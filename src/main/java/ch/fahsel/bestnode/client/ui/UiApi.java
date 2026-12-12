@@ -6,7 +6,7 @@ import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.link.Connections;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
-import ch.fahsel.bestnode.client.settings.LimitsProperties;
+import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
