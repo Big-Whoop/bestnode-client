@@ -70,8 +70,8 @@ public record ServersProperties(@DefaultValue List<Server> servers) {
 				throw new IllegalArgumentException(
 						property + ".token must have at least " + MIN_TOKEN_LENGTH + " characters");
 			}
-			if (name != null && (name.length() > 100 || name.chars().anyMatch(Character::isISOControl))) {
-				throw new IllegalArgumentException(property + ".name must be at most 100 printable characters");
+			if (name != null && (name.length() > 100 || name.chars().anyMatch(Character::isISOControl) || name.contains("/"))) {
+				throw new IllegalArgumentException(property + ".name must be at most 100 printable characters without /");
 			}
 			if (connectTimeout == null || !connectTimeout.isPositive()) {
 				throw new IllegalArgumentException(property + ".connect-timeout must be positive: " + connectTimeout);
