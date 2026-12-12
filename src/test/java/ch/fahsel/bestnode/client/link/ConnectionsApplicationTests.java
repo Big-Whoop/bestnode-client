@@ -1,0 +1,184 @@
+package ch.fahsel.bestnode.client.link;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import ch.fahsel.bestnode.client.engine.FakeEngines;
+import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
+import ch.fahsel.bestnode.client.selfplay.RecordingExit;
+import ch.fahsel.bestnode.client.settings.Settings;
+import ch.fahsel.bestnode.client.settings.SettingsConflictException;
+import ch.fahsel.bestnode.protocol.Assign;
+import ch.fahsel.bestnode.protocol.Color;
+import ch.fahsel.bestnode.protocol.End;
+import ch.fahsel.bestnode.protocol.Engines;
+import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Hello;
+import ch.fahsel.bestnode.protocol.Info;
+import ch.fahsel.bestnode.protocol.Notation;
+import ch.fahsel.bestnode.protocol.Ready;
+import ch.fahsel.bestnode.protocol.Result;
+import ch.fahsel.bestnode.protocol.Termination;
+import ch.fahsel.bestnode.protocol.TimeControl;
+import ch.fahsel.bestnode.protocol.Version;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+/**
+ * Connecting by hand (F10): one server at a time, disconnecting now or after the running games, a refusal, a
+ * disabled engine left out, and {@code bestnode.server} of F02 taken over as a server without connecting.
+ */
+@SpringBootTest(properties = { "bestnode.uci.quit-timeout=3s", "bestnode.server.name=legacy" })
+@Import(RecordingExit.Config.class)
+@DirtiesContext
+class ConnectionsApplicationTests {
+
+	private static final Duration WAIT = Duration.ofSeconds(30);
+
+	private static final FakeServer SERVER = new FakeServer();
+
+	private static final Path PIDS = temporary().resolve("pids");
+
+	@Autowired
+	private Connections connections;
+
+	@Autowired
+	private Settings settings;
+
+	@Autowired
+	private RecordingExit exit;
+
+	@DynamicPropertySource
+	static void server(DynamicPropertyRegistry registry) {
+		FakeEnginesProperties.register(registry, FakeEngines.engine("fake", "--pid-file", PIDS.toString(), "--slow",
+				"120000", "--infos", "1200"), "bestnode.engines[0]");
+		FakeEnginesProperties.register(registry, FakeEngines.engine("off"), "bestnode.engines[1]");
+		registry.add("bestnode.engines[1].enabled", () -> "false");
+		registry.add("bestnode.servers[0].id", () -> "one");
+		registry.add("bestnode.servers[0].name", () -> "box-3");
+		registry.add("bestnode.servers[0].url", () -> SERVER.url().toString());
+		registry.add("bestnode.servers[1].id", () -> "two");
+		registry.add("bestnode.servers[1].name", () -> "box-3");
+		registry.add("bestnode.servers[1].url", () -> SERVER.url().toString());
+		registry.add("bestnode.server.url", () -> "ws://legacy.example:8080/ws/client");
+	}
+
+	@AfterEach
+	void offline() {
+		connections.disconnect(false);
+		await().atMost(WAIT).until(() -> !connections.state().active());
+	}
+
+	@AfterAll
+	static void stopServer() {
+		SERVER.close();
+		FakeEngines.pids(PIDS).forEach(pid -> ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly));
+	}
+
+	@Test
+	void takesOverTheServerOfF02WithoutConnecting() {
+		await().atMost(WAIT).until(() -> settings.current().server("default").isPresent());
+		assertThat(settings.current().server("default").orElseThrow().url().toString())
+			.isEqualTo("ws://legacy.example:8080/ws/client");
+		assertThat(settings.current().server("default").orElseThrow().name()).isEqualTo("legacy");
+		assertThat(connections.state().server()).isNotEqualTo("default");
+	}
+
+	@Test
+	void connectsToOneServerAtATimeWithoutTheDisabledEngine() {
+		connections.connect("one");
+		assertThatThrownBy(() -> connections.connect("two")).isInstanceOf(SettingsConflictException.class);
+		signIn();
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
+		assertThat(connections.state().software()).isEqualTo("bestnode-server");
+	}
+
+	@Test
+	void disconnectingNowEndsTheEngineOfARunningGame() {
+		connections.connect("one");
+		signIn();
+		UUID game = UUID.randomUUID();
+		SERVER.send(new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(600_000, 0), "other"));
+		SERVER.next(Ready.class, WAIT);
+		SERVER.send(new Go(game, Color.WHITE, List.of(), 600_000, 600_000, 0, 0));
+		SERVER.next(Info.class, WAIT);
+		List<Long> pids = FakeEngines.pids(PIDS);
+		long seat = pids.getLast();
+		assertThat(alive(seat)).isTrue();
+
+		connections.disconnect(false);
+
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.OFFLINE);
+		await().atMost(WAIT).until(() -> !alive(seat));
+		assertThat(exit.code()).isEmpty();
+	}
+
+	@Test
+	void disconnectingAfterTheGamesRefusesNewOnesAndLeavesWhenTheLastEnds() {
+		connections.connect("one");
+		signIn();
+		UUID game = UUID.randomUUID();
+		SERVER.send(new Assign(game, Color.BLACK, "fake", Notation.START_FEN, new TimeControl(600_000, 0), "other"));
+		SERVER.next(Ready.class, WAIT);
+
+		connections.disconnect(true);
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.DISCONNECTING);
+		UUID next = UUID.randomUUID();
+		SERVER.send(new Assign(next, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(600_000, 0), "other"));
+		End refused = SERVER.next(End.class, WAIT);
+		assertThat(refused.gameId()).isEqualTo(next);
+		assertThat(refused.reason()).isEqualTo("the client is disconnecting");
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.DISCONNECTING);
+
+		SERVER.send(new End(game, Color.BLACK, Result.DRAW, Termination.NORMAL, "agreed"));
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.OFFLINE);
+		assertThat(connections.state().reason()).isEqualTo("disconnected after the running games");
+	}
+
+	@Test
+	void aRefusalIsShownAndTheClientStaysOffline() {
+		connections.connect("two");
+		SERVER.next(Hello.class, WAIT);
+		SERVER.refuse(4001, "unknown token");
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.REFUSED);
+		assertThat(connections.state().code()).isEqualTo(4001);
+		assertThat(connections.state().reason()).isEqualTo("unknown token");
+		assertThat(exit.code()).isEmpty();
+	}
+
+	private void signIn() {
+		SERVER.next(Hello.class, WAIT);
+		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
+		Engines engines = SERVER.next(Engines.class, WAIT);
+		assertThat(engines.engines()).extracting(engine -> engine.name()).containsExactly("fake");
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.CONNECTED);
+	}
+
+	private static boolean alive(long pid) {
+		return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+	}
+
+	private static Path temporary() {
+		try {
+			return Files.createTempDirectory("bestnode-connections");
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException(ex);
+		}
+	}
+}

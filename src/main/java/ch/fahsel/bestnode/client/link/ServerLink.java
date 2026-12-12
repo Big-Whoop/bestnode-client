@@ -27,7 +27,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -111,35 +110,26 @@ public class ServerLink {
 			List<EngineDescription> descriptions, Limits limits, Mono<Void> drain, Consumer<Event> events) {
 		return Mono.defer(() -> {
 			var outbound = new Outbound();
-			var seated = new Seated(server, playing);
-			AtomicBoolean draining = new AtomicBoolean();
 			Sinks.Empty<Void> finished = Sinks.empty();
+			var seated = new Seated(server, playing, finished);
 			Sinks.Many<SeatMessage> seats = Sinks.many().unicast().onBackpressureBuffer();
 			outbound.send(new Hello(Version.current(), SOFTWARE, server.name(), server.token()));
 			Mono<Void> sending = session.send(outbound.messages().map(message -> session.textMessage(encode(message))));
 			Mono<Void> receiving = session.receive()
 				.map(WebSocketMessage::getPayloadAsText)
-				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, seats, seated, draining, events))
+				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, seats, seated, events))
 				.then();
 			Mono<Void> play = games.play(announced, seats.asFlux()).doOnNext(message -> {
 				seated.sent(message);
 				outbound.send(message);
-				if (draining.get() && seated.empty()) {
-					finished.tryEmitEmpty();
-				}
 			}).then(Mono.never());
-			Mono<Void> drained = drain.doOnSuccess(done -> {
-				draining.set(true);
-				if (seated.empty()) {
-					finished.tryEmitEmpty();
-				}
-			}).then(finished.asMono()).then(Mono.defer(() -> {
+			Mono<Void> drained = drain.doOnSuccess(done -> seated.drain()).then(finished.asMono()).then(Mono.defer(() -> {
 				LOG.info("The running games have ended; disconnecting from {}", server.url());
 				return session.close(CloseStatus.NORMAL);
 			}));
 			Mono<Void> closed = session.closeStatus()
 				.doOnNext(status -> {
-					if (!draining.get()) {
+					if (!seated.draining()) {
 						LOG.error("The server closed the connection: {} {}", status.getCode(), status.getReason());
 					}
 					events.accept(new Event.Closed(status));
@@ -156,8 +146,7 @@ public class ServerLink {
 	}
 
 	private void receive(String text, ServersProperties.Server server, List<EngineDescription> descriptions,
-			Limits limits, Outbound outbound, Sinks.Many<SeatMessage> seats, Seated seated, AtomicBoolean draining,
-			Consumer<Event> events) {
+			Limits limits, Outbound outbound, Sinks.Many<SeatMessage> seats, Seated seated, Consumer<Event> events) {
 		Message message;
 		try {
 			message = json.readValue(text, Message.class);
@@ -179,7 +168,7 @@ public class ServerLink {
 				outbound.send(new Engines(descriptions, limits));
 			}
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
-			case Assign assign when draining.get() -> {
+			case Assign assign when seated.draining() -> {
 				LOG.info("Refusing game {}: the client is disconnecting", assign.gameId());
 				outbound.send(new End(assign.gameId(), assign.color(), null, null, "the client is disconnecting"));
 			}
@@ -275,18 +264,36 @@ public class ServerLink {
 			TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url) {
 	}
 
-	/** The seats the client holds on this connection, and the games the UI shows for them. */
+	/**
+	 * The seats the client holds on this connection, and the games the UI shows for them. Once it drains, it tells
+	 * when the last game has ended.
+	 */
 	private static final class Seated {
 
 		private final ServersProperties.Server server;
 
 		private final Sinks.Many<List<GameView>> playing;
 
+		private final Sinks.Empty<Void> finished;
+
 		private final Map<String, GameView> games = new LinkedHashMap<>();
 
-		Seated(ServersProperties.Server server, Sinks.Many<List<GameView>> playing) {
+		private boolean draining;
+
+		Seated(ServersProperties.Server server, Sinks.Many<List<GameView>> playing, Sinks.Empty<Void> finished) {
 			this.server = server;
 			this.playing = playing;
+			this.finished = finished;
+		}
+
+		/** From now on new assignments are refused; finished completes when no game is left. */
+		synchronized void drain() {
+			draining = true;
+			changed();
+		}
+
+		synchronized boolean draining() {
+			return draining;
 		}
 
 		synchronized void received(SeatMessage message) {
@@ -304,18 +311,21 @@ public class ServerLink {
 					return;
 				}
 			}
-			playing.tryEmitNext(List.copyOf(games.values()));
+			changed();
 		}
 
 		synchronized void sent(SeatMessage message) {
 			if (message instanceof End end) {
 				games.remove(end.gameId() + "/" + end.color());
-				playing.tryEmitNext(List.copyOf(games.values()));
+				changed();
 			}
 		}
 
-		synchronized boolean empty() {
-			return games.isEmpty();
+		private void changed() {
+			playing.tryEmitNext(List.copyOf(games.values()));
+			if (draining && games.isEmpty()) {
+				finished.tryEmitEmpty();
+			}
 		}
 
 		/** The game page: the server's URL with http for ws, https for wss, and {@code /games/<id>}. */

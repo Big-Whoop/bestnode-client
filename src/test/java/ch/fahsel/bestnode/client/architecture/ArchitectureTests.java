@@ -52,6 +52,16 @@ class ArchitectureTests {
 				"org.springframework.web.reactive.function.client..", "reactor.netty.http.client..")
 		.because("one place owns the connection, its authentication and its reconnects");
 
+	/** The client serves HTTP only for its web UI, and only from one package (ADR 1003). */
+	@ArchTest
+	static final ArchRule ONLY_THE_UI_SERVES_HTTP = noClasses().that()
+		.resideOutsideOfPackage("ch.fahsel.bestnode.client.ui..")
+		.should()
+		.dependOnClassesThat()
+		.resideInAnyPackage("org.springframework.web.reactive.function.server..", "org.springframework.http.server..",
+				"org.springframework.web.bind.annotation..", "reactor.netty.http.server..")
+		.because("the web UI's protection (key, cookie, Host and Origin) must stand in front of everything it serves");
+
 	@ArchTest
 	static final ArchRule CONSTRUCTOR_INJECTION_ONLY = ConventionRules.CONSTRUCTOR_INJECTION_ONLY;
 

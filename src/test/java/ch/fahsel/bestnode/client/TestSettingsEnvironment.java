@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.Map;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
@@ -21,10 +22,11 @@ public class TestSettingsEnvironment implements EnvironmentPostProcessor, Ordere
 	public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
 		try {
 			var folder = Files.createTempDirectory("bestnode-client-settings");
-			environment.getPropertySources()
-				.addFirst(new MapPropertySource("bestnode-test-settings",
-						Map.of("bestnode.settings-file", folder.resolve("client.yaml").toString(), "bestnode.ui.port", "0",
-								"bestnode.ui.open-browser", "false")));
+			Map<String, Object> defaults = new HashMap<>(Map.of("bestnode.settings-file",
+					folder.resolve("client.yaml").toString(), "bestnode.ui.port", "0", "bestnode.ui.open-browser", "false"));
+			// what a test gives on the command line wins
+			defaults.keySet().removeIf(environment::containsProperty);
+			environment.getPropertySources().addFirst(new MapPropertySource("bestnode-test-settings", defaults));
 		}
 		catch (IOException ex) {
 			throw new UncheckedIOException(ex);

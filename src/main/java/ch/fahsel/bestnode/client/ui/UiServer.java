@@ -122,6 +122,11 @@ public class UiServer implements SmartLifecycle {
 		return access.key();
 	}
 
+	/** Who is let in; for tests. */
+	UiAccess access() {
+		return access;
+	}
+
 	private Mono<Void> serve(Path keyFile) {
 		HttpServer server = HttpServer.create()
 			.bindAddress(() -> new InetSocketAddress(properties.address(), properties.port()))
