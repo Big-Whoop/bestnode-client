@@ -143,10 +143,10 @@ opponent's time (`go ponder`, then `ponderhit` or `stop`). When the connection e
 and the client stays offline until you connect again. A `bestnode.server.url` of an older configuration is
 taken over once as the server `default`.
 
-The protocol module comes from GitHub Packages, so a local build needs a GitHub token with
-`read:packages` as `gpr.user`/`gpr.key` in `~/.gradle/gradle.properties` (or `GITHUB_ACTOR`/`GITHUB_TOKEN`),
-or `-Pbestnode.local-protocol` after `./gradlew :bestnode-protocol:publishToMavenLocal` in the server
-repository.
+The protocol module comes from Peter's Nexus (`http://truenas.lan.fahsel.ch:8081/repository/maven-public/`),
+which needs no login but is reachable only in his LAN until the protocol is on Maven Central. Elsewhere, run
+`./gradlew :bestnode-protocol:publishToMavenLocal` in the server repository and build with
+`-Pbestnode.local-protocol`.
 
 ## License
 

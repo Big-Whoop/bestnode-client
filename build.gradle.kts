@@ -29,20 +29,17 @@ repositories {
             includeGroup("com.github.bhlangonijr")
         }
     }
-    // The protocol module, published by bestnode-server. GitHub Packages needs a token even to read:
-    // GITHUB_ACTOR/GITHUB_TOKEN in CI, gpr.user/gpr.key in ~/.gradle/gradle.properties locally. With
-    // -Pbestnode.local-protocol it comes from mavenLocal instead (publishToMavenLocal in bestnode-server).
+    // The protocol module, published by bestnode-server to Peter's Nexus until Maven Central (server ADR 0020):
+    // readable without a login, but only in his LAN, over plain HTTP. Outside it, -Pbestnode.local-protocol
+    // takes it from mavenLocal instead (publishToMavenLocal in bestnode-server).
     exclusiveContent {
         forRepository {
             if (providers.gradleProperty("bestnode.local-protocol").isPresent) {
                 mavenLocal()
             } else {
-                maven("https://maven.pkg.github.com/Big-Whoop/bestnode-server") {
-                    name = "BestNodeProtocol"
-                    credentials {
-                        username = providers.gradleProperty("gpr.user").orElse(providers.environmentVariable("GITHUB_ACTOR")).orNull
-                        password = providers.gradleProperty("gpr.key").orElse(providers.environmentVariable("GITHUB_TOKEN")).orNull
-                    }
+                maven("http://truenas.lan.fahsel.ch:8081/repository/maven-public/") {
+                    name = "BestNodeNexus"
+                    isAllowInsecureProtocol = true
                 }
             }
         }

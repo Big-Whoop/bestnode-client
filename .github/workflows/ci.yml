@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -26,9 +25,5 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
+      # The protocol comes from Peter's Nexus in the LAN, without credentials (server ADR 0020).
       - run: ./gradlew build
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          # Maven packages on GitHub have repository-scoped permissions: this repository's own token cannot
-          # read bestnode-server's protocol package, so a classic token with only read:packages is used.
-          GITHUB_TOKEN: ${{ secrets.PROTOCOL_PACKAGES_TOKEN }}
