@@ -46,6 +46,7 @@ public class FakeEngine {
 			"option name Skill Level type spin default 20 min 0 max 20",
 			"option name Move Overhead type spin default 10 min 0 max 5000",
 			"option name UCI_Chess960 type check default false",
+			"option name UCI_ShowWDL type check default false",
 			"option name UCI_Elo type spin default 1320 min 1320 max 3190",
 			"option name SyzygyPath type string default <empty>",
 			"option name Style type combo default Normal var Solid var Normal var Risky" };

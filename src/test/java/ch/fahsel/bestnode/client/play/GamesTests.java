@@ -265,6 +265,7 @@ class GamesTests {
 		assertThat(FakeEngines.received(log)).containsSubsequence("setoption name MultiPV value 1",
 				"setoption name Ponder value false", "isready");
 		assertThat(FakeEngines.received(log)).noneMatch(line -> line.contains("value 2"));
+		assertThat(FakeEngines.received(log)).contains("setoption name UCI_ShowWDL value true");
 	}
 
 	@Test

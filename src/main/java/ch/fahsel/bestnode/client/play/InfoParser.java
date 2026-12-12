@@ -4,6 +4,7 @@ import ch.fahsel.bestnode.client.engine.UciMove;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Score;
+import ch.fahsel.bestnode.protocol.Wdl;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -44,6 +45,7 @@ final class InfoParser {
 		Integer cp = null;
 		Integer mate = null;
 		Score.Bound bound = null;
+		Wdl wdl = null;
 		Long nodes = null;
 		Long nps = null;
 		Long time = null;
@@ -70,6 +72,8 @@ final class InfoParser {
 							bound = tokens[++i].equals("lowerbound") ? Score.Bound.LOWER : Score.Bound.UPPER;
 						}
 					}
+					case "wdl" -> wdl = new Wdl(Integer.parseInt(tokens[++i]), Integer.parseInt(tokens[++i]),
+							Integer.parseInt(tokens[++i]));
 					case "pv" -> {
 						while (i + 1 < tokens.length && pv.size() < MAX_PV && UciMove.parse(tokens[i + 1]).isPresent()) {
 							pv.add(tokens[++i]);
@@ -91,7 +95,7 @@ final class InfoParser {
 			LOG.debug("Skipping an info line without a field the protocol carries: {}", line);
 			return Optional.empty();
 		}
-		Score score = cp == null && mate == null ? null : new Score(cp, mate, bound);
+		Score score = cp == null && mate == null ? null : new Score(cp, mate, bound, wdl);
 		return Optional.of(new Info(gameId, color, ply, multiPv, depth, selDepth, score, nodes, nps, time, pv,
 				pondering ? Boolean.TRUE : null));
 	}
