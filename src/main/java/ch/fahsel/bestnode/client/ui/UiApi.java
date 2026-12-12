@@ -4,6 +4,7 @@ import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.link.Connections;
+import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
@@ -48,6 +49,8 @@ class UiApi {
 
 	private static final Duration HEARTBEAT = Duration.ofSeconds(15);
 
+	private static final Duration LOAD_INTERVAL = Duration.ofMillis(500);
+
 	private final Settings settings;
 
 	private final EngineOptions options;
@@ -60,8 +63,11 @@ class UiApi {
 
 	private final Connections connections;
 
+	private final Games games;
+
 	UiApi(Settings settings, EngineOptions options, LocalMachine machine, LogTail log, UiProperties properties,
-			Connections connections) {
+			Connections connections, Games games) {
+		this.games = games;
 		this.settings = settings;
 		this.options = options;
 		this.machine = machine;
@@ -223,7 +229,9 @@ class UiApi {
 		Flux<ServerSentEvent<Object>> changes = Flux.merge(
 				settings.changes().map(changed -> event("settings", view(changed))),
 				connections.states().map(state -> event("connection", state)),
-				connections.games().map(games -> event("games", games)),
+				connections.games().map(playing -> event("games", playing)),
+				Flux.interval(Duration.ZERO, LOAD_INTERVAL).map(tick -> games.load()).distinctUntilChanged()
+					.map(load -> event("load", load)),
 				log.added().map(line -> event("logline", line)),
 				Flux.interval(HEARTBEAT).map(tick -> ServerSentEvent.<Object>builder().comment("heartbeat").build()));
 		return current.concatWith(changes);

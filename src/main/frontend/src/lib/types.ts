@@ -1,0 +1,109 @@
+/** The client's API, as `UiApi` and `ConnectionState` on the Java side define it. */
+
+export interface EngineView {
+  name: string;
+  enabled: boolean;
+  command: string;
+  arguments: string[];
+  workingDirectory: string | null;
+  options: Record<string, string>;
+  idName: string | null;
+  idAuthor: string | null;
+}
+
+export interface ServerView {
+  id: string;
+  url: string;
+  name: string | null;
+  tokenSet: boolean;
+  connectTimeout: string;
+}
+
+export interface Limits {
+  announced: number | null;
+  loaded: number;
+  busy: number;
+}
+
+export interface Settings {
+  file: string;
+  engines: EngineView[];
+  limits: Limits;
+  servers: ServerView[];
+  ui: { port: number; address: string; loopback: boolean };
+}
+
+export type OptionType = 'check' | 'spin' | 'combo' | 'button' | 'string';
+
+export interface OptionView {
+  name: string;
+  type: OptionType;
+  defaultValue: string | null;
+  min: number | null;
+  max: number | null;
+  vars: string[];
+  tournament: boolean;
+}
+
+export interface OptionsView {
+  idName: string;
+  idAuthor: string;
+  options: OptionView[];
+  configured: Record<string, string>;
+  unknown: string[];
+}
+
+export type Phase = 'OFFLINE' | 'CONNECTING' | 'CONNECTED' | 'DISCONNECTING' | 'REFUSED' | 'LOST';
+
+export interface ConnectionState {
+  server: string | null;
+  phase: Phase;
+  since: string;
+  software: string | null;
+  protocol: string | null;
+  code: number | null;
+  reason: string | null;
+}
+
+export interface GameView {
+  gameId: string;
+  color: 'WHITE' | 'BLACK';
+  engine: string;
+  opponent: string | null;
+  tournament: string | null;
+  round: string | null;
+  timeControl: { initialMs: number; incrementMs: number } | null;
+  since: string;
+  moves: number;
+  whiteMs: number | null;
+  blackMs: number | null;
+  url: string;
+}
+
+export interface Load {
+  loaded: number;
+  busy: number;
+  maxLoaded: number;
+  maxBusy: number;
+}
+
+export interface LogLine {
+  time: string;
+  level: string;
+  logger: string;
+  message: string;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  directory: boolean;
+  executable: boolean;
+  size: number;
+}
+
+export interface FilesView {
+  path: string;
+  parent: string | null;
+  entries: FileEntry[];
+}

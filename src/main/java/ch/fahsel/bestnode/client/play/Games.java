@@ -112,10 +112,17 @@ public class Games {
 			.repeatWhenEmpty(Integer.MAX_VALUE, ticks -> ticks.delayElements(SLOT_POLL));
 		return Mono.usingWhen(slot, held -> Mono.defer(() -> {
 			Engine engine = launcher.launch(engineName);
+			// An engine that exits is reported once, below: run() ends first, and a question that learns of the
+			// exit later must not fail a second time.
 			Mono<EngineInfo> info = engine.start(configured ? options(engineName) : Map.of())
-				.flatMap(read -> quit(engine).thenReturn(read));
-			return Flux.merge(engine.run().then(Mono.<EngineInfo>empty()), info).next();
-		}), held -> Mono.fromRunnable(() -> machine.releaseReading(held)));
+				.flatMap(read -> quit(engine).thenReturn(read))
+				.onErrorResume(EngineExitedException.class, exited -> Mono.empty());
+			return Flux.merge(engine.run().then(Mono.<EngineInfo>empty()), info)
+				.next()
+				.switchIfEmpty(Mono.error(() -> new EngineExitedException(engineName)));
+		}), held -> Mono.fromRunnable(() -> machine.releaseReading(held)))
+			.onErrorMap(error -> !(error instanceof EngineException),
+					error -> new EngineException(engineName + " cannot be started: " + error.getMessage(), error));
 	}
 
 	/**

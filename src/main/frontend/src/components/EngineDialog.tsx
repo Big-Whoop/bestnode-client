@@ -1,0 +1,159 @@
+import { useEffect, useState } from 'react';
+import { FilePicker } from '@/components/FilePicker';
+import { OptionsForm } from '@/components/OptionsForm';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { ErrorText, Field, Input, Textarea } from '@/components/ui/field';
+import { api } from '@/lib/api';
+import type { EngineView, OptionsView, Settings } from '@/lib/types';
+
+/**
+ * Adding or editing an engine: first its executable, saved to the settings; then its UCI options, read from the
+ * engine itself.
+ */
+export function EngineDialog({
+  engine,
+  onSaved,
+  onClose,
+}: {
+  engine: EngineView | null;
+  onSaved: (settings: Settings) => void;
+  onClose: () => void;
+}) {
+  const [saved, setSaved] = useState<EngineView | null>(engine);
+  const [name, setName] = useState(engine?.name ?? '');
+  const [command, setCommand] = useState(engine?.command ?? '');
+  const [args, setArgs] = useState((engine?.arguments ?? []).join('\n'));
+  const [directory, setDirectory] = useState(engine?.workingDirectory ?? '');
+  const [picking, setPicking] = useState<'command' | 'directory' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [options, setOptions] = useState<OptionsView | null>(null);
+  const [reading, setReading] = useState(false);
+
+  useEffect(() => {
+    if (saved) {
+      api.knownOptions(saved.name).then((known) => known && setOptions(known)).catch(() => undefined);
+    }
+  }, [saved]);
+
+  const dirty =
+    saved === null ||
+    name !== saved.name ||
+    command !== saved.command ||
+    args !== saved.arguments.join('\n') ||
+    (directory || null) !== saved.workingDirectory;
+
+  const saveExecutable = () => {
+    const body = {
+      name: name.trim(),
+      command: command.trim(),
+      arguments: args.split('\n').map((line) => line.trim()).filter((line) => line !== ''),
+      workingDirectory: directory.trim() === '' ? null : directory.trim(),
+    };
+    const request = saved === null ? api.addEngine(body) : api.changeEngine(saved.name, body);
+    request
+      .then((next) => {
+        onSaved(next);
+        const stored = next.engines.find((candidate) => candidate.name === body.name) ?? null;
+        if (saved !== null && stored !== null && stored.command !== saved.command) {
+          setOptions(null);
+        }
+        setSaved(stored);
+        setError(null);
+      })
+      .catch((e: Error) => setError(e.message));
+  };
+
+  const read = () => {
+    if (!saved) {
+      return;
+    }
+    setReading(true);
+    setError(null);
+    api
+      .readOptions(saved.name)
+      .then(setOptions)
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setReading(false));
+  };
+
+  return (
+    <Dialog title={engine ? `Engine ${engine.name}` : 'Add engine'} onClose={onClose} wide>
+      <div className="space-y-5">
+        <section className="space-y-3">
+          <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">1. Executable</h3>
+          <Field label="Name" hint="Unique on this client; the server shows it with the client's name.">
+            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="stockfish" />
+          </Field>
+          <Field label="Command" hint="The UCI engine's executable on this machine.">
+            <div className="flex gap-2">
+              <Input value={command} onChange={(event) => setCommand(event.target.value)} className="font-mono" placeholder="/usr/games/stockfish" />
+              <Button type="button" variant="outline" onClick={() => setPicking('command')}>
+                Browse…
+              </Button>
+            </div>
+          </Field>
+          <Field label="Arguments" hint="One per line; most engines need none.">
+            <Textarea rows={2} value={args} onChange={(event) => setArgs(event.target.value)} />
+          </Field>
+          <Field label="Working directory" hint="Optional; where the engine runs, e.g. next to its network files.">
+            <div className="flex gap-2">
+              <Input value={directory} onChange={(event) => setDirectory(event.target.value)} className="font-mono" />
+              <Button type="button" variant="outline" onClick={() => setPicking('directory')}>
+                Browse…
+              </Button>
+            </div>
+          </Field>
+          <div className="flex items-center gap-3">
+            <Button type="button" disabled={!dirty || name.trim() === '' || command.trim() === ''} onClick={saveExecutable}>
+              {saved === null ? 'Save engine' : 'Save changes'}
+            </Button>
+            {saved !== null && !dirty && <span className="text-muted-foreground text-sm">Saved.</span>}
+          </div>
+        </section>
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">2. UCI options</h3>
+            <Button type="button" variant="outline" disabled={saved === null || dirty || reading} onClick={read}>
+              {reading ? 'Reading… (waits for a free engine slot)' : options ? 'Read again' : 'Read options'}
+            </Button>
+          </div>
+          <ErrorText error={error} />
+          {saved === null || dirty ? (
+            <p className="text-muted-foreground text-sm">Save the executable first; then the client starts the engine and reads its options.</p>
+          ) : options === null ? (
+            <p className="text-muted-foreground text-sm">The client starts the engine once, reads its options with their defaults and quits it.</p>
+          ) : (
+            <OptionsForm
+              engine={saved.name}
+              view={options}
+              onSaved={(next) => {
+                setOptions(next);
+                api.settings().then(onSaved).catch(() => undefined);
+              }}
+            />
+          )}
+        </section>
+      </div>
+      {picking !== null && (
+        <FilePicker
+          title={picking === 'command' ? 'Choose the engine' : 'Choose the working directory'}
+          start={picking === 'command' ? command || null : directory || command || null}
+          mode={picking === 'command' ? 'executable' : 'folder'}
+          onPick={(path) => {
+            if (picking === 'command') {
+              setCommand(path);
+              if (name.trim() === '') {
+                setName(path.replace(/^.*[\\/]/, '').replace(/\.exe$/i, ''));
+              }
+            } else {
+              setDirectory(path);
+            }
+            setPicking(null);
+          }}
+          onClose={() => setPicking(null)}
+        />
+      )}
+    </Dialog>
+  );
+}

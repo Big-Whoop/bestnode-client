@@ -1,0 +1,240 @@
+package ch.fahsel.bestnode.client.ui;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import ch.fahsel.bestnode.client.engine.FakeEngines;
+import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
+import ch.fahsel.bestnode.client.selfplay.RecordingExit;
+import ch.fahsel.bestnode.client.settings.Settings;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import tools.jackson.databind.JsonNode;
+
+/** The web UI against the running client: who is let in, and the API for engines, options, servers and files. */
+@SpringBootTest
+@Import(RecordingExit.Config.class)
+@DirtiesContext
+class UiApplicationTests {
+
+	private static final String TOKEN = "0123456789abcdef0123456789abcdef";
+
+	@Autowired
+	private UiServer server;
+
+	@Autowired
+	private Settings settings;
+
+	@Autowired
+	private RecordingExit exit;
+
+	private WebTestClient client;
+
+	private String cookie;
+
+	@DynamicPropertySource
+	static void engine(DynamicPropertyRegistry registry) {
+		FakeEnginesProperties.register(registry, FakeEngines.engine("fake"), "bestnode.engines[0]");
+	}
+
+	@BeforeEach
+	void enter() {
+		await().atMost(Duration.ofSeconds(20)).until(() -> server.port() > 0);
+		client = WebTestClient.bindToServer().baseUrl(base()).responseTimeout(Duration.ofSeconds(30)).build();
+		cookie = client.get()
+			.uri("/?key=" + server.key())
+			.exchange()
+			.expectStatus()
+			.isSeeOther()
+			.expectHeader()
+			.location("/")
+			.returnResult(Void.class)
+			.getResponseCookies()
+			.getFirst(UiAccess.COOKIE)
+			.getValue();
+	}
+
+	@Test
+	void writesItsAddressWithTheKeyNextToTheSettings() throws IOException {
+		Path keyFile = settings.file().resolveSibling("ui-key");
+		assertThat(Files.readString(keyFile)).isEqualTo(base() + "/?key=" + server.key());
+		assertThat(exit.code()).isEmpty();
+	}
+
+	@Test
+	void letsInOnlyTheBrowserWithTheCookie() {
+		client.get().uri("/api/settings").exchange().expectStatus().isUnauthorized();
+		client.get().uri("/").exchange().expectStatus().isUnauthorized().expectBody(String.class)
+			.value(body -> assertThat(body).contains("has not been let in"));
+		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, "forged").exchange().expectStatus().isUnauthorized();
+		client.get().uri("/?key=wrong").exchange().expectStatus().isUnauthorized();
+		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, cookie).exchange().expectStatus().isOk();
+		client.get().uri("/").cookie(UiAccess.COOKIE, cookie).exchange().expectStatus().isOk().expectBody(String.class)
+			.value(body -> assertThat(body).contains("<div id=\"root\">"));
+	}
+
+	@Test
+	void answersOnlyToItsOwnHostNames() {
+		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.HOST, "evil.example:" + server.port())
+			.exchange().expectStatus().isForbidden();
+		client.get().uri("/api/settings").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.HOST, "127.0.0.1:" + server.port())
+			.exchange().expectStatus().isOk();
+	}
+
+	@Test
+	void takesChangesOnlyFromItselfAndAsJson() {
+		String body = "{\"loaded\": 3, \"busy\": 1}";
+		client.put().uri("/api/limits").cookie(UiAccess.COOKIE, cookie).contentType(MediaType.APPLICATION_JSON)
+			.bodyValue(body).exchange().expectStatus().isForbidden();
+		client.put().uri("/api/limits").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.ORIGIN, "http://evil.example")
+			.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isForbidden();
+		client.put().uri("/api/limits").cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.ORIGIN, base())
+			.contentType(MediaType.TEXT_PLAIN).bodyValue(body).exchange().expectStatus()
+			.isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+		assertThat(settings.current().limits().loaded()).isEqualTo(2);
+		change("PUT", "/api/limits", body).expectStatus().isOk();
+		assertThat(settings.current().limits().loaded()).isEqualTo(3);
+		change("PUT", "/api/limits", "{\"loaded\": 1, \"busy\": 2}").expectStatus().isBadRequest().expectBody()
+			.jsonPath("$.error").value(error -> assertThat((String) error).contains("bestnode.limits.busy"));
+		change("PUT", "/api/limits", "{\"loaded\": 2, \"busy\": 1}").expectStatus().isOk();
+	}
+
+	@Test
+	void addsReadsAndConfiguresAnEngine() {
+		var fake = FakeEngines.engine("second");
+		String body = "{\"name\": \"second\", \"command\": \"" + json(fake.command()) + "\", \"arguments\": ["
+				+ String.join(", ", fake.arguments().stream().map(argument -> "\"" + json(argument) + "\"").toList())
+				+ "], \"workingDirectory\": null}";
+		change("POST", "/api/engines", body).expectStatus().isCreated().expectBody()
+			.jsonPath("$.engines[1].name").isEqualTo("second")
+			.jsonPath("$.engines[1].enabled").isEqualTo(true);
+		change("POST", "/api/engines", body).expectStatus().isEqualTo(HttpStatus.CONFLICT);
+		get("/api/engines/second/options").expectStatus().isNoContent();
+		change("PUT", "/api/engines/second/options", "{\"options\": {\"Hash\": \"64\"}}").expectStatus()
+			.isEqualTo(HttpStatus.CONFLICT);
+
+		JsonNode read = change("POST", "/api/engines/second/options/read", "{}").expectStatus().isOk()
+			.expectBody(JsonNode.class).returnResult().getResponseBody();
+		assertThat(read.get("idName").asString()).startsWith("FakeEngine ");
+		JsonNode threads = option(read, "Threads");
+		assertThat(threads.get("type").asString()).isEqualTo("spin");
+		assertThat(threads.get("defaultValue").asString()).isEqualTo("1");
+		assertThat(threads.get("min").asLong()).isEqualTo(1);
+		assertThat(threads.get("max").asLong()).isEqualTo(1024);
+		assertThat(option(read, "MultiPV").get("tournament").asBoolean()).isTrue();
+		assertThat(option(read, "Clear Hash").get("type").asString()).isEqualTo("button");
+
+		change("PUT", "/api/engines/second/options",
+				"{\"options\": {\"Threads\": \"1\", \"Hash\": \"64\", \"Skill Level\": \"5\"}}").expectStatus().isOk();
+		assertThat(settings.current().engine("second").orElseThrow().options())
+			.containsExactly(Map.entry("Hash", "64"), Map.entry("Skill Level", "5"));
+		change("PUT", "/api/engines/second/options", "{\"options\": {\"Hash\": \"0\"}}").expectStatus().isBadRequest();
+		change("PUT", "/api/engines/second/options", "{\"options\": {\"MultiPV\": \"3\"}}").expectStatus().isBadRequest()
+			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("set by the tournament"));
+		change("PUT", "/api/engines/second/options", "{\"options\": {\"Nonsense\": \"3\"}}").expectStatus().isBadRequest();
+
+		change("POST", "/api/engines/second/enabled", "{\"enabled\": false}").expectStatus().isOk();
+		assertThat(settings.current().engine("second").orElseThrow().enabled()).isFalse();
+		change("DELETE", "/api/engines/second", null).expectStatus().isOk();
+		assertThat(settings.current().engine("second")).isEmpty();
+		change("DELETE", "/api/engines/second", null).expectStatus().isNotFound();
+	}
+
+	@Test
+	void reportsAnEngineThatDoesNotStart() {
+		change("POST", "/api/engines", "{\"name\": \"broken\", \"command\": \"/nonexistent/engine\"}").expectStatus()
+			.isCreated();
+		change("POST", "/api/engines/broken/options/read", "{}").expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("broken cannot be started"));
+		change("DELETE", "/api/engines/broken", null).expectStatus().isOk();
+	}
+
+	@Test
+	void keepsServersAndNeverShowsATokenAgain() {
+		change("POST", "/api/servers", "{\"id\": \"home\", \"url\": \"wss://bestnode.example.org/ws/client\", "
+				+ "\"name\": \"box\", \"token\": \"" + TOKEN + "\", \"connectTimeout\": \"5s\"}").expectStatus().isCreated()
+			.expectBody(String.class).value(body -> assertThat(body).doesNotContain(TOKEN).contains("\"tokenSet\":true"));
+		change("PUT", "/api/servers/home", "{\"id\": \"home\", \"url\": \"ws://localhost:8080/ws/client\", "
+				+ "\"name\": \"box\", \"connectTimeout\": \"10s\"}").expectStatus().isOk();
+		assertThat(settings.current().server("home").orElseThrow().token()).isEqualTo(TOKEN);
+		change("PUT", "/api/servers/home", "{\"id\": \"home\", \"url\": \"ws://localhost:8080/ws/client\", "
+				+ "\"name\": \"box\", \"clearToken\": true}").expectStatus().isOk();
+		assertThat(settings.current().server("home").orElseThrow().token()).isNull();
+		change("POST", "/api/servers", "{\"id\": \"bad\", \"url\": \"http://x/ws/client\", \"name\": \"box\"}")
+			.expectStatus().isBadRequest();
+		change("DELETE", "/api/servers/home", null).expectStatus().isOk();
+		change("POST", "/api/servers/home/connect", "{}").expectStatus().isNotFound();
+	}
+
+	@Test
+	void listsFoldersAndExecutablesWithoutReadingFiles(@org.junit.jupiter.api.io.TempDir Path folder) throws IOException {
+		Path program = Files.writeString(folder.resolve("engine"), "secret content");
+		program.toFile().setExecutable(true);
+		Files.writeString(folder.resolve("notes.txt"), "secret content");
+		Files.createDirectory(folder.resolve("nets"));
+		Files.writeString(folder.resolve(".hidden"), "x");
+
+		String all = get("/api/files?path=" + folder).expectStatus().isOk().expectBody(String.class).returnResult()
+			.getResponseBody();
+		assertThat(all).contains("\"nets\"", "\"engine\"", "\"notes.txt\"").doesNotContain(".hidden", "secret content");
+		String executables = get("/api/files?executables=true&path=" + folder).expectBody(String.class).returnResult()
+			.getResponseBody();
+		assertThat(executables).contains("\"nets\"", "\"engine\"").doesNotContain("notes.txt");
+		get("/api/files?path=" + folder.resolve("notes.txt")).expectStatus().isBadRequest();
+	}
+
+	@Test
+	void streamsTheSettingsTheConnectionAndTheLog() {
+		List<String> events = client.get().uri("/api/events").cookie(UiAccess.COOKIE, cookie).exchange()
+			.expectStatus().isOk()
+			.returnResult(String.class)
+			.getResponseBody()
+			.take(Duration.ofSeconds(2))
+			.collectList()
+			.block();
+		assertThat(String.join("\n", events)).contains("\"phase\":\"OFFLINE\"", "\"engines\":[", "\"maxLoaded\":2");
+	}
+
+	private WebTestClient.ResponseSpec get(String uri) {
+		return client.get().uri(uri).cookie(UiAccess.COOKIE, cookie).exchange();
+	}
+
+	private WebTestClient.ResponseSpec change(String method, String uri, String body) {
+		var request = client.method(org.springframework.http.HttpMethod.valueOf(method)).uri(uri)
+			.cookie(UiAccess.COOKIE, cookie).header(HttpHeaders.ORIGIN, base());
+		return body == null ? request.exchange() : request.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange();
+	}
+
+	private String base() {
+		return "http://localhost:" + server.port();
+	}
+
+	private static JsonNode option(JsonNode read, String name) {
+		for (JsonNode option : read.get("options")) {
+			if (option.get("name").asString().equals(name)) {
+				return option;
+			}
+		}
+		throw new AssertionError("no option " + name);
+	}
+
+	private static String json(String text) {
+		return text.replace("\\", "\\\\").replace("\"", "\\\"");
+	}
+}

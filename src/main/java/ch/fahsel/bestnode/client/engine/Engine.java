@@ -56,11 +56,12 @@ public final class Engine {
 	 * has exited; a question still waiting then fails with {@link EngineExitedException}.
 	 */
 	public Mono<Void> run() {
+		// The questions learn of the end only after the end itself has gone downstream, so that a process that
+		// cannot start fails run() with its own error first and no error is left over for a cancelled subscriber.
 		return process.output()
 			.doOnNext(line -> lines.tryEmitNext(line.strip()))
-			.doOnComplete(() -> lines.tryEmitError(new EngineExitedException(name)))
-			.doOnError(ex -> lines.tryEmitError(new EngineExitedException(name)))
-			.then();
+			.then()
+			.doFinally(signal -> lines.tryEmitError(new EngineExitedException(name)));
 	}
 
 	/**
