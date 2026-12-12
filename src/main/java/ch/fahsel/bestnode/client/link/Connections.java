@@ -6,7 +6,10 @@ import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
 import ch.fahsel.bestnode.client.settings.SettingsNotFoundException;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
@@ -23,15 +26,23 @@ import reactor.core.publisher.Sinks;
  * Connects to the server the user chose, and only then (F10): the client starts offline. Each connect or
  * disconnect is a command; the commands are one stream, subscribed in {@link #start()}, that switches to a new
  * connection for each connect, so that a disconnect cancels the connection and that cancel ends every engine
- * process. One server at a time; a lost connection is not reconnected.
+ * process. One server at a time.
+ *
+ * <p>Once a connection made by hand has been signed in, a lost connection is reconnected by itself (F06, server
+ * ADR 0021): at once, then with the {@link Backoff}, until it is signed in again or the user disconnects. Not after
+ * a disconnect, a refusal or an incompatible protocol. The engines of the lost connection are not kept.
  */
 @Component
 public class Connections implements SmartLifecycle {
 
 	private static final Logger LOG = LoggerFactory.getLogger(Connections.class);
 
-	/** Close codes with which a server says it does not take this client (ADR 0005, F02, F09). */
-	private static final List<Integer> REFUSALS = List.of(4001, 4002, 4003, 4004);
+	/**
+	 * Close codes with which a server says it does not take this client (ADR 0005, F02, F09), and 4005: another
+	 * client signed in with this name and replaced this connection (F06), which reconnecting would only replace
+	 * in turn.
+	 */
+	private static final List<Integer> REFUSALS = List.of(4000, 4001, 4002, 4003, 4004, 4005);
 
 	private final ServerLink link;
 
@@ -152,47 +163,106 @@ public class Connections implements SmartLifecycle {
 		if (!command.connect()) {
 			return Flux.empty();
 		}
-		ServersProperties.Server server = command.server();
+		// Each attempt yields the server to try next, or nothing; expand loops without nesting the attempts.
+		return Flux.defer(() -> {
+			var tries = new Tries();
+			return Mono.just(command.server()).expand(server -> attempt(server, tries)).then().flux();
+		});
+	}
+
+	/** One connection to the server; when it ends, the server to connect to again, if the client reconnects. */
+	private Mono<ServersProperties.Server> attempt(ServersProperties.Server server, Tries tries) {
 		LOG.info("Connecting to {} ({})", server.id(), server.url());
+		tries.begin();
 		return link.connect(server, drain.get().asMono(), event -> {
 			switch (event) {
-				case ServerLink.Event.SignedIn signedIn -> update(server.id(), current -> new ConnectionState(server.id(),
-						current.phase() == ConnectionState.Phase.DISCONNECTING ? current.phase()
-								: ConnectionState.Phase.CONNECTED,
-						clock.instant(), signedIn.software(), signedIn.protocol(), null, null));
-				case ServerLink.Event.Closed closed -> closed(server.id(), closed.status());
+				case ServerLink.Event.SignedIn signedIn -> {
+					tries.signedIn();
+					update(server.id(), current -> new ConnectionState(server.id(),
+							current.phase() == ConnectionState.Phase.DISCONNECTING ? current.phase()
+									: ConnectionState.Phase.CONNECTED,
+							clock.instant(), signedIn.software(), signedIn.protocol(), null, null));
+				}
+				case ServerLink.Event.Closed closed -> {
+					tries.closed(closed.status());
+					if (REFUSALS.contains(closed.status().getCode())) {
+						LOG.error("{} refused the client: {} {}", server.id(), closed.status().getCode(),
+								closed.status().getReason());
+					}
+				}
 			}
-		}).doOnSuccess(done -> finished(server.id(), null))
-			.doOnError(error -> finished(server.id(), error))
-			.onErrorComplete()
-			.flux();
+		})
+			.then(Mono.<Optional<Throwable>>fromSupplier(Optional::empty))
+			.onErrorResume(error -> Mono.just(Optional.of(error)))
+			.flatMap(error -> after(server.id(), tries, error.orElse(null)));
 	}
 
-	private void closed(String id, CloseStatus status) {
-		update(id, current -> {
-			if (current.phase() == ConnectionState.Phase.DISCONNECTING && status.getCode() == CloseStatus.NORMAL.getCode()) {
-				return ConnectionState.offline(id, clock.instant(), "disconnected after the running games");
-			}
-			ConnectionState.Phase phase = REFUSALS.contains(status.getCode()) ? ConnectionState.Phase.REFUSED
-					: ConnectionState.Phase.LOST;
-			return new ConnectionState(id, phase, clock.instant(), current.software(), current.protocol(),
-					status.getCode(), status.getReason() == null ? "the server closed the connection" : status.getReason());
-		});
+	/** After a connection ended: the state it leaves, and the server of the next attempt after its wait. */
+	private Mono<ServersProperties.Server> after(String id, Tries tries, Throwable error) {
+		Duration wait = ended(id, tries, error);
+		if (wait == null) {
+			return Mono.empty();
+		}
+		return Mono.delay(wait).then(Mono.defer(() -> {
+			Optional<ServersProperties.Server> server = settings.current().server(id);
+			return reconnecting(id, server.isPresent()) ? Mono.justOrEmpty(server) : Mono.empty();
+		}));
 	}
 
-	private void finished(String id, Throwable error) {
-		update(id, current -> {
-			if (!current.active()) {
-				return current;
+	/** The state after a connection ended; the wait before the next attempt, or null when there is none. */
+	private synchronized Duration ended(String id, Tries tries, Throwable error) {
+		ConnectionState current = state.get();
+		if (!id.equals(current.server()) || !current.active()) {
+			return null; // disconnected by the user
+		}
+		Integer code = tries.code();
+		String why = tries.why(error);
+		if (current.phase() == ConnectionState.Phase.DISCONNECTING) {
+			if (error == null && (code == null || code == CloseStatus.NORMAL.getCode())) {
+				set(ConnectionState.offline(id, clock.instant(), "disconnected after the running games"));
 			}
-			if (current.phase() == ConnectionState.Phase.DISCONNECTING && error == null) {
-				return ConnectionState.offline(id, clock.instant(), "disconnected after the running games");
+			else {
+				lost(current, code, why);
 			}
-			String reason = error == null ? "the connection ended" : String.valueOf(error.getMessage());
-			LOG.warn("The connection to {} is lost: {}", id, reason);
-			return new ConnectionState(id, ConnectionState.Phase.LOST, clock.instant(), current.software(),
-					current.protocol(), null, reason);
-		});
+			return null;
+		}
+		if (code != null && REFUSALS.contains(code)) {
+			set(new ConnectionState(id, ConnectionState.Phase.REFUSED, clock.instant(), current.software(),
+					current.protocol(), code, tries.reason() == null ? "the server closed the connection" : tries.reason()));
+			return null;
+		}
+		if (error instanceof ServerLink.IncompatibleServerException || !tries.everSignedIn()) {
+			lost(current, code, why);
+			return null;
+		}
+		int attempt = tries.next();
+		Duration wait = Backoff.before(attempt, ThreadLocalRandom.current().nextDouble());
+		LOG.warn("The connection to {} is lost ({}); reconnecting, attempt {} in {} ms", id, why, attempt,
+				wait.toMillis());
+		set(new ConnectionState(id, ConnectionState.Phase.RECONNECTING, clock.instant(), current.software(),
+				current.protocol(), code, why, attempt, clock.instant().plus(wait)));
+		return wait;
+	}
+
+	private void lost(ConnectionState current, Integer code, String why) {
+		LOG.warn("The connection to {} is lost: {}", current.server(), why);
+		set(new ConnectionState(current.server(), ConnectionState.Phase.LOST, clock.instant(), current.software(),
+				current.protocol(), code, why));
+	}
+
+	/** Whether the client still reconnects to this server; the attempt then runs. */
+	private synchronized boolean reconnecting(String id, boolean known) {
+		ConnectionState current = state.get();
+		if (!id.equals(current.server()) || current.phase() != ConnectionState.Phase.RECONNECTING) {
+			return false;
+		}
+		if (!known) {
+			lost(current, null, "the server is no longer in the settings");
+			return false;
+		}
+		set(new ConnectionState(id, ConnectionState.Phase.RECONNECTING, current.since(), current.software(),
+				current.protocol(), current.code(), current.reason(), current.attempt(), null));
+		return true;
 	}
 
 	/** Changes the state if it is still about this server. */
@@ -229,5 +299,58 @@ public class Connections implements SmartLifecycle {
 	}
 
 	private record Command(ServersProperties.Server server, boolean connect) {
+	}
+
+	/**
+	 * The attempts of one connect by hand, which lives in its subscription: whether it was ever signed in, the
+	 * attempt to reconnect, and how the last connection was closed.
+	 */
+	private static final class Tries {
+
+		private boolean everSignedIn;
+
+		private int attempt;
+
+		private CloseStatus status;
+
+		synchronized void begin() {
+			status = null;
+		}
+
+		synchronized void signedIn() {
+			everSignedIn = true;
+			attempt = 0;
+		}
+
+		synchronized void closed(CloseStatus closed) {
+			status = closed;
+		}
+
+		synchronized boolean everSignedIn() {
+			return everSignedIn;
+		}
+
+		synchronized int next() {
+			return ++attempt;
+		}
+
+		synchronized Integer code() {
+			return status == null ? null : status.getCode();
+		}
+
+		synchronized String reason() {
+			return status == null ? null : status.getReason();
+		}
+
+		synchronized String why(Throwable error) {
+			if (error != null) {
+				return String.valueOf(error.getMessage());
+			}
+			if (status != null) {
+				String reason = status.getReason();
+				return "closed with " + status.getCode() + (reason == null || reason.isBlank() ? "" : " " + reason);
+			}
+			return "the connection ended";
+		}
 	}
 }

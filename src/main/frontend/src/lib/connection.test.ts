@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { active, clock, describe, disconnectAction, timeControl, tone } from '@/lib/connection';
+import { active, clock, describe, disconnectAction, reconnecting, timeControl, tone } from '@/lib/connection';
 import type { ConnectionState } from '@/lib/types';
 
 const state = (o: Partial<ConnectionState>): ConnectionState => ({
@@ -26,6 +26,16 @@ group('the connection state', () => {
     expect(active(state({ phase: 'LOST' }))).toBe(false);
     expect(tone('LOST')).toBe('danger');
     expect(tone('CONNECTED')).toBe('success');
+  });
+
+  it('is active while reconnecting and names the attempt (F06)', () => {
+    const waiting = state({ phase: 'RECONNECTING', attempt: 3, nextAttempt: '2026-12-12T13:00:04Z', reason: 'Connection refused' });
+    expect(active(waiting)).toBe(true);
+    expect(tone('RECONNECTING')).toBe('warning');
+    expect(describe(waiting)).toBe('Reconnecting: homelab');
+    expect(reconnecting(waiting, (iso) => iso.slice(11, 19))).toBe('Attempt 3 at 13:00:04');
+    expect(reconnecting({ ...waiting, nextAttempt: null })).toBe('Attempt 3 running');
+    expect(reconnecting(state({}))).toBeNull();
   });
 
   it('shows clocks and time controls', () => {

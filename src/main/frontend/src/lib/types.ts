@@ -53,7 +53,7 @@ export interface OptionsView {
   unknown: string[];
 }
 
-export type Phase = 'OFFLINE' | 'CONNECTING' | 'CONNECTED' | 'DISCONNECTING' | 'REFUSED' | 'LOST';
+export type Phase = 'OFFLINE' | 'CONNECTING' | 'CONNECTED' | 'DISCONNECTING' | 'REFUSED' | 'LOST' | 'RECONNECTING';
 
 export interface ConnectionState {
   server: string | null;
@@ -62,7 +62,12 @@ export interface ConnectionState {
   software: string | null;
   protocol: string | null;
   code: number | null;
+  /** Why the connection is refused, lost or offline; while reconnecting the last error. */
   reason: string | null;
+  /** While reconnecting: the attempt that runs or comes next, from 1. */
+  attempt?: number | null;
+  /** While reconnecting: when the next attempt starts; null while one runs. */
+  nextAttempt?: string | null;
 }
 
 export interface GameView {

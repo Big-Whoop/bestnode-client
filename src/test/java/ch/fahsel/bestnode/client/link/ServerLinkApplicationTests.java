@@ -110,9 +110,13 @@ class ServerLinkApplicationTests {
 
 		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
 
+		// A signed-in connection that is lost is reconnected by itself (F06).
 		SERVER.hangUp();
-		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.LOST);
+		SERVER.next(Hello.class, WAIT);
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.RECONNECTING);
 		assertThat(exit.code()).isEmpty();
+		connections.disconnect(false);
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.OFFLINE);
 	}
 
 	private static Path temporary() {
