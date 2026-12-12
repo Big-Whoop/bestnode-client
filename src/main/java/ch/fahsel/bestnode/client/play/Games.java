@@ -15,6 +15,7 @@ import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.SeatMessage;
 import ch.fahsel.bestnode.protocol.Stop;
@@ -38,7 +39,7 @@ import reactor.core.publisher.Sinks;
 
 /**
  * Plays the seats the server assigns: a new engine process per seat, {@code ready} after its handshake,
- * {@code position} and {@code go} from the typed fields of {@code go}, throttled {@code info}, {@code bestmove}
+ * {@code position} and {@code go} from the typed fields of {@code go}, {@code info} throttled per line, {@code bestmove}
  * with the time the engine took, and {@code quit} after {@code end}. {@code MultiPV} and {@code Ponder} are set
  * from the assign when the engine has them; with pondering, the engine thinks on the opponent's time after a
  * {@code bestmove} with a ponder move. A seat whose engine fails answers {@code end}. Cancelling ends every engine
@@ -235,7 +236,7 @@ public class Games {
 				.thenMany(engine.lines())
 				.filter(line -> line.startsWith("info "))
 				.mapNotNull(line -> InfoParser.parse(line, assign.gameId(), assign.color(), moves.size()).orElse(null))
-				.sample(properties.infoInterval())
+				.transform(lines -> throttled(lines, assign))
 				.filter(info -> !halted.get())
 				.cast(SeatMessage.class)
 				.takeUntilOther(answer.onErrorComplete());
@@ -276,7 +277,7 @@ public class Games {
 			.filter(text -> text.startsWith("info "))
 			.mapNotNull(text -> InfoParser.parse(text, assign.gameId(), assign.color(), expected.size(), true)
 				.orElse(null))
-			.sample(properties.infoInterval())
+			.transform(lines -> throttled(lines, assign))
 			.cast(SeatMessage.class);
 		Mono<SeatMessage> pondering = Mono.fromRunnable(() -> {
 			seating.pondering().set(expected);
@@ -285,6 +286,16 @@ public class Games {
 		});
 		// The infos listen before the engine is told to ponder.
 		return Flux.merge(infos, pondering).takeUntilOther(next);
+	}
+
+	/**
+	 * At most one {@code info} per line of the MultiPV and interval, the newest; lines beyond the assign's MultiPV
+	 * are dropped. Throttled per line, because engines write the lines of one depth right after each other.
+	 */
+	private Flux<Info> throttled(Flux<Info> infos, Assign assign) {
+		return infos.filter(info -> info.multiPv() == null || info.multiPv() >= 1 && info.multiPv() <= assign.lines())
+			.groupBy(info -> info.multiPv() == null ? 1 : info.multiPv())
+			.flatMap(line -> line.sample(properties.infoInterval()), MAX_MULTI_PV);
 	}
 
 	private static Optional<List<UciMove>> moves(List<String> moves) {

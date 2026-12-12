@@ -22,7 +22,8 @@ import java.util.Random;
  * <li>{@code --no-readyok}: never answers {@code isready}</li>
  * <li>{@code --late-after <n>}: after n moves, thinks forever</li>
  * <li>{@code --slow <ms>}: takes this long for every move</li>
- * <li>{@code --infos <n>}: writes n {@code info} lines, spread over the time {@code --slow} gives a move</li>
+ * <li>{@code --infos <n>}: writes n {@code info} lines, spread over the time {@code --slow} gives a move, one per
+ * line of the {@code MultiPV} option</li>
  * <li>{@code --illegal-after <n>}: after n moves, plays a1a1</li>
  * <li>{@code --exit-after <n>}: after n moves, exits instead of moving</li>
  * <li>{@code --ponder}: names a ponder move after {@code bestmove}; {@code go ponder} thinks, writing an
@@ -63,6 +64,7 @@ public class FakeEngine {
 		int illegalAfter = number(flags, "--illegal-after", -1);
 		int exitAfter = number(flags, "--exit-after", -1);
 		boolean ponder = flags.contains("--ponder");
+		int multiPv = 1;
 		append(pidFile, Long.toString(ProcessHandle.current().pid()));
 		Path self = path(flags, "--child");
 		if (self != null) {
@@ -86,6 +88,9 @@ public class FakeEngine {
 			else if (line.equals("isready") && !flags.contains("--no-readyok")) {
 				System.out.println("readyok");
 			}
+			else if (line.startsWith("setoption name MultiPV value ")) {
+				multiPv = Integer.parseInt(line.substring("setoption name MultiPV value ".length()).trim());
+			}
 			else if (line.startsWith("position ")) {
 				board = position(line);
 			}
@@ -108,8 +113,11 @@ public class FakeEngine {
 				}
 				if (infos > 0) {
 					for (int i = 1; i <= infos && !search(in, log, slow / infos); i++) {
-						System.out.println("info depth " + i + " seldepth " + (i + 2) + " multipv 1 score cp " + (10 * i)
-								+ " nodes " + (1000 * i) + " nps 100000 time " + (slow * i / infos) + " pv e2e4 e7e5");
+						for (int pv = 1; pv <= multiPv; pv++) {
+							System.out.println("info depth " + i + " seldepth " + (i + 2) + " multipv " + pv + " score cp "
+									+ (10 * i - pv) + " nodes " + (1000 * i) + " nps 100000 time " + (slow * i / infos)
+									+ " pv e2e4 e7e5");
+						}
 						System.out.flush();
 					}
 				}

@@ -139,6 +139,23 @@ class GamesTests {
 	}
 
 	@Test
+	void throttlesEachLineOfTheMultiPvOnItsOwn() {
+		play(FakeEngines.engine("fake", "--slow", "1000", "--infos", "50"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 3, false));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		next(BestMove.class);
+
+		List<Info> infos = all.stream().filter(Info.class::isInstance).map(Info.class::cast).toList();
+		for (int line = 1; line <= 3; line++) {
+			int rank = line;
+			assertThat(infos).as("line %d", rank).filteredOn(info -> info.multiPv() == rank).hasSizeBetween(5, 12);
+		}
+		assertThat(infos).allMatch(info -> info.multiPv() != null && info.multiPv() <= 3);
+	}
+
+	@Test
 	void stopsTheSearchAndDropsItsBestMove() {
 		Path log = directory.resolve("received");
 		play(FakeEngines.engine("fake", "--log", log.toString(), "--slow", "1500"));
