@@ -34,6 +34,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -49,6 +50,11 @@ import reactor.core.publisher.Sinks;
  * from the assign when the engine has them; with pondering, the engine thinks on the opponent's time after a
  * {@code bestmove} with a ponder move. A seat whose engine fails answers {@code end}. Cancelling ends every engine
  * process.
+ *
+ * <p>A seat outlives a lost connection (F12): its engine goes on searching or pondering. When the server assigns the
+ * seat again after a sign-in, the seat answers {@code ready} at once with the running engine; a {@code go} for a
+ * position it has already answered is answered with the same {@code bestmove} again, and a seat that is not assigned
+ * again within {@code bestnode.reassign-timeout} (30 s) after a sign-in ends.
  */
 @Component
 public class Games {
@@ -130,6 +136,17 @@ public class Games {
 	 * and emits the messages for the server.
 	 */
 	public Flux<SeatMessage> play(List<String> engineNames, Flux<SeatMessage> fromServer) {
+		return play(() -> engineNames, fromServer, Flux.never());
+	}
+
+	/**
+	 * Plays every seat the server's messages assign to one of the announced engines, within the client's limits,
+	 * across connections (F12), and emits the messages for the server.
+	 *
+	 * @param engineNames the engines announced when an assign arrives
+	 * @param signIns a signal each time the client is signed in again; each seat then waits for its assign again
+	 */
+	public Flux<SeatMessage> play(Supplier<List<String>> engineNames, Flux<SeatMessage> fromServer, Flux<?> signIns) {
 		return Flux.defer(() -> {
 			// A seat is given back with its game's end, so that the server's next assign finds it free even while
 			// the old engine is still quitting.
@@ -148,7 +165,7 @@ public class Games {
 						if (assign.timeControl() == null) {
 							return Flux.just(end(assign, "the assign has no time control"));
 						}
-						if (!engineNames.contains(assign.engine())) {
+						if (!engineNames.get().contains(assign.engine())) {
 							return Flux.just(end(assign, "this client does not announce " + assign.engine()));
 						}
 						String over = machine.take(assign.gameId(), assign.color(), assign.pondering());
@@ -157,7 +174,13 @@ public class Games {
 									assign.engine(), over);
 							return Flux.just(end(assign, over));
 						}
-						return seat(assign.engine(), assign, messages.skip(1))
+						// the seat is free before its end reaches the server, which may assign the next one at once
+						return seat(assign.engine(), assign, messages.skip(1), signIns)
+							.doOnNext(message -> {
+								if (message instanceof End) {
+									machine.release(assign.gameId(), assign.color());
+								}
+							})
 							.doFinally(signal -> machine.release(assign.gameId(), assign.color()));
 					}
 					// e.g. the server's end for a seat this client already ended
@@ -167,7 +190,7 @@ public class Games {
 		});
 	}
 
-	private Flux<SeatMessage> seat(String engineName, Assign assign, Flux<SeatMessage> messages) {
+	private Flux<SeatMessage> seat(String engineName, Assign assign, Flux<SeatMessage> messages, Flux<?> signIns) {
 		if (assign.lines() < 1 || assign.lines() > MAX_MULTI_PV) {
 			return Flux.just(end(assign, "the assign asks for " + assign.lines() + " lines, 1 to " + MAX_MULTI_PV
 					+ " are possible"));
@@ -192,23 +215,44 @@ public class Games {
 			Sinks.Many<Long> stopped = Sinks.many().replay().latest();
 			Sinks.Many<Long> arrived = Sinks.many().replay().latest();
 			Sinks.Empty<Void> done = Sinks.empty();
+			// The server assigned the seat again after a sign-in (F12): ready at once, also while the engine searches.
+			Sinks.Many<SeatMessage> again = Sinks.many().multicast().directBestEffort();
+			AtomicReference<List<String>> lastGo = new AtomicReference<>();
 			Flux<SeatMessage> conversation = engine.start(info -> options(engineName, info, assign))
 				.then(engine.newGame())
 				.thenMany(Flux.concat(Mono.just(new Ready(assign.gameId(), assign.color())),
 						messages.map(message -> {
+							// a re-assign or a repeated go after a lost connection is no next message: pondering goes on
+							boolean next = true;
 							switch (message) {
 								case End end -> {
 									// an end while the engine thinks stops the search, so that quit follows at once
 									ended.set(true);
 									stopped.tryEmitNext(searches.get());
 								}
-								case Go go -> searches.incrementAndGet();
+								// a go for the position of the last one is answered again, not searched again
+								case Go go -> {
+									if (!go.moves().equals(lastGo.getAndSet(go.moves()))) {
+										searches.incrementAndGet();
+									}
+									else {
+										next = false;
+									}
+								}
+								case Assign reassign -> {
+									LOG.info("Game {}: the server assigned {} again; the engine plays on", assign.gameId(),
+											assign.color().name().toLowerCase());
+									again.tryEmitNext(new Ready(assign.gameId(), assign.color()));
+									next = false;
+								}
 								case Stop stop -> stopped.tryEmitNext(searches.get());
 								default -> {
 								}
 							}
-							long arrival = arrivals.incrementAndGet();
-							arrived.tryEmitNext(arrival);
+							long arrival = next ? arrivals.incrementAndGet() : arrivals.get();
+							if (next) {
+								arrived.tryEmitNext(arrival);
+							}
 							return new Received(message, searches.get(), arrival);
 						})
 							.takeUntil(received -> received.message() instanceof End)
@@ -224,7 +268,16 @@ public class Games {
 				.then(Mono.defer(() -> ended.get() ? Mono.<SeatMessage>empty()
 						: Mono.just(end(assign, engine.name() + " exited during the game"))))
 				.takeUntilOther(done.asMono());
-			return Flux.merge(conversation, exited).takeUntil(End.class::isInstance);
+			// After a sign-in the seat waits for its assign; one that does not come means the game is over for it.
+			Flux<SeatMessage> orphaned = Flux.merge(signIns.map(signIn -> Boolean.TRUE),
+					again.asFlux().map(ready -> Boolean.FALSE))
+				.switchMap(waiting -> waiting ? Mono.delay(properties.reassignTimeout())
+					.map(late -> end(assign, "the server did not assign the seat again within "
+							+ properties.reassignTimeout().toSeconds() + " s after the sign-in"))
+						: Mono.<SeatMessage>empty());
+			return Flux.merge(conversation, exited, again.asFlux().takeUntilOther(done.asMono()),
+					orphaned.takeUntilOther(done.asMono()))
+				.takeUntil(End.class::isInstance);
 		});
 	}
 
@@ -244,6 +297,8 @@ public class Games {
 			case Stop stop -> seating.pondering().getAndSet(null) != null
 					? engine.stopPondering().thenMany(Flux.empty())
 					: Flux.empty();
+			// answered with ready as it arrived
+			case Assign reassign -> Flux.empty();
 			default -> {
 				LOG.warn("Game {}: ignoring {}", assign.gameId(), message);
 				yield Flux.empty();
@@ -259,6 +314,13 @@ public class Games {
 			return Flux.just(end(assign, "the server sent a move that is not UCI notation"));
 		}
 		List<UciMove> moves = parsed.get();
+		Answered answered = seating.answered().get();
+		if (answered != null && answered.moves().equals(go.moves())) {
+			// The server asks again after a lost connection: the move is the same, and pondering goes on.
+			LOG.info("Game {}: go for a position already answered; sending {} again", assign.gameId(),
+					answered.bestMove().move());
+			return Flux.just(answered.bestMove());
+		}
 		String position = UciCommands.position(seating.start(), moves);
 		String goLine = UciCommands.go(Duration.ofMillis(go.whiteMs()), Duration.ofMillis(go.blackMs()),
 				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
@@ -289,7 +351,9 @@ public class Games {
 					String reply = assign.pondering() && move.ponder() != null
 							&& UciMove.parse(move.ponder()).isPresent() ? move.ponder() : null;
 					played.set(new Engine.BestMove(move.move(), move.took(), reply));
-					return new BestMove(assign.gameId(), assign.color(), move.move(), move.took().toMillis(), reply);
+					var bestMove = new BestMove(assign.gameId(), assign.color(), move.move(), move.took().toMillis(), reply);
+					seating.answered().set(new Answered(go.moves(), bestMove));
+					return bestMove;
 				})
 				.onErrorResume(TimeoutException.class, timeout -> halted.get()
 						? Mono.just(end(assign, engine.name() + " did not answer bestmove after stop"))
@@ -453,6 +517,10 @@ public class Games {
 	private record Seat(UUID gameId, Color color) {
 	}
 
+	/** The last position the engine answered, as the server's moves, and its {@code bestmove}. */
+	private record Answered(List<String> moves, BestMove bestMove) {
+	}
+
 	/**
 	 * A message from the server with the number of the search it belongs to and its own number, both counted as
 	 * it arrives.
@@ -465,10 +533,10 @@ public class Games {
 	 * subscription.
 	 */
 	private record Seating(Engine engine, Assign assign, Fen start, AtomicReference<List<UciMove>> pondering,
-			Map<Integer, Info> ponderInfos) {
+			Map<Integer, Info> ponderInfos, AtomicReference<Answered> answered) {
 
 		Seating(Engine engine, Assign assign, Fen start) {
-			this(engine, assign, start, new AtomicReference<>(), new ConcurrentHashMap<>());
+			this(engine, assign, start, new AtomicReference<>(), new ConcurrentHashMap<>(), new AtomicReference<>());
 		}
 
 		/** Keeps the newest output while pondering, per line of the MultiPV. */

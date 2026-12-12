@@ -32,8 +32,11 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-/** A connection lost while an engine searches ends that engine with its children; the client reconnects without it (F06). */
-@SpringBootTest(properties = "bestnode.uci.quit-timeout=3s")
+/**
+ * A connection lost while an engine searches keeps that engine (F12): the client reconnects, the server assigns the
+ * seat again and the engine searches on; a seat the server does not assign again ends, with its engine's children.
+ */
+@SpringBootTest(properties = { "bestnode.uci.quit-timeout=3s", "bestnode.reassign-timeout=3s" })
 @Import(RecordingExit.Config.class)
 @DirtiesContext
 class ServerLinkHangUpApplicationTests {
@@ -71,32 +74,49 @@ class ServerLinkHangUpApplicationTests {
 	}
 
 	@Test
-	void endsTheSearchingEngineWithItsChildrenAndReconnectsWithoutIt() {
+	void keepsTheSearchingEngineAcrossLostConnectionsAndEndsItWithItsChildrenWhenTheSeatIsNotAssignedAgain() {
 		connections.connect("test");
-		SERVER.next(Hello.class, WAIT);
-		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
-		SERVER.next(Engines.class, WAIT);
+		signIn();
 		UUID game = UUID.randomUUID();
-		SERVER.send(new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(600_000, 0), "other"));
+		var assign = new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(600_000, 0), "other");
+		var go = new Go(game, Color.WHITE, List.of(), 600_000, 600_000, 0, 0);
+		SERVER.send(assign);
 		SERVER.next(Ready.class, WAIT);
-		SERVER.send(new Go(game, Color.WHITE, List.of(), 600_000, 600_000, 0, 0));
+		SERVER.send(go);
 		SERVER.next(Info.class, WAIT);
 		// describing the engine ran one process with its child before; the seat's process and child are last
 		List<Long> pids = FakeEngines.pids(PIDS);
 		assertThat(pids).hasSize(4);
-		assertThat(pids.subList(2, 4)).allMatch(ServerLinkHangUpApplicationTests::alive);
+		List<Long> seat = pids.subList(2, 4);
+		assertThat(seat).allMatch(ServerLinkHangUpApplicationTests::alive);
 
 		SERVER.hangUp();
 
-		// F06: the client reconnects by itself, and keeps no engine of the lost connection.
-		SERVER.next(Hello.class, WAIT);
-		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.RECONNECTING);
-		assertThat(exit.code()).isEmpty();
-		List<Long> seat = pids.subList(2, 4);
+		// F12: the client reconnects by itself and keeps the engine; the reconnect starts no engine to describe.
+		signIn();
+		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
+		SERVER.send(assign);
+		SERVER.next(Ready.class, WAIT);
+		SERVER.send(go);
+		SERVER.next(Info.class, WAIT);
+		assertThat(FakeEngines.pids(PIDS)).as("no new process").isEqualTo(pids);
+		assertThat(seat).allMatch(ServerLinkHangUpApplicationTests::alive);
+
+		// Lost again; this time the server does not assign the seat again, e.g. because the game ended meanwhile.
+		SERVER.hangUp();
+		signIn();
+
 		await().atMost(WAIT)
 			.untilAsserted(() -> assertThat(seat).as("alive").noneMatch(ServerLinkHangUpApplicationTests::alive));
+		assertThat(exit.code()).isEmpty();
 		connections.disconnect(false);
 		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.OFFLINE);
+	}
+
+	private static void signIn() {
+		SERVER.next(Hello.class, WAIT);
+		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
+		SERVER.next(Engines.class, WAIT);
 	}
 
 	private static boolean alive(long pid) {

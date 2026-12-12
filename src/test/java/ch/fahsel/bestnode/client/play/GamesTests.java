@@ -53,6 +53,8 @@ class GamesTests {
 
 	private final Sinks.Many<SeatMessage> server = Sinks.many().unicast().onBackpressureBuffer();
 
+	private final Sinks.Many<Long> signIns = Sinks.many().multicast().directBestEffort();
+
 	private final BlockingQueue<SeatMessage> sent = new LinkedBlockingQueue<>();
 
 	private final List<SeatMessage> all = new CopyOnWriteArrayList<>();
@@ -103,6 +105,44 @@ class GamesTests {
 				"quit");
 		assertThat(first.engineTimeMs()).isNotNegative();
 		assertThat(FakeEngines.pids(pids)).hasSize(1);
+	}
+
+	@Test
+	void keepsTheEngineWhenTheServerAssignsTheSeatAgainAndAnswersARepeatedGoWithTheSameMove() {
+		Path log = directory.resolve("received");
+		Path pids = directory.resolve("pids");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--pid-file", pids.toString()));
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 59_000, 1_000, 1_000));
+		BestMove first = next(BestMove.class);
+
+		// The connection was lost and the client signed in again: the server assigns the seat and asks again.
+		signIns.tryEmitNext(1L);
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		assertThat(next()).isEqualTo(new Ready(GAME, Color.WHITE));
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 59_000, 59_000, 1_000, 1_000));
+
+		assertThat(next(BestMove.class)).isEqualTo(first);
+		assertThat(FakeEngines.pids(pids)).hasSize(1);
+		assertThat(FakeEngines.received(log)).filteredOn(line -> line.startsWith("go ")).hasSize(1);
+		assertThat(poll(Duration.ofSeconds(3))).as("assigned again: the seat stays").isNull();
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(first.move(), "e7e5"), 58_000, 57_000, 1_000, 1_000));
+		assertThat(next(BestMove.class)).isNotEqualTo(first);
+	}
+
+	@Test
+	void aSeatThatIsNotAssignedAgainAfterASignInEnds() {
+		Path pids = directory.resolve("pids");
+		play(FakeEngines.engine("fake", "--pid-file", pids.toString()));
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+
+		signIns.tryEmitNext(1L);
+
+		assertThat(next(End.class).reason()).contains("did not assign the seat again");
+		long pid = FakeEngines.pids(pids).getFirst();
+		await().atMost(WAIT).until(() -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) == false);
 	}
 
 	@Test
@@ -456,7 +496,7 @@ class GamesTests {
 
 	private void play(Limits limits, EngineProperties.Engine... engines) {
 		List<String> names = java.util.Arrays.stream(engines).map(EngineProperties.Engine::name).toList();
-		playing = games(limits, engines).play(names, server.asFlux()).subscribe(message -> {
+		playing = games(limits, engines).play(() -> names, server.asFlux(), signIns.asFlux()).subscribe(message -> {
 			all.add(message);
 			sent.add(message);
 		});
@@ -469,7 +509,7 @@ class GamesTests {
 	private Games games(Limits limits, EngineProperties.Engine... configured) {
 		var engines = new EngineProperties(List.of(configured), FakeEngines.LIMITS);
 		return new Games(new EngineLauncher(runner, () -> engines), () -> engines, () -> limits,
-				new PlayProperties(Duration.ofMillis(100)));
+				new PlayProperties(Duration.ofMillis(100), Duration.ofSeconds(2)));
 	}
 
 	private static Assign assign(Color color, String fen) {
