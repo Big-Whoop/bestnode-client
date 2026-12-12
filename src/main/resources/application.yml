@@ -38,13 +38,18 @@ bestnode:
     start-fen:               # empty: the start position
     pgn-directory: games
   # The server this client plays for. Without a URL it connects nowhere; with one, self-play must be off.
-  # The client plays with one engine: the only one configured, or the one named here. Several engines
-  # are played by starting several clients.
+  # Every announced engine of bestnode.engines plays (see limits).
   server:
     url:                     # e.g. ws://bestnode.example.org/ws/client (wss:// with TLS)
     name:                    # the client's name; enough on an open server
     token:                   # from the server's configuration, if it has one (at least 32 characters)
-    engine:                  # one of bestnode.engines; may stay empty with a single engine
     connect-timeout: 10s
+  # How much of this machine the engines may use at once, so that engines of one machine never share its
+  # hardware in a game against others. Run one client per machine. With the defaults the client plays one
+  # game at a time: two of its engines may meet, but only without pondering.
+  limits:
+    announced:               # the first n of bestnode.engines are offered to the server; empty: all
+    loaded: 2                # engine processes running at once
+    busy: 1                  # engines searching or pondering at once; at most loaded
   # The engine's info lines are sent to the server at most once per interval.
   info-interval: 100ms

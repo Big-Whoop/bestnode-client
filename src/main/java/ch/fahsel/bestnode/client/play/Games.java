@@ -17,6 +17,7 @@ import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Info;
+import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.SeatMessage;
 import ch.fahsel.bestnode.protocol.Stop;
@@ -41,7 +42,8 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 /**
- * Plays the seats the server assigns: a new engine process per seat, {@code ready} after its handshake,
+ * Plays the seats the server assigns to its announced engines within the client's limits (a seat beyond them is
+ * answered with {@code end}): a new engine process per seat, {@code ready} after its handshake,
  * {@code position} and {@code go} from the typed fields of {@code go}, {@code info} throttled per line, {@code bestmove}
  * with the time the engine took, and {@code quit} after {@code end}. {@code MultiPV} and {@code Ponder} are set
  * from the assign when the engine has them; with pondering, the engine thinks on the opponent's time after a
@@ -85,30 +87,50 @@ public class Games {
 		});
 	}
 
-	/** Plays every seat the server's messages assign, and emits the messages for the server. */
-	public Flux<SeatMessage> play(String engineName, Flux<SeatMessage> fromServer) {
-		return fromServer.groupBy(message -> new Seat(message.gameId(), message.color()))
-			.flatMap(seat -> seat.switchOnFirst((first, messages) -> {
-				if (first.get() instanceof Assign assign) {
-					if (assign.gameId() == null || assign.color() == null) {
-						LOG.warn("Ignoring an assign without game or colour: {}", assign);
-						return Flux.<SeatMessage>empty();
-					}
-					if (assign.timeControl() == null) {
-						return Flux.just(end(assign, "the assign has no time control"));
-					}
-					return seat(engineName, assign, messages.skip(1));
+	/**
+	 * Plays every seat the server's messages assign to one of the announced engines, within the client's limits,
+	 * and emits the messages for the server.
+	 */
+	public Flux<SeatMessage> play(List<String> engineNames, Limits limits, Flux<SeatMessage> fromServer) {
+		return Flux.defer(() -> {
+			var machine = new Machine(limits);
+			// A seat is given back with its game's end, so that the server's next assign finds it free even while
+			// the old engine is still quitting.
+			return fromServer.doOnNext(message -> {
+				if (message instanceof End end && end.gameId() != null && end.color() != null) {
+					machine.release(end.gameId(), end.color());
 				}
-				// e.g. the server's end for a seat this client already ended
-				LOG.debug("Ignoring {} for a seat that is not assigned", first.get());
-				return Flux.<SeatMessage>empty();
-			}), Integer.MAX_VALUE);
+			})
+				.groupBy(message -> new Seat(message.gameId(), message.color()))
+				.flatMap(seat -> seat.switchOnFirst((first, messages) -> {
+					if (first.get() instanceof Assign assign) {
+						if (assign.gameId() == null || assign.color() == null) {
+							LOG.warn("Ignoring an assign without game or colour: {}", assign);
+							return Flux.<SeatMessage>empty();
+						}
+						if (assign.timeControl() == null) {
+							return Flux.just(end(assign, "the assign has no time control"));
+						}
+						if (!engineNames.contains(assign.engine())) {
+							return Flux.just(end(assign, "this client does not announce " + assign.engine()));
+						}
+						String over = machine.take(assign.gameId(), assign.color(), assign.pondering());
+						if (over != null) {
+							LOG.warn("Game {}: refusing {} for {}: {}", assign.gameId(), assign.color().name().toLowerCase(),
+									assign.engine(), over);
+							return Flux.just(end(assign, over));
+						}
+						return seat(assign.engine(), assign, messages.skip(1))
+							.doFinally(signal -> machine.release(assign.gameId(), assign.color()));
+					}
+					// e.g. the server's end for a seat this client already ended
+					LOG.debug("Ignoring {} for a seat that is not assigned", first.get());
+					return Flux.<SeatMessage>empty();
+				}), Integer.MAX_VALUE);
+		});
 	}
 
 	private Flux<SeatMessage> seat(String engineName, Assign assign, Flux<SeatMessage> messages) {
-		if (!engineName.equals(assign.engine())) {
-			return Flux.just(end(assign, "this client plays " + engineName + ", not " + assign.engine()));
-		}
 		if (assign.lines() < 1 || assign.lines() > MAX_MULTI_PV) {
 			return Flux.just(end(assign, "the assign asks for " + assign.lines() + " lines, 1 to " + MAX_MULTI_PV
 					+ " are possible"));

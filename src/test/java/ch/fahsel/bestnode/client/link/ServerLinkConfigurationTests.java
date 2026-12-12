@@ -6,10 +6,12 @@ import ch.fahsel.bestnode.client.ApplicationExit;
 import ch.fahsel.bestnode.client.engine.EngineLauncher;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.play.Games;
+import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.play.PlayProperties;
 import ch.fahsel.bestnode.client.process.ProcessRunner;
 import ch.fahsel.bestnode.client.process.reactive.ReactiveProcessRunner;
 import ch.fahsel.bestnode.client.selfplay.SelfPlayProperties;
+import ch.fahsel.bestnode.protocol.Limits;
 import java.net.URI;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -29,7 +31,7 @@ class ServerLinkConfigurationTests {
 				"bestnode.server.url=ws://localhost:8080/ws/client", "bestnode.server.name=box-1");
 
 	@Test
-	void playsTheOnlyConfiguredEngine() {
+	void readsTheServer() {
 		contexts.run(context -> {
 			assertThat(context).hasNotFailed();
 			ServerProperties server = context.getBean(ServerProperties.class);
@@ -39,21 +41,31 @@ class ServerLinkConfigurationTests {
 	}
 
 	@Test
-	void withSeveralEnginesOneMustBeNamed() {
+	void announcesEveryEngineWithTheDefaultLimits() {
 		contexts.withPropertyValues("bestnode.engines[1].name=komodo", "bestnode.engines[1].command=/opt/komodo")
-			.run(context -> assertThat(context).getFailure()
-				.hasStackTraceContaining("bestnode.server.engine must name one of bestnode.engines"));
-		contexts
-			.withPropertyValues("bestnode.engines[1].name=komodo", "bestnode.engines[1].command=/opt/komodo",
-					"bestnode.server.engine=komodo")
-			.run(context -> assertThat(context).hasNotFailed());
+			.run(context -> {
+				assertThat(context).hasNotFailed();
+				LimitsProperties limits = context.getBean(LimitsProperties.class);
+				assertThat(limits.announced()).isNull();
+				assertThat(limits.limits()).isEqualTo(new Limits(2, 1));
+			});
 	}
 
 	@Test
-	void anUnknownEngineStopsTheStart() {
-		contexts.withPropertyValues("bestnode.server.engine=komodo")
+	void limitsOutOfRangeStopTheStart() {
+		contexts.withPropertyValues("bestnode.limits.loaded=0")
+			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("bestnode.limits.loaded must be at least 1"));
+		contexts.withPropertyValues("bestnode.limits.busy=3")
 			.run(context -> assertThat(context).getFailure()
-				.hasStackTraceContaining("bestnode.server.engine komodo is not in bestnode.engines"));
+				.hasStackTraceContaining("bestnode.limits.busy must be at least 1 and at most bestnode.limits.loaded"));
+		contexts.withPropertyValues("bestnode.limits.announced=0")
+			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("bestnode.limits.announced must be at least 1"));
+	}
+
+	@Test
+	void anEngineNameWithASlashStopsTheStart() {
+		contexts.withPropertyValues("bestnode.engines[1].name=a/b", "bestnode.engines[1].command=/opt/ab")
+			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("the name a/b contains /"));
 	}
 
 	@Test
@@ -98,7 +110,7 @@ class ServerLinkConfigurationTests {
 
 	@Configuration(proxyBeanMethods = false)
 	@EnableConfigurationProperties({ EngineProperties.class, SelfPlayProperties.class, ServerProperties.class,
-			PlayProperties.class })
+			PlayProperties.class, LimitsProperties.class })
 	@Import({ ServerLink.class, Games.class, EngineLauncher.class })
 	static class Beans {
 
