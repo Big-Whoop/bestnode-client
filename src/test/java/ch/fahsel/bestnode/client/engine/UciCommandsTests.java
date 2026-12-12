@@ -93,4 +93,10 @@ class UciCommandsTests {
 		assertThat(UciCommands.go(Duration.ofMillis(-5), Duration.ZERO, Duration.ZERO, Duration.ZERO))
 			.isEqualTo("go wtime 0 btime 0 winc 0 binc 0");
 	}
+
+	@Test
+	void pondersWithTheSameClocks() {
+		assertThat(UciCommands.goPonder(Duration.ofSeconds(61), Duration.ofSeconds(59), Duration.ofSeconds(1),
+				Duration.ofMillis(-1))).isEqualTo("go ponder wtime 61000 btime 59000 winc 1000 binc 0");
+	}
 }

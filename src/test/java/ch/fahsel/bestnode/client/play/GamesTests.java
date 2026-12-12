@@ -22,6 +22,8 @@ import ch.fahsel.bestnode.protocol.Stop;
 import ch.fahsel.bestnode.protocol.Termination;
 import ch.fahsel.bestnode.protocol.TimeControl;
 import ch.fahsel.bestnode.protocol.UciOption;
+import com.github.bhlangonijr.chesslib.Board;
+import com.github.bhlangonijr.chesslib.move.Move;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -43,6 +45,8 @@ class GamesTests {
 	private static final Duration WAIT = Duration.ofSeconds(30);
 
 	private static final UUID GAME = UUID.fromString("00000000-0000-0000-0000-000000000011");
+
+	private static final UUID OTHER = UUID.fromString("00000000-0000-0000-0000-000000000012");
 
 	private final ReactiveProcessRunner runner = new ReactiveProcessRunner();
 
@@ -132,6 +136,26 @@ class GamesTests {
 			assertThat(info.ply()).isEqualTo(2);
 			assertThat(info.pv()).containsExactly("e2e4", "e7e5");
 		});
+	}
+
+	@Test
+	void throttlesEachLineOfTheMultiPvOnItsOwn() {
+		play(FakeEngines.engine("fake", "--slow", "1000", "--infos", "50"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 3, false));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		next(BestMove.class);
+
+		List<Info> infos = all.stream().filter(Info.class::isInstance).map(Info.class::cast).toList();
+		for (int line = 1; line <= 3; line++) {
+			int rank = line;
+			// the fake engine's last line before bestmove has no multipv, which means the first line
+			assertThat(infos).as("line %d", rank)
+				.filteredOn(info -> (info.multiPv() == null ? 1 : info.multiPv()) == rank)
+				.hasSizeBetween(5, 12);
+		}
+		assertThat(infos).allMatch(info -> info.multiPv() == null || info.multiPv() <= 3);
 	}
 
 	@Test
@@ -226,6 +250,160 @@ class GamesTests {
 		assertThat(next(End.class).reason()).contains("exited");
 	}
 
+	@Test
+	void setsMultiPvAndPonderFromTheAssign() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", Map.of("multipv", "2", "Hash", "32"), "--log", log.toString()));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 3, true));
+		next(Ready.class);
+		server.tryEmitNext(tournamentAssign(OTHER, Color.BLACK, 1, false));
+		next(Ready.class);
+
+		assertThat(FakeEngines.received(log)).containsSubsequence("setoption name MultiPV value 3",
+				"setoption name Ponder value true", "isready");
+		assertThat(FakeEngines.received(log)).containsSubsequence("setoption name MultiPV value 1",
+				"setoption name Ponder value false", "isready");
+		assertThat(FakeEngines.received(log)).noneMatch(line -> line.contains("value 2"));
+	}
+
+	@Test
+	void endsASeatThatNeedsAnOptionTheEngineLacks() {
+		play(FakeEngines.engine("fake", "--without", "MultiPV"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 2, false));
+		assertThat(next(End.class).reason()).contains("cannot search 2 lines");
+		server.tryEmitNext(tournamentAssign(OTHER, Color.WHITE, 1, true));
+		assertThat(next(Ready.class).gameId()).isEqualTo(OTHER);
+	}
+
+	@Test
+	void endsASeatThatShouldPonderWithoutAPonderOption() {
+		play(FakeEngines.engine("fake", "--without", "Ponder"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+
+		assertThat(next(End.class).reason()).contains("cannot ponder");
+	}
+
+	@Test
+	void refusesMoreLinesThanATournamentAllows() {
+		play(FakeEngines.engine("fake"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 9, false));
+
+		assertThat(next(End.class).reason()).contains("9 lines");
+	}
+
+	@Test
+	void pondersOnTheExpectedReplyAndPlaysOnAfterPonderhit() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--ponder", "--slow", "300"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 59_000, 1_000, 2_000));
+		BestMove first = next(BestMove.class);
+		assertThat(first.ponder()).isNotNull();
+		Info pondering = next(Info.class);
+		assertThat(pondering.pondering()).isTrue();
+		assertThat(pondering.ply()).isEqualTo(2);
+		assertThat(FakeEngines.received(log)).containsSubsequence("go wtime 60000 btime 59000 winc 1000 binc 2000",
+				"position startpos moves " + first.move() + " " + first.ponder(),
+				"go ponder wtime " + (61_000 - first.engineTimeMs()) + " btime 59000 winc 1000 binc 2000");
+
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(first.move(), first.ponder()), 60_500, 58_000, 1_000, 2_000));
+		BestMove second = next(BestMove.class);
+
+		assertThat(second.engineTimeMs()).isGreaterThanOrEqualTo(300);
+		List<String> received = FakeEngines.received(log);
+		List<String> afterHit = received.subList(received.indexOf("ponderhit"), received.size());
+		assertThat(afterHit).noneMatch(line -> line.startsWith("position") || line.startsWith("go wtime"));
+		List<Info> afterFirst = all.subList(all.indexOf(first), all.indexOf(second)).stream()
+			.filter(Info.class::isInstance)
+			.map(Info.class::cast)
+			.toList();
+		assertThat(afterFirst).isNotEmpty().allSatisfy(info -> assertThat(info.ply()).isEqualTo(2));
+		// the newest analysis while pondering is sent again as the analysis of the search after ponderhit
+		Info carried = afterFirst.stream().filter(info -> !info.pondering()).findFirst().orElseThrow();
+		Info lastPondering = afterFirst.subList(0, afterFirst.indexOf(carried)).getLast();
+		assertThat(carried.depth()).isGreaterThanOrEqualTo(lastPondering.depth());
+	}
+
+	@Test
+	void stopsPonderingOnAnotherMoveAndDropsItsBestMove() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--ponder"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		BestMove first = next(BestMove.class);
+		next(Info.class);
+		String other = otherReply(first.move(), first.ponder());
+
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(first.move(), other), 59_000, 59_000, 0, 0));
+		BestMove second = next(BestMove.class);
+
+		assertThat(FakeEngines.received(log)).containsSubsequence(
+				"go ponder wtime " + (60_000 - first.engineTimeMs()) + " btime 60000 winc 0 binc 0", "stop",
+				"position startpos moves " + first.move() + " " + other,
+				"go wtime 59000 btime 59000 winc 0 binc 0");
+		assertThat(FakeEngines.received(log)).doesNotContain("ponderhit");
+		assertThat(all).filteredOn(BestMove.class::isInstance).containsExactly(first, second);
+	}
+
+	@Test
+	void aStopWhilePonderingStopsItAndDropsItsBestMove() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--ponder"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		next(BestMove.class);
+		next(Info.class);
+		server.tryEmitNext(new Stop(GAME, Color.WHITE));
+
+		await().atMost(WAIT).until(() -> FakeEngines.received(log).contains("stop"));
+		sent.clear();
+		assertThat(poll(Duration.ofMillis(500))).isNull();
+		assertThat(all).filteredOn(BestMove.class::isInstance).hasSize(1);
+	}
+
+	@Test
+	void anEndWhilePonderingStopsItAndQuits() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--ponder"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		BestMove move = next(BestMove.class);
+		next(Info.class);
+		server.tryEmitNext(new End(GAME, Color.WHITE, null, Termination.ABORTED, "cancelled"));
+
+		await().atMost(WAIT).until(() -> FakeEngines.received(log).contains("quit"));
+		assertThat(FakeEngines.received(log)).containsSubsequence(
+				"go ponder wtime " + (60_000 - move.engineTimeMs()) + " btime 60000 winc 0 binc 0", "stop", "quit");
+		assertThat(all).filteredOn(BestMove.class::isInstance).hasSize(1);
+	}
+
+	@Test
+	void doesNotPonderWhenTheTournamentDoesNot() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--ponder"));
+
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, false));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		BestMove move = next(BestMove.class);
+
+		assertThat(move.ponder()).isNull();
+		assertThat(poll(Duration.ofMillis(500))).isNull();
+		assertThat(FakeEngines.received(log)).noneMatch(line -> line.startsWith("go ponder"));
+	}
+
 	private void play(EngineProperties.Engine engine) {
 		playing = games(engine).play(engine.name(), server.asFlux()).subscribe(message -> {
 			all.add(message);
@@ -240,6 +418,19 @@ class GamesTests {
 
 	private static Assign assign(Color color, String fen) {
 		return new Assign(GAME, color, "fake", fen, new TimeControl(60_000, 1_000), "other (box)");
+	}
+
+	private static Assign tournamentAssign(UUID game, Color color, int multiPv, boolean ponder) {
+		return new Assign(game, color, "fake", Notation.START_FEN, new TimeControl(60_000, 1_000), "other (box)",
+				multiPv, ponder, "Test cup", "1.1.1");
+	}
+
+	/** A legal reply to the move other than the expected one. */
+	private static String otherReply(String move, String expected) {
+		Board board = new Board();
+		board.doMove(new Move(move, board.getSideToMove()));
+		return board.legalMoves().stream().map(Move::toString).filter(reply -> !reply.equals(expected)).findFirst()
+			.orElseThrow();
 	}
 
 	private SeatMessage next() {

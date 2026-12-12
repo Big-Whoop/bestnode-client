@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import ch.fahsel.bestnode.client.process.reactive.ReactiveProcessRunner;
+import com.github.bhlangonijr.chesslib.Board;
+import com.github.bhlangonijr.chesslib.Side;
+import com.github.bhlangonijr.chesslib.move.Move;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -92,6 +95,42 @@ class EngineTests {
 			.then(engine.go("position startpos", "go wtime 1000 btime 1000 winc 0 binc 0", WAIT))).next();
 
 		assertThatThrownBy(() -> move.block(WAIT)).isInstanceOf(EngineExitedException.class);
+	}
+
+	@Test
+	void readsThePonderMoveAndPondersUntilPonderhit() {
+		Engine engine = launch(FakeEngines.engine("ponder", "--ponder", "--slow", "200"));
+
+		Engine.BestMove move = session(engine, engine.start(Map.of()).then(engine.newGame())
+			.then(engine.go("position startpos", "go wtime 1000 btime 1000 winc 0 binc 0", WAIT))
+			.flatMap(best -> {
+				engine.ponder("position startpos moves " + best.move() + " " + best.ponder(),
+						"go ponder wtime 1000 btime 1000 winc 0 binc 0");
+				return engine.ponderhit(WAIT);
+			})).block(WAIT);
+
+		assertThat(UciMove.parse(move.move())).isPresent();
+		assertThat(UciMove.parse(move.ponder())).isPresent();
+		assertThat(move.took()).isGreaterThanOrEqualTo(Duration.ofMillis(200));
+	}
+
+	@Test
+	void stopsPonderingAndDropsTheBestMove() {
+		Engine engine = launch(FakeEngines.engine("ponder", "--ponder"));
+
+		Engine.BestMove move = session(engine, engine.start(Map.of()).then(engine.newGame())
+			.then(Mono.fromRunnable(() -> engine.ponder("position startpos moves e2e4 e7e5",
+					"go ponder wtime 1000 btime 1000 winc 0 binc 0")))
+			.then(engine.stopPondering())
+			.then(engine.go("position startpos moves e2e4 c7c5", "go wtime 1000 btime 1000 winc 0 binc 0", WAIT)))
+			.block(WAIT);
+
+		Board board = new Board();
+		board.doMove(new Move("e2e4", Side.WHITE));
+		board.doMove(new Move("c7c5", Side.BLACK));
+		assertThat(board.legalMoves()).as("the answer to the new position, not the dropped one")
+			.extracting(Move::toString)
+			.contains(move.move());
 	}
 
 	@Test

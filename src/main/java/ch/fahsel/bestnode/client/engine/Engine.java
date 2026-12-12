@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
@@ -68,12 +69,20 @@ public final class Engine {
 	 * timeout or an option is unknown or does not take its value; nothing is sent for the options then.
 	 */
 	public Mono<EngineInfo> start(Map<String, String> options) {
+		return start(info -> options);
+	}
+
+	/**
+	 * The handshake, with options that depend on what the engine reported, such as {@code MultiPV} only when it
+	 * has the option.
+	 */
+	public Mono<EngineInfo> start(Function<EngineInfo, Map<String, String>> options) {
 		return ask(List.of("uci"), answers().takeUntil("uciok"::equals).collectList())
 			.timeout(limits.handshakeTimeout(), Mono.error(() -> new EngineException(
 					name + " did not answer uci with uciok within " + limits.handshakeTimeout())))
 			.map(EngineInfo::parse)
 			.doOnNext(info -> LOG.info("{} is {} by {}, {} options", name, info.name(), info.author(), info.options().size()))
-			.flatMap(info -> Mono.fromCallable(() -> setOptions(info, options))
+			.flatMap(info -> Mono.fromCallable(() -> setOptions(info, options.apply(info)))
 				.flatMap(commands -> {
 					commands.forEach(this::send);
 					commands.forEach(command -> LOG.info("{}: {}", name, command));
@@ -96,15 +105,55 @@ public final class Engine {
 	 * @param limit how long to wait; fails with a {@link java.util.concurrent.TimeoutException} after it
 	 */
 	public Mono<BestMove> go(String position, String go, Duration limit) {
+		return search(position, go, limit);
+	}
+
+	/**
+	 * Sends the position and {@code go ponder}: the engine thinks on the opponent's time, until
+	 * {@link #ponderhit} or {@link #stopPondering}. Nothing is waited for; its {@code info} comes in
+	 * {@link #lines()}.
+	 *
+	 * @param position the {@code position} line with the ponder move, from {@link UciCommands#position}
+	 * @param goPonder the {@code go ponder} line, from {@link UciCommands#goPonder}
+	 */
+	public void ponder(String position, String goPonder) {
+		send(position);
+		send(goPonder);
+	}
+
+	/**
+	 * Sends {@code ponderhit}, so that the engine plays on in the position it ponders, and waits for
+	 * {@code bestmove}. The time it took is measured from writing {@code ponderhit}.
+	 *
+	 * @param limit how long to wait; fails with a {@link java.util.concurrent.TimeoutException} after it
+	 */
+	public Mono<BestMove> ponderhit(Duration limit) {
+		return search(null, "ponderhit", limit);
+	}
+
+	/**
+	 * Sends {@code stop} to a pondering engine and waits for the {@code bestmove} that ends its search, which is
+	 * dropped. Fails with an {@link EngineException} when it does not come within the quit timeout.
+	 */
+	public Mono<Void> stopPondering() {
+		return ask(List.of("stop"), answers().filter(Engine::isBestMove).next())
+			.timeout(limits.quitTimeout(), Mono.error(() -> new EngineException(
+					name + " did not answer bestmove after stop within " + limits.quitTimeout())))
+			.then();
+	}
+
+	/** Listens for {@code bestmove}, then sends the lines; the time is measured from writing {@code start}. */
+	private Mono<BestMove> search(String position, String start, Duration limit) {
 		return Mono.defer(() -> {
 			AtomicLong sent = new AtomicLong();
-			Mono<String> answer = answers().filter(line -> line.equals("bestmove") || line.startsWith("bestmove "))
-				.next();
+			Mono<String> answer = answers().filter(Engine::isBestMove).next();
 			return answer.mergeWith(Mono.fromRunnable(() -> {
-				send(position);
+				if (position != null) {
+					send(position);
+				}
 				sent.set(System.nanoTime());
-				send(go);
-			})).next().map(line -> new BestMove(move(line), Duration.ofNanos(System.nanoTime() - sent.get())));
+				send(start);
+			})).next().map(line -> bestMove(line, Duration.ofNanos(System.nanoTime() - sent.get())));
 		}).timeout(limit);
 	}
 
@@ -133,9 +182,14 @@ public final class Engine {
 	 * What the engine answered: the text after {@code bestmove}, not yet checked, and the time it took.
 	 *
 	 * @param move the move as the engine wrote it, empty if it wrote none
-	 * @param took from writing {@code go} to reading {@code bestmove}
+	 * @param took from writing {@code go} (or {@code ponderhit}) to reading {@code bestmove}
+	 * @param ponder the reply the engine expects, as it wrote it after {@code ponder}, or {@code null}
 	 */
-	public record BestMove(String move, Duration took) {
+	public record BestMove(String move, Duration took, String ponder) {
+
+		public BestMove(String move, Duration took) {
+			this(move, took, null);
+		}
 	}
 
 	private Mono<Void> ready() {
@@ -167,8 +221,13 @@ public final class Engine {
 		process.send(line);
 	}
 
-	private static String move(String line) {
+	private static boolean isBestMove(String line) {
+		return line.equals("bestmove") || line.startsWith("bestmove ");
+	}
+
+	private static BestMove bestMove(String line, Duration took) {
 		String[] tokens = line.split("\\s+");
-		return tokens.length > 1 ? tokens[1] : "";
+		String ponder = tokens.length > 3 && tokens[2].equals("ponder") ? tokens[3] : null;
+		return new BestMove(tokens.length > 1 ? tokens[1] : "", took, ponder);
 	}
 }

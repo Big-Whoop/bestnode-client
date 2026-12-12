@@ -28,6 +28,11 @@ final class InfoParser {
 	}
 
 	static Optional<Info> parse(String line, UUID gameId, Color color, int ply) {
+		return parse(line, gameId, color, ply, false);
+	}
+
+	/** As {@link #parse(String, UUID, Color, int)}, marked as output while pondering when {@code pondering}. */
+	static Optional<Info> parse(String line, UUID gameId, Color color, int ply, boolean pondering) {
 		String[] tokens = line.strip().split("\\s+");
 		if (tokens.length < 2 || !tokens[0].equals("info") || tokens[1].equals("string")
 				|| List.of(tokens).contains("currmove")) {
@@ -87,6 +92,7 @@ final class InfoParser {
 			return Optional.empty();
 		}
 		Score score = cp == null && mate == null ? null : new Score(cp, mate, bound);
-		return Optional.of(new Info(gameId, color, ply, multiPv, depth, selDepth, score, nodes, nps, time, pv));
+		return Optional.of(new Info(gameId, color, ply, multiPv, depth, selDepth, score, nodes, nps, time, pv,
+				pondering ? Boolean.TRUE : null));
 	}
 }

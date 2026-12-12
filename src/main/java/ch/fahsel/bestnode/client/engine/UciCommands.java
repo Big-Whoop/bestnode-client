@@ -48,6 +48,12 @@ public final class UciCommands {
 				+ " binc " + millis(blackIncrement);
 	}
 
+	/** {@code go ponder wtime <ms> btime <ms> winc <ms> binc <ms>}; a negative time is sent as 0. */
+	public static String goPonder(Duration whiteTime, Duration blackTime, Duration whiteIncrement,
+			Duration blackIncrement) {
+		return "go ponder" + go(whiteTime, blackTime, whiteIncrement, blackIncrement).substring("go".length());
+	}
+
 	private static long millis(Duration duration) {
 		return Math.max(0, duration.toMillis());
 	}

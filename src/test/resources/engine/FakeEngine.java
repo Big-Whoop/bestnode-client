@@ -22,9 +22,14 @@ import java.util.Random;
  * <li>{@code --no-readyok}: never answers {@code isready}</li>
  * <li>{@code --late-after <n>}: after n moves, thinks forever</li>
  * <li>{@code --slow <ms>}: takes this long for every move</li>
- * <li>{@code --infos <n>}: writes n {@code info} lines, spread over the time {@code --slow} gives a move</li>
+ * <li>{@code --infos <n>}: writes n {@code info} lines, spread over the time {@code --slow} gives a move, one per
+ * line of the {@code MultiPV} option</li>
  * <li>{@code --illegal-after <n>}: after n moves, plays a1a1</li>
  * <li>{@code --exit-after <n>}: after n moves, exits instead of moving</li>
+ * <li>{@code --ponder}: names a ponder move after {@code bestmove}; {@code go ponder} thinks, writing an
+ * {@code info} line every 20 ms, until {@code ponderhit} (then searches as for {@code go}) or {@code stop} (then
+ * answers at once)</li>
+ * <li>{@code --without <option>}: does not report this option</li>
  * <li>{@code --ignore-quit}: stays after {@code quit} and the end of its input</li>
  * <li>{@code --sleep}: only sleeps, as the child does</li>
  * </ul>
@@ -59,6 +64,10 @@ public class FakeEngine {
 		int infos = number(flags, "--infos", 0);
 		int illegalAfter = number(flags, "--illegal-after", -1);
 		int exitAfter = number(flags, "--exit-after", -1);
+		boolean ponder = flags.contains("--ponder");
+		int multiPv = 1;
+		int withoutAt = flags.indexOf("--without");
+		String without = withoutAt < 0 ? null : flags.get(withoutAt + 1);
 		append(pidFile, Long.toString(ProcessHandle.current().pid()));
 		Path self = path(flags, "--child");
 		if (self != null) {
@@ -75,15 +84,30 @@ public class FakeEngine {
 				System.out.println("id name FakeEngine " + ProcessHandle.current().pid());
 				System.out.println("id author BestNode tests");
 				for (String option : OPTIONS) {
-					System.out.println(option);
+					if (without == null || !option.startsWith("option name " + without + " type")) {
+						System.out.println(option);
+					}
 				}
 				System.out.println("uciok");
 			}
 			else if (line.equals("isready") && !flags.contains("--no-readyok")) {
 				System.out.println("readyok");
 			}
+			else if (line.startsWith("setoption name MultiPV value ")) {
+				multiPv = Integer.parseInt(line.substring("setoption name MultiPV value ".length()).trim());
+			}
 			else if (line.startsWith("position ")) {
 				board = position(line);
+			}
+			else if (line.startsWith("go ponder")) {
+				String next = ponder(in, log, board, random);
+				if ("ponderhit".equals(next) && slow > 0) {
+					search(in, log, slow);
+				}
+				if (next == null || next.equals("quit")) {
+					return;
+				}
+				answer(board, random, ponder, false);
 			}
 			else if (line.startsWith("go")) {
 				if (moves == lateAfter) {
@@ -94,8 +118,11 @@ public class FakeEngine {
 				}
 				if (infos > 0) {
 					for (int i = 1; i <= infos && !search(in, log, slow / infos); i++) {
-						System.out.println("info depth " + i + " seldepth " + (i + 2) + " multipv 1 score cp " + (10 * i)
-								+ " nodes " + (1000 * i) + " nps 100000 time " + (slow * i / infos) + " pv e2e4 e7e5");
+						for (int pv = 1; pv <= multiPv; pv++) {
+							System.out.println("info depth " + i + " seldepth " + (i + 2) + " multipv " + pv + " score cp "
+									+ (10 * i - pv) + " nodes " + (1000 * i) + " nps 100000 time " + (slow * i / infos)
+									+ " pv e2e4 e7e5");
+						}
 						System.out.flush();
 					}
 				}
@@ -103,7 +130,7 @@ public class FakeEngine {
 					search(in, log, slow);
 				}
 				System.out.println("info depth 1 score cp 0 pv x");
-				System.out.println("bestmove " + (moves == illegalAfter ? "a1a1" : choose(board, random)));
+				answer(board, random, ponder, moves == illegalAfter);
 				moves++;
 			}
 			else if (line.equals("quit") && !flags.contains("--ignore-quit")) {
@@ -113,6 +140,45 @@ public class FakeEngine {
 		}
 		if (flags.contains("--ignore-quit")) {
 			Thread.sleep(600_000);
+		}
+	}
+
+	/** {@code bestmove}, with a ponder move when asked for and there is a reply. */
+	private static void answer(Board board, Random random, boolean ponder, boolean illegal) {
+		if (illegal) {
+			System.out.println("bestmove a1a1");
+			return;
+		}
+		String best = choose(board, random);
+		String reply = null;
+		if (ponder) {
+			board.doMove(new Move(best, board.getSideToMove()));
+			if (!board.legalMoves().isEmpty()) {
+				reply = choose(board, random);
+			}
+			board.undoMove();
+		}
+		System.out.println("bestmove " + best + (reply == null ? "" : " ponder " + reply));
+	}
+
+	/** Ponders until {@code ponderhit}, {@code stop} or {@code quit}, which it returns; null at the end of input. */
+	private static String ponder(BufferedReader in, Path log, Board board, Random random) throws Exception {
+		for (int depth = 1;; depth++) {
+			while (in.ready()) {
+				String line = in.readLine();
+				if (line == null) {
+					return null;
+				}
+				append(log, line);
+				if (line.equals("ponderhit") || line.equals("stop") || line.equals("quit")) {
+					return line;
+				}
+			}
+			List<Move> legal = board.legalMoves();
+			System.out.println("info depth " + depth + " score cp 5 nodes " + (100 * depth) + " pv "
+					+ (legal.isEmpty() ? "" : legal.get(random.nextInt(legal.size())).toString()));
+			System.out.flush();
+			Thread.sleep(20);
 		}
 	}
 
