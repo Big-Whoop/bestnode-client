@@ -46,17 +46,18 @@ running; the UI rewrites it on every save and does not keep comments. It may hol
 by you. Settings for engines, servers or limits in a profile file (`application-<profile>.yml`) win over it, so
 keep them there or in the file.
 
-**Protection.** The UI can make the client start programs, so only the browser it opened gets in: each start
-creates a key, the browser is opened on `http://localhost:8357/?key=...` and gets a cookie for this start; the
-address with the key is also logged and written to `ui-key` next to the settings file. Requests from other web
-pages, with a foreign `Host` or without the cookie are refused. Starting the client a second time with the same
+**Protection.** The UI can make the client start programs. By default it listens on `127.0.0.1` only and needs no
+key: anything running on this machine can use it, but web pages in the browser cannot (requests with a foreign
+`Host` or `Origin`, or changes that are not JSON, are refused). Starting the client a second time with the same
 settings file opens the browser on the running one and exits.
 
 **Another machine's browser.** By default the UI listens on `127.0.0.1` only. On a machine without a desktop,
-either tunnel (`ssh -L 8357:localhost:8357 host`, then open the logged address) or start the client with
+either tunnel (`ssh -L 8357:localhost:8357 host`, then open `http://localhost:8357`) or start the client with
 `--bestnode.ui.address=0.0.0.0`: the UI then answers to the machine's host name and addresses (and the names in
-`bestnode.ui.allowed-hosts`), and the client logs one address with the key per interface. It is plain HTTP:
-whoever can read the traffic can take the key, so use this only in a trusted network (home LAN, VPN).
+`bestnode.ui.allowed-hosts`), and it needs a key: each start creates one, logs one address with it per interface
+and writes it to `ui-key` next to the settings file; the browser that opens such an address gets a cookie for this
+start, and 10 wrong keys within a minute lock an address out for a minute. It is plain HTTP: whoever can read the
+traffic can take the key, so use this only in a trusted network (home LAN, VPN).
 
 | Property | Default | |
 |---|---|---|

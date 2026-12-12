@@ -46,8 +46,6 @@ class UiApplicationTests {
 
 	private WebTestClient client;
 
-	private String cookie;
-
 	@DynamicPropertySource
 	static void engine(DynamicPropertyRegistry registry) {
 		FakeEnginesProperties.register(registry, FakeEngines.engine("fake"), "bestnode.engines[0]");
@@ -57,54 +55,40 @@ class UiApplicationTests {
 	void enter() {
 		await().atMost(Duration.ofSeconds(20)).until(() -> server.port() > 0);
 		client = WebTestClient.bindToServer().baseUrl(base()).responseTimeout(Duration.ofSeconds(30)).build();
-		cookie = client.get()
-			.uri("/?key=" + server.key())
-			.exchange()
-			.expectStatus()
-			.isSeeOther()
-			.expectHeader()
-			.location("/")
-			.returnResult(Void.class)
-			.getResponseCookies()
-			.getFirst(UiAccess.cookie(server.port()))
-			.getValue();
 	}
 
 	@Test
-	void writesItsAddressWithTheKeyNextToTheSettings() throws IOException {
+	void writesItsAddressWithoutAKeyNextToTheSettings() throws IOException {
 		Path keyFile = settings.file().resolveSibling("ui-key");
-		assertThat(Files.readString(keyFile)).isEqualTo(base() + "/?key=" + server.key());
+		assertThat(Files.readString(keyFile)).isEqualTo(base() + "/");
 		assertThat(exit.code()).isEmpty();
 	}
 
 	@Test
-	void letsInOnlyTheBrowserWithTheCookie() {
-		client.get().uri("/api/settings").exchange().expectStatus().isUnauthorized();
-		client.get().uri("/").exchange().expectStatus().isUnauthorized().expectBody(String.class)
-			.value(body -> assertThat(body).contains("has not been let in"));
-		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), "forged").exchange().expectStatus().isUnauthorized();
-		client.get().uri("/?key=wrong").exchange().expectStatus().isUnauthorized();
-		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), cookie).exchange().expectStatus().isOk();
-		client.get().uri("/").cookie(UiAccess.cookie(server.port()), cookie).exchange().expectStatus().isOk().expectBody(String.class)
+	void needsNoKeyOnLoopback() {
+		client.get().uri("/api/settings").exchange().expectStatus().isOk();
+		client.get().uri("/").exchange().expectStatus().isOk().expectBody(String.class)
 			.value(body -> assertThat(body).contains("<div id=\"root\">"));
+		client.get().uri("/?key=" + server.key()).exchange().expectStatus().isSeeOther().expectHeader().location("/");
+		client.get().uri("/?key=from-an-earlier-start").exchange().expectStatus().isSeeOther();
 	}
 
 	@Test
 	void answersOnlyToItsOwnHostNames() {
-		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.HOST, "evil.example:" + server.port())
+		client.get().uri("/api/settings").header(HttpHeaders.HOST, "evil.example:" + server.port())
 			.exchange().expectStatus().isForbidden();
-		client.get().uri("/api/settings").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.HOST, "127.0.0.1:" + server.port())
+		client.get().uri("/api/settings").header(HttpHeaders.HOST, "127.0.0.1:" + server.port())
 			.exchange().expectStatus().isOk();
 	}
 
 	@Test
 	void takesChangesOnlyFromItselfAndAsJson() {
 		String body = "{\"loaded\": 3, \"busy\": 1}";
-		client.put().uri("/api/limits").cookie(UiAccess.cookie(server.port()), cookie).contentType(MediaType.APPLICATION_JSON)
+		client.put().uri("/api/limits").contentType(MediaType.APPLICATION_JSON)
 			.bodyValue(body).exchange().expectStatus().isForbidden();
-		client.put().uri("/api/limits").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.ORIGIN, "http://evil.example")
+		client.put().uri("/api/limits").header(HttpHeaders.ORIGIN, "http://evil.example")
 			.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isForbidden();
-		client.put().uri("/api/limits").cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.ORIGIN, base())
+		client.put().uri("/api/limits").header(HttpHeaders.ORIGIN, base())
 			.contentType(MediaType.TEXT_PLAIN).bodyValue(body).exchange().expectStatus()
 			.isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
 		assertThat(settings.current().limits().loaded()).isEqualTo(2);
@@ -201,7 +185,7 @@ class UiApplicationTests {
 
 	@Test
 	void streamsTheSettingsTheConnectionAndTheLog() {
-		List<String> events = client.get().uri("/api/events").cookie(UiAccess.cookie(server.port()), cookie).exchange()
+		List<String> events = client.get().uri("/api/events").exchange()
 			.expectStatus().isOk()
 			.returnResult(String.class)
 			.getResponseBody()
@@ -212,12 +196,12 @@ class UiApplicationTests {
 	}
 
 	private WebTestClient.ResponseSpec get(String uri) {
-		return client.get().uri(uri).cookie(UiAccess.cookie(server.port()), cookie).exchange();
+		return client.get().uri(uri).exchange();
 	}
 
 	private WebTestClient.ResponseSpec change(String method, String uri, String body) {
 		var request = client.method(org.springframework.http.HttpMethod.valueOf(method)).uri(uri)
-			.cookie(UiAccess.cookie(server.port()), cookie).header(HttpHeaders.ORIGIN, base());
+			.header(HttpHeaders.ORIGIN, base());
 		return body == null ? request.exchange() : request.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange();
 	}
 

@@ -73,6 +73,12 @@ class UiStartApplicationTests {
 			var client = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + server.port()).build();
 			String cookie = client.get().uri("/?key=" + server.key()).exchange().expectStatus().isSeeOther()
 				.returnResult(Void.class).getResponseCookies().getFirst(UiAccess.cookie(server.port())).getValue();
+			// beyond loopback the key is needed from every address, loopback included
+			client.get().uri("/api/ping").exchange().expectStatus().isUnauthorized();
+			client.get().uri("/").exchange().expectStatus().isUnauthorized().expectBody(String.class)
+				.value(body -> assertThat(body).contains("has not been let in"));
+			client.get().uri("/api/ping").cookie(UiAccess.cookie(server.port()), "forged").exchange().expectStatus()
+				.isUnauthorized();
 
 			client.get().uri("/api/ping").cookie(UiAccess.cookie(server.port()), cookie)
 				.header(HttpHeaders.HOST, "bestnode-client.example:" + server.port()).exchange().expectStatus().isNoContent();

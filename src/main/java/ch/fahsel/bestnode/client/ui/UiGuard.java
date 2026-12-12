@@ -18,7 +18,8 @@ import reactor.core.publisher.Mono;
 /**
  * Checks every request to the web UI before it is handled (spec F10, "Protecting the UI"): an allowed
  * {@code Host}; for a request that changes something an {@code Origin} of the UI itself and a JSON body; then the
- * session cookie, which only {@code GET /?key=<this start's key>} hands out.
+ * session cookie, which only {@code GET /?key=<this start's key>} hands out, when the UI is bound beyond loopback;
+ * on loopback no key is needed (Peter, 2026-12-12).
  */
 final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerResponse> {
 
@@ -56,6 +57,11 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 			}
 		}
 		String address = request.remoteAddress().map(InetSocketAddress::getAddress).map(UiAccess::urlHost).orElse("?");
+		if (!access.keyNeeded()) {
+			// an address with a key from an earlier start still works
+			return reading && request.path().equals("/") && request.queryParam("key").isPresent()
+					? ServerResponse.seeOther(URI.create("/")).build() : next.handle(request);
+		}
 		if (reading && request.path().equals("/") && request.queryParam("key").isPresent()) {
 			return enter(request.queryParam("key").get(), address);
 		}
