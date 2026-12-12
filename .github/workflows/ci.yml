@@ -30,4 +30,6 @@ jobs:
         env:
           # Reads the protocol module from bestnode-server's GitHub Packages; the package grants this repository read access.
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Maven packages on GitHub have repository-scoped permissions: this repository's own token cannot
+          # read bestnode-server's protocol package, so a classic token with only read:packages is used.
+          GITHUB_TOKEN: ${{ secrets.PROTOCOL_PACKAGES_TOKEN }}
