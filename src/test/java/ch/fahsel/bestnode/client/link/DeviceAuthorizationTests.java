@@ -17,4 +17,14 @@ class DeviceAuthorizationTests {
 		assertThat(DeviceAuthorization.originOf(URI.create("ws://[::1]:9000/ws/client")))
 			.isEqualTo(URI.create("http://[::1]:9000/"));
 	}
+
+	@Test
+	void acceptsOnlyWebPagesToOpen() {
+		assertThat(DeviceAuthorization.webPage("https://bestnode.example.org/connect?code=ABCD-EFGH")).isTrue();
+		assertThat(DeviceAuthorization.webPage("http://localhost:8080/connect")).isTrue();
+		assertThat(DeviceAuthorization.webPage("javascript:alert(1)")).isFalse();
+		assertThat(DeviceAuthorization.webPage("file:///etc/passwd")).isFalse();
+		assertThat(DeviceAuthorization.webPage("not a url")).isFalse();
+		assertThat(DeviceAuthorization.webPage(null)).isFalse();
+	}
 }

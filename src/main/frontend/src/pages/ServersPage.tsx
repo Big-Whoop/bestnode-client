@@ -231,7 +231,7 @@ function ServerDialog({
 /** The code to approve on the server's site, and the button that opens it; on loopback it opens by itself, once. */
 function Approval({ authorization, loopback }: { authorization: Authorization; loopback: boolean }) {
   useEffect(() => {
-    if (loopback && !opened.has(authorization.userCode)) {
+    if (loopback && webPage(authorization.verificationUriComplete) && !opened.has(authorization.userCode)) {
       opened.add(authorization.userCode);
       window.open(authorization.verificationUriComplete, '_blank', 'noopener');
     }
@@ -246,11 +246,18 @@ function Approval({ authorization, loopback }: { authorization: Authorization; l
         Sign in on the server, check that it shows this code, and approve. The code expires at{' '}
         {new Date(authorization.expiresAt).toLocaleTimeString()}.
       </p>
-      <a href={authorization.verificationUriComplete} target="_blank" rel="noopener noreferrer">
-        <Button>Open the server</Button>
-      </a>
+      {webPage(authorization.verificationUriComplete) && (
+        <a href={authorization.verificationUriComplete} target="_blank" rel="noopener noreferrer">
+          <Button>Open the server</Button>
+        </a>
+      )}
     </div>
   );
+}
+
+/** Whether a URL from the server is a web page; the client checks it too, the UI opens nothing else. */
+function webPage(url: string): boolean {
+  return /^https?:\/\/[^\s]+$/i.test(url);
 }
 
 /** The codes whose page was opened already, so that a re-render does not open it again. */

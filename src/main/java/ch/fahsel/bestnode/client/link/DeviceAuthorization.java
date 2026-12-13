@@ -1,7 +1,9 @@
 package ch.fahsel.bestnode.client.link;
 
 import ch.fahsel.bestnode.client.settings.ServersProperties;
+import io.netty.channel.ChannelOption;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.function.Consumer;
@@ -9,10 +11,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
 
 /**
  * Asks a server for a client token the way TVs and command-line tools sign in (device authorization grant, RFC
@@ -28,10 +32,12 @@ public class DeviceAuthorization {
 	/** What RFC 8628 adds to the interval for each {@code slow_down}. */
 	static final Duration SLOW_DOWN = Duration.ofSeconds(5);
 
-	private final WebClient http;
-
-	public DeviceAuthorization() {
-		this.http = WebClient.create();
+	/** A client whose calls fail when the server does not connect or answer within the server's connect timeout. */
+	private static WebClient http(ServersProperties.Server server) {
+		var netty = HttpClient.create()
+			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis())
+			.responseTimeout(server.connectTimeout());
+		return WebClient.builder().clientConnector(new ReactorClientHttpConnector(netty)).build();
 	}
 
 	/**
@@ -44,6 +50,7 @@ public class DeviceAuthorization {
 	 */
 	public Mono<Token> authorize(ServersProperties.Server server, String name, Consumer<ConnectionState.Authorization> shown) {
 		URI origin = originOf(server.url());
+		WebClient http = http(server);
 		return http.post()
 			.uri(origin.resolve("/api/client-authorizations"))
 			.contentType(MediaType.APPLICATION_JSON)
@@ -53,17 +60,21 @@ public class DeviceAuthorization {
 			.onErrorResume(WebClientResponseException.class, error -> error.getStatusCode() == HttpStatus.NOT_FOUND
 					? Mono.empty() : Mono.error(refused(error)))
 			.flatMap(grant -> {
+				if (!webPage(grant.verificationUri()) || !webPage(grant.verificationUriComplete())) {
+					// the client's UI opens it: never anything but a web page, whatever the server sends
+					return Mono.error(new AuthorizationEndedException("the server sent no web page to approve the client"));
+				}
 				Instant expiresAt = Instant.now().plusSeconds(grant.expiresIn());
 				LOG.info("Approve this client on {} with the code {}: {}", origin, grant.userCode(),
 						grant.verificationUriComplete());
 				shown.accept(new ConnectionState.Authorization(grant.userCode(), grant.verificationUri(),
 						grant.verificationUriComplete(), expiresAt));
-				return poll(origin, grant.deviceCode(), Duration.ofSeconds(Math.max(1, grant.interval())), expiresAt);
+				return poll(http, origin, grant.deviceCode(), Duration.ofSeconds(Math.max(1, grant.interval())), expiresAt);
 			});
 	}
 
 	/** Asks for the token after the interval, again until there is an answer other than "pending". */
-	private Mono<Token> poll(URI origin, String deviceCode, Duration interval, Instant expiresAt) {
+	private Mono<Token> poll(WebClient http, URI origin, String deviceCode, Duration interval, Instant expiresAt) {
 		return Mono.delay(interval).then(Mono.defer(() -> {
 			if (Instant.now().isAfter(expiresAt)) {
 				return Mono.error(new AuthorizationEndedException("the code expired before it was approved"));
@@ -77,14 +88,25 @@ public class DeviceAuthorization {
 				.onErrorResume(WebClientResponseException.class, error -> {
 					String code = errorOf(error);
 					return switch (code) {
-						case "authorization_pending" -> poll(origin, deviceCode, interval, expiresAt);
-						case "slow_down" -> poll(origin, deviceCode, interval.plus(SLOW_DOWN), expiresAt);
+						case "authorization_pending" -> poll(http, origin, deviceCode, interval, expiresAt);
+						case "slow_down" -> poll(http, origin, deviceCode, interval.plus(SLOW_DOWN), expiresAt);
 						case "access_denied" -> Mono.error(new AuthorizationEndedException("the client was denied"));
 						case "expired_token" -> Mono.error(new AuthorizationEndedException("the code expired"));
 						default -> Mono.error(refused(error));
 					};
 				});
 		}));
+	}
+
+	/** Whether a URL from the server is a web page: {@code http} or {@code https} with a host. */
+	static boolean webPage(String url) {
+		try {
+			URI uri = url == null ? null : new URI(url);
+			return uri != null && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) && uri.getHost() != null;
+		}
+		catch (URISyntaxException ex) {
+			return false;
+		}
 	}
 
 	/** The site of a server's WebSocket URL: {@code wss} becomes {@code https}, {@code ws} {@code http}. */
