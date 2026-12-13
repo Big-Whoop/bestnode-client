@@ -92,6 +92,7 @@ class UiApi {
 			.PUT("/api/servers/{id}", this::changeServer)
 			.DELETE("/api/servers/{id}", this::removeServer)
 			.POST("/api/servers/{id}/connect", this::connect)
+			.POST("/api/servers/{id}/authorize", this::authorize)
 			.POST("/api/disconnect", this::disconnect)
 			.PUT("/api/limits", this::changeLimits)
 			.GET("/api/files", this::files)
@@ -209,6 +210,12 @@ class UiApi {
 	private Mono<ServerResponse> connect(ServerRequest request) {
 		String id = request.pathVariable("id");
 		return Mono.fromRunnable(() -> connections.connect(id)).then(ServerResponse.accepted().build());
+	}
+
+	/** Asks the server for a new token, approved in the browser, and connects with it (F05). */
+	private Mono<ServerResponse> authorize(ServerRequest request) {
+		String id = request.pathVariable("id");
+		return Mono.fromRunnable(() -> connections.authorize(id)).then(ServerResponse.accepted().build());
 	}
 
 	private Mono<ServerResponse> disconnect(ServerRequest request) {

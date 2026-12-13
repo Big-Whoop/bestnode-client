@@ -63,7 +63,7 @@ public class ServerLink {
 
 	private static final Logger LOG = LoggerFactory.getLogger(ServerLink.class);
 
-	private static final String SOFTWARE = "bestnode-client " + version();
+	static final String SOFTWARE = "bestnode-client " + version();
 
 	private final Settings settings;
 
@@ -172,7 +172,7 @@ public class ServerLink {
 				}
 				LOG.info("Connected to {} ({})", server.url(), hello.software());
 				events.accept(new Event.SignedIn(hello.software(),
-						hello.protocol().major() + "." + hello.protocol().minor()));
+						hello.protocol().major() + "." + hello.protocol().minor(), hello.name()));
 				outbound.send(new Engines(descriptions, limits));
 				table.signedIn();
 			}
@@ -417,8 +417,13 @@ public class ServerLink {
 	/** What happens to the connection, for {@link Connections}. */
 	public sealed interface Event {
 
-		/** The server answered {@code hello}. */
-		record SignedIn(String software, String protocol) implements Event {
+		/**
+		 * The server answered {@code hello}.
+		 *
+		 * @param account the name the client plays under, {@code username/client} (F05), or {@code null} from an
+		 *        older server
+		 */
+		record SignedIn(String software, String protocol, String account) implements Event {
 		}
 
 		/** The server closed the connection, or it was closed. */

@@ -53,7 +53,7 @@ export interface OptionsView {
   unknown: string[];
 }
 
-export type Phase = 'OFFLINE' | 'CONNECTING' | 'CONNECTED' | 'DISCONNECTING' | 'REFUSED' | 'LOST' | 'RECONNECTING';
+export type Phase = 'OFFLINE' | 'AUTHORIZING' | 'CONNECTING' | 'CONNECTED' | 'DISCONNECTING' | 'REFUSED' | 'LOST' | 'RECONNECTING';
 
 export interface ConnectionState {
   server: string | null;
@@ -68,6 +68,17 @@ export interface ConnectionState {
   attempt?: number | null;
   /** While reconnecting: when the next attempt starts; null while one runs. */
   nextAttempt?: string | null;
+  /** Once connected: the name the client plays under, `username/client` (F05). */
+  account?: string | null;
+  /** While authorizing: the code the user approves in the browser on the server's site (F05). */
+  authorization?: Authorization | null;
+}
+
+export interface Authorization {
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete: string;
+  expiresAt: string;
 }
 
 export interface GameView {

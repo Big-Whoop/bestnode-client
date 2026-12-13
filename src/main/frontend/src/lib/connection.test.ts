@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { active, clock, describe, disconnectAction, reconnecting, timeControl, tone } from '@/lib/connection';
+import { active, clock, describe, disconnectAction, reconnecting, timeControl, tokenRefused, tone } from '@/lib/connection';
 import type { ConnectionState } from '@/lib/types';
 
 const state = (o: Partial<ConnectionState>): ConnectionState => ({
@@ -18,6 +18,21 @@ group('the connection state', () => {
     expect(describe(state({}))).toBe('Connected: homelab');
     expect(describe(state({ phase: 'OFFLINE' }))).toBe('Offline');
     expect(describe(state({ phase: 'REFUSED' }))).toBe('Refused: homelab');
+  });
+
+  it('names the account and waits while authorizing (F05)', () => {
+    expect(describe(state({ account: 'peter/box' }))).toBe('Connected: homelab as peter/box');
+    const authorizing = state({
+      phase: 'AUTHORIZING',
+      authorization: { userCode: 'ABCD-EFGH', verificationUri: 'u', verificationUriComplete: 'u?code=ABCD-EFGH', expiresAt: '2026-12-12T13:15:00Z' },
+    });
+    expect(describe(authorizing)).toBe('Waiting for approval: homelab');
+    expect(active(authorizing)).toBe(true);
+    expect(tone('AUTHORIZING')).toBe('warning');
+    expect(tokenRefused(state({ phase: 'REFUSED', code: 4001 }), 'homelab')).toBe(true);
+    expect(tokenRefused(state({ phase: 'REFUSED', code: 4004 }), 'homelab')).toBe(false);
+    expect(tokenRefused(state({ phase: 'REFUSED', code: 4001 }), 'other')).toBe(false);
+    expect(tokenRefused(null, 'homelab')).toBe(false);
   });
 
   it('is active while connecting, connected and disconnecting', () => {

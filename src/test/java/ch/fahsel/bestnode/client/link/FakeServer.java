@@ -32,11 +32,53 @@ final class FakeServer implements AutoCloseable {
 
 	private final AtomicReference<WebsocketOutbound> current = new AtomicReference<>();
 
+	/** The answers to token requests, in order, when the server gives tokens (F05); empty: it has no accounts. */
+	private final BlockingQueue<String> tokenAnswers = new LinkedBlockingQueue<>();
+
+	private final AtomicReference<Boolean> accounts = new AtomicReference<>(false);
+
+	/** The bodies of the authorization requests and the times of the token requests. */
+	private final BlockingQueue<String> authorizationRequests = new LinkedBlockingQueue<>();
+
+	private final BlockingQueue<Long> polls = new LinkedBlockingQueue<>();
+
 	FakeServer() {
 		server = HttpServer.create()
 			.host("127.0.0.1")
 			.port(0)
-			.route(routes -> routes.ws("/ws/client",
+			.route(routes -> routes.post("/api/client-authorizations", (request, response) -> request.receive()
+				.aggregate()
+				.asString()
+				.defaultIfEmpty("")
+				.flatMap(body -> {
+					if (!accounts.get()) {
+						return response.status(404).send().then();
+					}
+					authorizationRequests.add(body);
+					return response.header("Content-Type", "application/json")
+						.sendString(Mono.just("{\"deviceCode\":\"device-1\",\"userCode\":\"ABCD-EFGH\","
+								+ "\"verificationUri\":\"http://site/connect\","
+								+ "\"verificationUriComplete\":\"http://site/connect?code=ABCD-EFGH\","
+								+ "\"expiresIn\":900,\"interval\":1}"))
+						.then();
+				}))
+				.post("/api/client-authorizations/token", (request, response) -> request.receive().then(Mono.defer(() -> {
+					polls.add(System.nanoTime());
+					String answer = tokenAnswers.poll();
+					if (answer == null) {
+						answer = "authorization_pending";
+					}
+					if (answer.startsWith("bn_")) {
+						return response.header("Content-Type", "application/json")
+							.sendString(Mono.just("{\"token\":\"" + answer + "\",\"name\":\"peter/box-3\"}"))
+							.then();
+					}
+					return response.status(400)
+						.header("Content-Type", "application/json")
+						.sendString(Mono.just("{\"error\":\"" + answer + "\"}"))
+						.then();
+				})))
+				.ws("/ws/client",
 					(in, out) -> Mono.defer(() -> {
 						Sinks.Many<String> messages = connections.getAndIncrement() == 0 ? outgoing.get()
 								: Sinks.many().unicast().onBackpressureBuffer();
@@ -54,6 +96,38 @@ final class FakeServer implements AutoCloseable {
 
 	void send(Message message) {
 		outgoing.get().tryEmitNext(json.writeValueAsString(message));
+	}
+
+	/**
+	 * Gives tokens from now on (F05): each token request gets the next answer, an RFC 8628 error such as
+	 * {@code slow_down} or a token starting with {@code bn_}; {@code authorization_pending} when none is left.
+	 */
+	void giveTokens(String... answers) {
+		accounts.set(true);
+		tokenAnswers.clear();
+		tokenAnswers.addAll(java.util.List.of(answers));
+		polls.clear();
+		authorizationRequests.clear();
+	}
+
+	/** The next authorization request's body. */
+	String nextAuthorizationRequest(Duration timeout) {
+		try {
+			String body = authorizationRequests.poll(timeout.toNanos(), TimeUnit.NANOSECONDS);
+			if (body == null) {
+				throw new AssertionError("no authorization request within " + timeout);
+			}
+			return body;
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(ex);
+		}
+	}
+
+	/** When the client asked for the token, by {@link System#nanoTime()}. */
+	java.util.List<Long> polls() {
+		return java.util.List.copyOf(polls);
 	}
 
 	/** How many connections the client opened. */

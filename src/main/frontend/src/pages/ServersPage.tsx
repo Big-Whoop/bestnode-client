@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input } from '@/components/ui/field';
 import { api } from '@/lib/api';
-import { active, describe, disconnectAction } from '@/lib/connection';
-import type { ConnectionState, GameView, ServerView, Settings } from '@/lib/types';
+import { active, describe, disconnectAction, tokenRefused } from '@/lib/connection';
+import type { Authorization, ConnectionState, GameView, ServerView, Settings } from '@/lib/types';
 
 export function ServersPage({
   settings,
@@ -55,13 +55,24 @@ export function ServersPage({
                   </div>
                   <div className="text-muted-foreground truncate font-mono text-xs">{server.url}</div>
                   <div className="text-muted-foreground text-xs">
-                    as {server.name ?? '(token)'}
-                    {server.tokenSet ? ', with token' : ''}, timeout {server.connectTimeout}
+                    {holds(server.id) && connection?.account ? (
+                      <span className="text-foreground">as {connection.account}</span>
+                    ) : (
+                      <>as {server.name ?? '(token)'}</>
+                    )}
+                    {server.tokenSet ? ', with token' : ', no token yet'}, timeout {server.connectTimeout}
                   </div>
+                  {holds(server.id) && connection?.phase === 'AUTHORIZING' && connection.authorization && (
+                    <Approval authorization={connection.authorization} loopback={settings.ui.loopback} />
+                  )}
                 </div>
                 {holds(server.id) ? (
                   <Button variant="danger" onClick={disconnect}>
-                    {connection?.phase === 'DISCONNECTING' ? 'Leave now' : 'Disconnect'}
+                    {connection?.phase === 'DISCONNECTING' ? 'Leave now' : connection?.phase === 'AUTHORIZING' ? 'Cancel' : 'Disconnect'}
+                  </Button>
+                ) : tokenRefused(connection, server.id) ? (
+                  <Button disabled={busy} onClick={() => api.authorize(server.id).then(() => setError(null)).catch((e: Error) => setError(e.message))}>
+                    Authorize again
                   </Button>
                 ) : (
                   <Button disabled={busy} onClick={() => api.connect(server.id).then(() => setError(null)).catch((e: Error) => setError(e.message))}>
@@ -182,12 +193,16 @@ function ServerDialog({
         <Field label="URL" hint="The server's client endpoint, ws:// or wss://, ending in /ws/client.">
           <Input value={url} onChange={(event) => setUrl(event.target.value)} className="font-mono" />
         </Field>
-        <Field label="Client name" hint="This client's name on the server; enough on an open server.">
+        <Field label="Client name" hint="This client's name on the server: the proposal when you approve it, and enough on a server in yolo mode.">
           <Input value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
         <Field
           label="Token"
-          hint={server?.tokenSet ? 'A token is stored; leave empty to keep it.' : 'From the server, if it needs one (at least 32 characters).'}
+          hint={
+            server?.tokenSet
+              ? 'A token is stored; leave empty to keep it.'
+              : 'Optional: without one, Connect asks the server for a token that you approve in the browser. Or paste one from your account page on the server.'
+          }
         >
           <Input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
         </Field>
@@ -212,3 +227,38 @@ function ServerDialog({
     </Dialog>
   );
 }
+
+/** The code to approve on the server's site, and the button that opens it; on loopback it opens by itself, once. */
+function Approval({ authorization, loopback }: { authorization: Authorization; loopback: boolean }) {
+  useEffect(() => {
+    if (loopback && webPage(authorization.verificationUriComplete) && !opened.has(authorization.userCode)) {
+      opened.add(authorization.userCode);
+      window.open(authorization.verificationUriComplete, '_blank', 'noopener');
+    }
+  }, [authorization.userCode, authorization.verificationUriComplete, loopback]);
+  return (
+    <div className="mt-2 space-y-2 rounded-md border border-border p-3">
+      <p className="text-sm font-medium">Approve this client in your browser</p>
+      <p className="font-mono text-3xl font-bold tracking-widest" data-testid="user-code">
+        {authorization.userCode}
+      </p>
+      <p className="text-muted-foreground text-xs">
+        Sign in on the server, check that it shows this code, and approve. The code expires at{' '}
+        {new Date(authorization.expiresAt).toLocaleTimeString()}.
+      </p>
+      {webPage(authorization.verificationUriComplete) && (
+        <a href={authorization.verificationUriComplete} target="_blank" rel="noopener noreferrer">
+          <Button>Open the server</Button>
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** Whether a URL from the server is a web page; the client checks it too, the UI opens nothing else. */
+function webPage(url: string): boolean {
+  return /^https?:\/\/[^\s]+$/i.test(url);
+}
+
+/** The codes whose page was opened already, so that a re-render does not open it again. */
+const opened = new Set<string>();
