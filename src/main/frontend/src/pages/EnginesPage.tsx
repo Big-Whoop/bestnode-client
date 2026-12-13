@@ -40,6 +40,11 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
                     {engine.name}
                     {engine.idName && <span className="text-muted-foreground font-normal"> · {engine.idName}</span>}
                   </div>
+                  {engine.capabilities && engine.capabilities.length > 0 && (
+                    <div className="text-muted-foreground text-xs" title="What a tournament may ask of this engine">
+                      {engine.capabilities.join(' · ')}
+                    </div>
+                  )}
                   <div className="text-muted-foreground truncate font-mono text-xs">
                     {[engine.command, ...engine.arguments].join(' ')}
                   </div>

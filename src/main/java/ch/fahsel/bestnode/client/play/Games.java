@@ -21,6 +21,7 @@ import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.SeatMessage;
 import ch.fahsel.bestnode.protocol.Stop;
+import ch.fahsel.bestnode.protocol.Variant;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -46,8 +47,8 @@ import reactor.core.publisher.Sinks;
  * Plays the seats the server assigns to its announced engines within the client's limits (a seat beyond them is
  * answered with {@code end}): a new engine process per seat, {@code ready} after its handshake,
  * {@code position} and {@code go} from the typed fields of {@code go}, {@code info} throttled per line, {@code bestmove}
- * with the time the engine took, and {@code quit} after {@code end}. {@code MultiPV} and {@code Ponder} are set
- * from the assign when the engine has them; with pondering, the engine thinks on the opponent's time after a
+ * with the time the engine took, and {@code quit} after {@code end}. {@code MultiPV}, {@code Ponder} and
+ * {@code UCI_Chess960} are set from the assign when the engine has them; with pondering, the engine thinks on the opponent's time after a
  * {@code bestmove} with a ponder move. A seat whose engine fails answers {@code end}. Cancelling ends every engine
  * process.
  *
@@ -197,7 +198,7 @@ public class Games {
 		}
 		Fen start;
 		try {
-			start = new Fen(String.valueOf(assign.startFen()));
+			start = new Fen(String.valueOf(assign.startFen()), assign.rules() == Variant.CHESS960);
 		}
 		catch (IllegalArgumentException ex) {
 			return Flux.just(end(assign, "the start position is not a FEN"));
@@ -468,7 +469,8 @@ public class Games {
 	}
 
 	/**
-	 * The configured options, with {@code MultiPV} and {@code Ponder} from the assign when the engine has them,
+	 * The configured options, with {@code MultiPV}, {@code Ponder} and {@code UCI_Chess960} from the assign when the
+	 * engine has them,
 	 * and {@code UCI_ShowWDL} on when the engine has it and the configuration does not set it.
 	 * Fails with an {@link EngineException} when the assign needs an option the engine lacks, which the server
 	 * should have checked already.
@@ -484,9 +486,15 @@ public class Games {
 		if (assign.pondering() && info.option("Ponder").filter(UciOption.Check.class::isInstance).isEmpty()) {
 			throw new EngineException(engineName + " cannot ponder: it has no Ponder option");
 		}
+		boolean chess960 = assign.rules() == Variant.CHESS960;
+		if (chess960 && info.option("UCI_Chess960").filter(UciOption.Check.class::isInstance).isEmpty()) {
+			throw new EngineException(engineName + " cannot play Chess960: it has no UCI_Chess960 option");
+		}
 		Map<String, String> options = new LinkedHashMap<>(options(engineName));
 		setting(info, options, "MultiPV", Integer.toString(assign.lines()));
 		setting(info, options, "Ponder", Boolean.toString(assign.pondering()));
+		// also off for a standard game: an engine process may have played a Chess960 game before
+		setting(info, options, "UCI_Chess960", Boolean.toString(chess960));
 		if (options.keySet().stream().noneMatch(key -> key.strip().equalsIgnoreCase("UCI_ShowWDL"))) {
 			setting(info, options, "UCI_ShowWDL", "true");
 		}

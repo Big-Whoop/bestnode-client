@@ -9,6 +9,8 @@ export interface EngineView {
   options: Record<string, string>;
   idName: string | null;
   idAuthor: string | null;
+  /** What a tournament may ask of it: `MultiPV 500`, `Ponder`, `Chess960`; empty until the engine was read. */
+  capabilities?: string[];
 }
 
 export interface ServerView {

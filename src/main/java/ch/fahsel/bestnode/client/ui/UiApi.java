@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client.ui;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.UciOption;
 import ch.fahsel.bestnode.client.link.Connections;
 import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
@@ -268,7 +269,8 @@ class UiApi {
 			Optional<EngineInfo> info = options.known(engine.name());
 			return new EngineView(engine.name(), engine.enabled(), engine.command(), engine.arguments(),
 					engine.workingDirectory() == null ? null : engine.workingDirectory().toString(), engine.options(),
-					info.map(EngineInfo::name).orElse(null), info.map(EngineInfo::author).orElse(null));
+					info.map(EngineInfo::name).orElse(null), info.map(EngineInfo::author).orElse(null),
+					info.map(UiApi::capabilities).orElse(List.of()));
 		}).toList();
 		List<ServerView> servers = current.servers().stream()
 			.map(server -> new ServerView(server.id(), server.url().toString(), server.name(), server.token() != null,
@@ -276,6 +278,20 @@ class UiApi {
 			.toList();
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()));
+	}
+
+	/** What a tournament may ask of an engine: MultiPV up to its maximum, Ponder and Chess960 (F14). */
+	private static List<String> capabilities(EngineInfo info) {
+		List<String> capabilities = new ArrayList<>();
+		info.option("MultiPV")
+			.filter(UciOption.Spin.class::isInstance)
+			.map(UciOption.Spin.class::cast)
+			.ifPresent(spin -> capabilities.add("MultiPV " + spin.max()));
+		info.option("Ponder").filter(UciOption.Check.class::isInstance).ifPresent(option -> capabilities.add("Ponder"));
+		info.option("UCI_Chess960")
+			.filter(UciOption.Check.class::isInstance)
+			.ifPresent(option -> capabilities.add("Chess960"));
+		return List.copyOf(capabilities);
 	}
 
 	private static OptionsView optionsView(EngineProperties.Engine engine, EngineInfo info) {
@@ -381,8 +397,12 @@ class UiApi {
 			UiView ui) {
 	}
 
+	/**
+	 * A configured engine; {@code capabilities} are what a tournament may ask of it, such as {@code MultiPV 500},
+	 * {@code Ponder} and {@code Chess960}, empty until the engine has been read.
+	 */
 	record EngineView(String name, boolean enabled, String command, List<String> arguments, String workingDirectory,
-			Map<String, String> options, String idName, String idAuthor) {
+			Map<String, String> options, String idName, String idAuthor, List<String> capabilities) {
 	}
 
 	record ServerView(String id, String url, String name, boolean tokenSet, String connectTimeout) {

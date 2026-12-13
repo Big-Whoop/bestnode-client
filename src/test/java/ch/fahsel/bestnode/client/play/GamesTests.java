@@ -23,6 +23,7 @@ import ch.fahsel.bestnode.protocol.Stop;
 import ch.fahsel.bestnode.protocol.Termination;
 import ch.fahsel.bestnode.protocol.TimeControl;
 import ch.fahsel.bestnode.protocol.UciOption;
+import ch.fahsel.bestnode.protocol.Variant;
 import com.github.bhlangonijr.chesslib.Board;
 import com.github.bhlangonijr.chesslib.move.Move;
 import java.nio.file.Path;
@@ -368,6 +369,46 @@ class GamesTests {
 				"setoption name Ponder value false", "isready");
 		assertThat(FakeEngines.received(log)).noneMatch(line -> line.contains("value 2"));
 		assertThat(FakeEngines.received(log)).contains("setoption name UCI_ShowWDL value true");
+		// standard games switch Chess960 off, since an engine may have played a Chess960 game before
+		assertThat(FakeEngines.received(log)).contains("setoption name UCI_Chess960 value false");
+		assertThat(FakeEngines.received(log)).doesNotContain("setoption name UCI_Chess960 value true");
+	}
+
+	@Test
+	void playsChess960WithItsOptionOnAndAlwaysFromAFen() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", Map.of("UCI_Chess960", "false"), "--log", log.toString()));
+
+		// Chess960 #518 is the standard arrangement, which a standard game would send as startpos
+		server.tryEmitNext(chess960Assign(GAME, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 1_000, 1_000));
+		next(BestMove.class);
+
+		assertThat(FakeEngines.received(log)).containsSubsequence("setoption name UCI_Chess960 value true", "isready",
+				"position fen " + Notation.START_FEN);
+		assertThat(FakeEngines.received(log)).noneMatch(line -> line.startsWith("position startpos"));
+		assertThat(FakeEngines.received(log)).doesNotContain("setoption name UCI_Chess960 value false");
+	}
+
+	@Test
+	void acceptsChess960CastlingRightsOnlyInAChess960Game() {
+		play(new Limits(2, 2), FakeEngines.engine("fake"));
+		String shredder = "qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w HChc - 0 1";
+
+		server.tryEmitNext(new Assign(GAME, Color.WHITE, "fake", shredder, new TimeControl(60_000, 1_000), "x"));
+		assertThat(next(End.class).reason()).contains("not a FEN");
+		server.tryEmitNext(chess960Assign(OTHER, shredder));
+		assertThat(next(Ready.class).gameId()).isEqualTo(OTHER);
+	}
+
+	@Test
+	void endsAChess960SeatOfAnEngineWithoutTheOption() {
+		play(FakeEngines.engine("fake", "--without", "UCI_Chess960"));
+
+		server.tryEmitNext(chess960Assign(GAME, Notation.START_FEN));
+
+		assertThat(next(End.class).reason()).contains("cannot play Chess960");
 	}
 
 	@Test
@@ -536,6 +577,11 @@ class GamesTests {
 	private static Assign tournamentAssign(UUID game, Color color, int multiPv, boolean ponder) {
 		return new Assign(game, color, "fake", Notation.START_FEN, new TimeControl(60_000, 1_000), "other (box)",
 				multiPv, ponder, "Test cup", "1.1.1");
+	}
+
+	private static Assign chess960Assign(UUID game, String fen) {
+		return new Assign(game, Color.WHITE, "fake", fen, new TimeControl(60_000, 1_000), "other (box)", 1, false,
+				"Fischer cup", "1.1.1", null, null, Variant.CHESS960);
 	}
 
 	/** A legal reply to the move other than the expected one. */
