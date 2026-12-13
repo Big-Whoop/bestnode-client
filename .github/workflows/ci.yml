@@ -20,10 +20,42 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The whole history, so that the pull request's base commit is there to diff against.
+          fetch-depth: 0
+      # A pull request that changes only documentation (a spec, an ADR, a README row) needs no build.
+      # Documentation is everything under docs/ and the Markdown files at the top level; any other file,
+      # one line of code or build script included, runs the whole build. Pushes to main always build.
+      - name: Documentation only?
+        id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # A failing diff ends the step (bash -e) and with it the job, instead of passing as "no changes".
+          # Without rename detection a moved file shows both of its paths.
+          files=$(git diff --name-only --no-renames "$BASE...$HEAD")
+          # grep exits 1 when every file is documentation; any other failure ends the job.
+          set +e
+          other=$(printf '%s\n' "$files" | grep -Ev '^docs/|^[^/]+\.md$')
+          rc=$?
+          set -e
+          [ "$rc" -le 1 ] || exit "$rc"
+          if [ -n "$files" ] && [ -z "$other" ]; then
+            echo "Only documentation changed, so the build is skipped:"
+            echo "$files"
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not documentation only, so the build runs:"
+            echo "$other"
+          fi
       - uses: actions/setup-java@v5
+        if: steps.changes.outputs.docs_only != 'true'
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
       # The protocol comes from Peter's Nexus in the LAN, without credentials (server ADR 0020).
       - run: ./gradlew build
+        if: steps.changes.outputs.docs_only != 'true'
