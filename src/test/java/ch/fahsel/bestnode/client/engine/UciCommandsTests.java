@@ -105,6 +105,9 @@ class UciCommandsTests {
 				"3k4/8/8/8/7q/8/8/R1K1R3 w KQ - 0 1", "3k4/8/8/8/7q/8/8/R1K1R3 w EA - 0 1",
 				"rk2r3/8/8/8/8/8/8/RK1R3R b Kkq - 3 20", "rk2r3/8/8/8/8/8/8/RK1R3R b Hea - 3 20",
 				"r3k1r1/8/8/8/8/8/8/R3K2R w Bq - 0 1", "r3k1r1/8/8/8/8/8/8/R3K2R w Ba - 0 1",
+				"4k3/8/8/8/8/8/8/RR2K3 w Q - 0 1", "4k3/8/8/8/8/8/8/RR2K3 w A - 0 1",
+				// no rook on that side: the right stays as it came
+				"4k3/8/8/8/8/8/8/4K2R w KQ - 0 1", "4k3/8/8/8/8/8/8/4K2R w HQ - 0 1",
 				"4k3/8/8/8/8/8/8/4K3 w - - 0 1", "4k3/8/8/8/8/8/8/4K3 w - - 0 1");
 		sent.forEach((xFen, shredder) -> assertThat(UciCommands.position(new Fen(xFen, true), List.of()))
 			.as(xFen)
