@@ -116,6 +116,26 @@ class SettingsFileTests {
 	}
 
 	@Test
+	void atStartupBeforeTheCoresAreReadAutomaticBusyCountsHalfTheThreadsAsCores() {
+		// 4 cores with 8 threads, cores not read yet: automatic busy 2, so 2 x 4 threads fit the 8 threads
+		var four = new EngineProperties.Engine("sf", "/usr/games/stockfish", List.of(), null, Map.of("Threads", "4"), true);
+		var settings = new Settings(new SettingsProperties(folder.resolve("client.yaml")),
+				new EngineProperties(List.of(four), UCI), LimitsProperties.automatic(), new ServersProperties(List.of()),
+				machine, () -> new Hardware(null, 8, 16_000));
+
+		assertThat(settings.current().engines()).containsExactly(four);
+	}
+
+	@Test
+	void anEngineWithParallelGamesOutOfRangeStopsTheStartNamingTheProperty() throws IOException {
+		Path file = folder.resolve("bad.yaml");
+		Files.writeString(file, "bestnode:\n  engines:\n    - name: sf\n      command: /usr/games/stockfish\n      parallel: 0\n");
+
+		assertThatThrownBy(() -> binder(file).bindOrCreate("bestnode", EngineProperties.class))
+			.hasStackTraceContaining("bestnode.engines[0].parallel must be 1 to 64 or empty: 0");
+	}
+
+	@Test
 	void theFileIsTheUsersOnly() throws IOException {
 		Settings settings = settings();
 		settings.update(current -> current.withLimits(new LimitsProperties(null, 2, 1))).block();

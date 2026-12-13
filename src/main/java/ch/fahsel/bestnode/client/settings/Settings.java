@@ -49,7 +49,7 @@ public class Settings implements EngineCatalog, MachineLimits {
 		this.machine = machine;
 		this.hardware = hardware;
 		ClientSettings initial = new ClientSettings(engines.engines(), limits, servers.servers());
-		checkBudget(initial);
+		checkAtStartup(initial, hardware.hardware());
 		this.current = new AtomicReference<>(initial);
 		changes.tryEmitNext(initial);
 	}
@@ -76,6 +76,19 @@ public class Settings implements EngineCatalog, MachineLimits {
 	/** The machine's cores, threads and memory (F20). */
 	public Hardware hardware() {
 		return hardware.hardware();
+	}
+
+	/**
+	 * The check at startup, before the physical cores are read: an automatic {@code busy} is then computed from half
+	 * the logical CPUs as cores, as on a machine with two threads per core, so that a configuration the read cores
+	 * allow is never refused. The web UI checks every save against the cores as read.
+	 */
+	private static void checkAtStartup(ClientSettings settings, Hardware known) {
+		Hardware assumed = known.physicalCores() != null ? known
+				: new Hardware(Math.max(1, known.logicalCpus() / 2), known.logicalCpus(), known.memoryMb());
+		Budget.problem(settings, assumed).ifPresent(problem -> {
+			throw new IllegalArgumentException(problem);
+		});
 	}
 
 	private void checkBudget(ClientSettings settings) {

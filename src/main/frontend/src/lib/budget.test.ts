@@ -48,7 +48,8 @@ describe('the budget of search threads and hash (F20)', () => {
   it('says when the cores are unknown', () => {
     const unknown: MachineView = { ...ryzen, physicalCores: null };
     expect(machineText(unknown)).toBe('32 threads (cores unknown)');
-    expect(budgetLine([], unknown)).toContain('of 32 threads (cores unknown)');
+    expect(budgetLine([engine('sf', 1, { Threads: '1', Hash: '16' })], unknown)).toContain('of 32 threads (cores unknown)');
+    expect(budgetLine([], unknown)).toBe('No enabled engine. This machine: 32 threads (cores unknown).');
   });
 
   it('warns exactly when hash passes 75 % of the memory', () => {
@@ -79,11 +80,14 @@ describe('the budget of search threads and hash (F20)', () => {
     expect(budgetWarnings([read], ryzen)).toEqual([]);
     expect(budgetNotes([read])).toEqual(["sf uses the engine's default Threads 1.", "sf uses the engine's default Hash 16."]);
     expect(budget([{ ...read, defaultThreads: 4 }], 8).threads).toBe(8);
+    // read, but without a Threads option (many single-threaded engines): no warning
+    expect(budgetWarnings([{ ...read, idName: 'Simple 1.0', defaultThreads: null }], ryzen)).toEqual([]);
   });
 
   it('has the heat notice in Peter’s words', () => {
-    expect(HEAT_NOTICE).toMatch(/^Parallel games keep many cores busy for hours\./);
-    expect(HEAT_NOTICE).toContain('BestNode does not watch temperatures.');
+    expect(HEAT_NOTICE).toBe(
+      'Parallel games keep many cores busy for hours. This produces a lot of heat. You are responsible for cooling that can carry this load continuously; BestNode does not watch temperatures.',
+    );
   });
 
   it('checks the games at once and names them', () => {

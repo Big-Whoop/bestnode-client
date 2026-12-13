@@ -68,6 +68,9 @@ export function machineText(machine: MachineView): string {
 /** The budget line under the engines and in the engine form. */
 export function budgetLine(engines: EngineView[], machine: MachineView): string {
   const { busy } = machine;
+  if (!engines.some((engine) => engine.enabled)) {
+    return `No enabled engine. This machine: ${machineText(machine)}.`;
+  }
   const b = budget(engines, busy);
   const threads =
     b.threads === busy * b.largestThreads
@@ -100,7 +103,11 @@ export function budgetWarnings(engines: EngineView[], machine: MachineView): str
         `${engine.name} may play ${engine.parallel} games at once, but the client lets only ${machine.busy} ${machine.busy === 1 ? 'engine search' : 'engines search'} at once (Limits).`,
       );
     }
-    const unknown = (['Threads', 'Hash'] as const).filter((option) => effectiveValue(engine, option) === null);
+    // an engine that was read and has no such option needs no warning: it counts the usual default
+    const unknown =
+      engine.idName === null
+        ? (['Threads', 'Hash'] as const).filter((option) => effectiveValue(engine, option) === null)
+        : [];
     if (unknown.length > 0) {
       warnings.push(
         `${engine.name} sets no ${unknown.join(' or ')}: it plays with the engine's default, counted here as ${unknown
