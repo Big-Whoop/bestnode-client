@@ -86,6 +86,39 @@ class GamesTests {
 	}
 
 	@Test
+	void describesItsParallelGamesAndTheThreadsAndHashItPlaysWith() {
+		EngineProperties.Engine fake = FakeEngines.engine("fake", Map.of("Hash", "32"));
+		Games games = games(new EngineProperties.Engine(fake.name(), fake.command(), fake.arguments(), null,
+				fake.options(), true, 6));
+
+		EngineDescription description = games.describe("fake").block(WAIT);
+
+		assertThat(description.parallel()).isEqualTo(6);
+		assertThat(description.hashMb()).as("configured").isEqualTo(32);
+		assertThat(description.threads()).as("the engine's default").isEqualTo(1);
+		assertThat(games(fake).describe("fake").block(WAIT).parallel()).isNull();
+	}
+
+	@Test
+	void playsSixGamesOfOneEngineInSixProcessesAndRefusesASeventh() {
+		Path pids = directory.resolve("pids");
+		EngineProperties.Engine fake = FakeEngines.engine("fake", "--pid-file", pids.toString());
+		play(new Limits(8, 8), new EngineProperties.Engine(fake.name(), fake.command(), fake.arguments(), null,
+				fake.options(), true, 6));
+
+		for (int i = 0; i < 6; i++) {
+			server.tryEmitNext(new Assign(new UUID(0, 100 + i), Color.WHITE, "fake", Notation.START_FEN,
+					new TimeControl(60_000, 0), "x"));
+			next(Ready.class);
+		}
+		server.tryEmitNext(new Assign(new UUID(0, 200), Color.WHITE, "fake", Notation.START_FEN,
+				new TimeControl(60_000, 0), "x"));
+
+		assertThat(next(End.class).reason()).isEqualTo("over the engine's parallel games: 6");
+		assertThat(FakeEngines.pids(pids)).hasSize(6).doesNotHaveDuplicates();
+	}
+
+	@Test
 	void playsAnAssignedSeatWithTypedCommandsAndQuitsAfterTheEnd() {
 		Path log = directory.resolve("received");
 		Path pids = directory.resolve("pids");

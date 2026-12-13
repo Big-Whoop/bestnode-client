@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { BudgetNotes } from '@/components/BudgetNotes';
 import { EngineDialog } from '@/components/EngineDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -6,6 +7,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
+import { parallelText } from '@/lib/budget';
 import type { EngineView, Settings } from '@/lib/types';
 
 export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved: (settings: Settings) => void }) {
@@ -40,6 +42,9 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
                     {engine.name}
                     {engine.idName && <span className="text-muted-foreground font-normal"> · {engine.idName}</span>}
                   </div>
+                  <div className="text-muted-foreground text-xs" title="Games this engine may play at the same time; each game is its own process">
+                    {parallelText(engine.parallel)}
+                  </div>
                   {engine.capabilities && engine.capabilities.length > 0 && (
                     <div className="text-muted-foreground text-xs" title="What a tournament may ask of this engine">
                       {engine.capabilities.join(' · ')}
@@ -71,10 +76,12 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
             ))}
           </ul>
         )}
+        <BudgetNotes engines={settings.engines} settings={settings} />
       </CardContent>
       {editing !== null && (
         <EngineDialog
           engine={editing === 'new' ? null : editing}
+          settings={settings}
           onSaved={onSaved}
           onClose={() => setEditing(null)}
         />
@@ -104,3 +111,4 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
     </Card>
   );
 }
+

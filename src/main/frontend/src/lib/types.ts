@@ -11,6 +11,13 @@ export interface EngineView {
   idAuthor: string | null;
   /** What a tournament may ask of it: `MultiPV 500`, `Ponder`, `Chess960`; empty until the engine was read. */
   capabilities?: string[];
+  /** Games at once (F20); null for no cap of its own. */
+  parallel: number | null;
+  /** The games it plays now. */
+  games: number;
+  /** The engine's own defaults of `Threads` and `Hash` (MB), once it was read; null otherwise. */
+  defaultThreads?: number | null;
+  defaultHashMb?: number | null;
 }
 
 export interface ServerView {
@@ -21,8 +28,18 @@ export interface ServerView {
   connectTimeout: string;
 }
 
+/** The limits as set; null means automatic (F20). */
 export interface Limits {
   announced: number | null;
+  loaded: number | null;
+  busy: number | null;
+}
+
+/** The machine (F20) and the limits that apply on it, automatic ones resolved. */
+export interface MachineView {
+  physicalCores: number | null;
+  logicalCpus: number;
+  memoryMb: number;
   loaded: number;
   busy: number;
 }
@@ -33,6 +50,7 @@ export interface Settings {
   limits: Limits;
   servers: ServerView[];
   ui: { port: number; address: string; loopback: boolean };
+  machine: MachineView;
 }
 
 export type OptionType = 'check' | 'spin' | 'combo' | 'button' | 'string';

@@ -99,7 +99,7 @@ export function App() {
         ) : page === 'general' ? (
           <GeneralPage settings={settings} onSaved={replaceSettings} />
         ) : (
-          <StatusPage live={live} />
+          <StatusPage live={live} settings={settings} />
         )}
       </main>
     </div>

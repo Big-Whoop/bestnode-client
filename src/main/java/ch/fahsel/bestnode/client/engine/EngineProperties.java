@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
@@ -21,6 +22,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties("bestnode")
 public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue Uci uci) {
+
+	/** The most games one engine may play at once (F20), as the server allows by default. */
+	public static final int MAX_PARALLEL = 64;
 
 	public EngineProperties {
 		engines = checked(engines);
@@ -41,6 +45,10 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 			}
 			if (engine.command() == null || engine.command().isBlank()) {
 				throw new IllegalArgumentException("bestnode.engines[" + i + "].command must not be blank");
+			}
+			if (engine.parallel() != null && (engine.parallel() < 1 || engine.parallel() > MAX_PARALLEL)) {
+				throw new IllegalArgumentException("bestnode.engines[" + i + "].parallel must be 1 to " + MAX_PARALLEL
+						+ " or empty: " + engine.parallel());
 			}
 			if (!names.add(engine.name())) {
 				throw new IllegalArgumentException(
@@ -65,22 +73,41 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	 * @param options the UCI options to set, by name; a name with spaces or underscores is written in brackets,
 	 *        {@code "[Skill Level]": 10}
 	 * @param enabled whether it plays; a disabled engine is neither announced nor started for a game (F10)
+	 * @param parallel how many games it may play at once, 1 to 64; {@code null} for no cap of its own (F20)
 	 */
 	public record Engine(String name, String command, @DefaultValue List<String> arguments, Path workingDirectory,
-			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled) {
+			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled, Integer parallel) {
 
+		@ConstructorBinding
 		public Engine {
 			arguments = List.copyOf(arguments);
 			// in the order they were written, so that setoption goes out in that order
 			options = Collections.unmodifiableMap(new LinkedHashMap<>(options));
 		}
 
+		/** An engine without a cap of its own on parallel games. */
+		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
+				Map<String, String> options, boolean enabled) {
+			this(name, command, arguments, workingDirectory, options, enabled, null);
+		}
+
 		public Engine withEnabled(boolean changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, changed);
+			return new Engine(name, command, arguments, workingDirectory, options, changed, parallel);
 		}
 
 		public Engine withOptions(Map<String, String> changed) {
-			return new Engine(name, command, arguments, workingDirectory, changed, enabled);
+			return new Engine(name, command, arguments, workingDirectory, changed, enabled, parallel);
+		}
+
+		/**
+		 * The value of a UCI option as configured, found by its name in any case ({@code Threads}, {@code Hash}).
+		 */
+		public Optional<String> option(String optionName) {
+			return options.entrySet()
+				.stream()
+				.filter(entry -> entry.getKey().equalsIgnoreCase(optionName))
+				.map(Map.Entry::getValue)
+				.findFirst();
 		}
 	}
 
