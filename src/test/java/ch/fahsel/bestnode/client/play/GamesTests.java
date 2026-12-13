@@ -216,10 +216,27 @@ class GamesTests {
 		next(BestMove.class);
 
 		List<Info> infos = all.stream().filter(Info.class::isInstance).map(Info.class::cast).toList();
-		assertThat(infos).hasSizeBetween(5, 12).allSatisfy(info -> {
-			assertThat(info.ply()).isEqualTo(2);
-			assertThat(info.pv()).containsExactly("e2e4", "e7e5");
-		});
+		assertThat(infos).hasSizeBetween(5, 12).allSatisfy(info -> assertThat(info.ply()).isEqualTo(2));
+		// the newest line held back when the search ends is still sent: the fake engine's last before bestmove
+		assertThat(infos.getLast().pv()).isEmpty();
+		assertThat(infos.subList(0, infos.size() - 1))
+			.allSatisfy(info -> assertThat(info.pv()).containsExactly("e2e4", "e7e5"));
+	}
+
+	@Test
+	void sendsTheNewestInfoOfASearchShorterThanTheIntervalBeforeItsBestMove() {
+		play(FakeEngines.engine("fake", "--infos", "3"));
+
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of("e2e4", "e7e5"), 60_000, 60_000, 0, 0));
+		Info info = next(Info.class);
+		next(BestMove.class);
+
+		// the fake engine's last line before bestmove, whose pv "x" is dropped
+		assertThat(info.ply()).isEqualTo(2);
+		assertThat(info.depth()).isEqualTo(1);
+		assertThat(info.pv()).isEmpty();
 	}
 
 	@Test

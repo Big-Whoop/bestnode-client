@@ -358,14 +358,16 @@ public class Games {
 				.onErrorResume(TimeoutException.class, timeout -> halted.get()
 						? Mono.just(end(assign, engine.name() + " did not answer bestmove after stop"))
 						: Mono.error(timeout));
+			// The output ends with the search, before the throttle: the throttle then still sends the newest line it
+			// holds, often the deepest, and a search shorter than the info interval is not left without analysis.
 			Flux<SeatMessage> infos = before.onErrorComplete()
 				.thenMany(engine.lines())
+				.takeUntilOther(answer.onErrorComplete())
 				.filter(line -> line.startsWith("info "))
 				.mapNotNull(line -> InfoParser.parse(line, assign.gameId(), assign.color(), moves.size()).orElse(null))
 				.transform(lines -> throttled(lines, assign))
 				.filter(info -> !halted.get())
-				.cast(SeatMessage.class)
-				.takeUntilOther(answer.onErrorComplete());
+				.cast(SeatMessage.class);
 			// A stopped search still ends with its bestmove, which is dropped.
 			Mono<SeatMessage> halt = stops.next().doOnNext(stop -> {
 				halted.set(true);
@@ -376,7 +378,10 @@ public class Games {
 			// After ponderhit the engine may answer at once, so its newest analysis while pondering counts as the
 			// analysis of this search.
 			Flux<SeatMessage> carried = hit ? Flux.fromIterable(seating.takePonderInfos()) : Flux.empty();
-			return Flux.concat(carried, Flux.merge(best, infos, halt)).concatWith(Flux.defer(() -> {
+			// The search is subscribed first; its bestmove is sent after its last info, which the server counts only
+			// before the move.
+			Mono<SeatMessage> searching = answer.onErrorComplete().then(Mono.empty());
+			return Flux.concat(carried, Flux.merge(searching, infos, halt), best).concatWith(Flux.defer(() -> {
 				Engine.BestMove move = played.get();
 				return move == null || move.ponder() == null ? Flux.empty() : ponder(seating, go, moves, move, next);
 			}));
