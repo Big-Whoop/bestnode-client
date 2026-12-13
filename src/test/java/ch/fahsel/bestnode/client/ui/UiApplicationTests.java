@@ -115,6 +115,30 @@ class UiApplicationTests {
 	}
 
 	@Test
+	void refusesParallelGamesOutOfRangeAndMoreSearchThreadsThanTheMachineHas() {
+		int threads = Runtime.getRuntime().availableProcessors();
+		var fake = FakeEngines.engine("wide");
+		String engine = "{\"name\": \"wide\", \"command\": \"" + json(fake.command()) + "\", \"parallel\": %s}";
+		change("POST", "/api/engines", engine.formatted("65")).expectStatus().isBadRequest().expectBody()
+			.jsonPath("$.error").value(error -> assertThat((String) error).contains("parallel must be 1 to 64"));
+		change("POST", "/api/engines", engine.formatted("2")).expectStatus().isCreated().expectBody()
+			.jsonPath("$.engines[1].parallel").isEqualTo(2)
+			.jsonPath("$.machine.logicalCpus").isEqualTo(threads);
+		assertThat(settings.current().engine("wide").orElseThrow().parallel()).isEqualTo(2);
+
+		// every engine with 1 thread, but more busy engines than the machine has threads
+		String tooMany = "{\"loaded\": " + (threads + 1) + ", \"busy\": " + (threads + 1) + "}";
+		change("PUT", "/api/limits", tooMany).expectStatus().isBadRequest().expectBody()
+			.jsonPath("$.error").value(error -> assertThat((String) error)
+				.contains("search threads, but this machine has " + threads + " threads"));
+		change("PUT", "/api/limits", "{\"loaded\": null, \"busy\": null}").expectStatus().isOk().expectBody()
+			.jsonPath("$.limits.busy").doesNotExist()
+			.jsonPath("$.machine.busy").isNumber();
+		change("DELETE", "/api/engines/wide", null).expectStatus().isOk();
+		change("PUT", "/api/limits", "{\"loaded\": 2, \"busy\": 1}").expectStatus().isOk();
+	}
+
+	@Test
 	void addsReadsAndConfiguresAnEngine() {
 		var fake = FakeEngines.engine("second");
 		String body = "{\"name\": \"second\", \"command\": \"" + json(fake.command()) + "\", \"arguments\": ["

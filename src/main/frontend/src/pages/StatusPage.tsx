@@ -1,9 +1,11 @@
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { clock, describe, reconnecting, timeControl } from '@/lib/connection';
+import { gameEngineText } from '@/lib/budget';
 import type { Live } from '@/lib/live';
+import type { Settings } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
-export function StatusPage({ live }: { live: Live }) {
+export function StatusPage({ live, settings }: { live: Live; settings: Settings }) {
   const { connection, games, load, log } = live;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
@@ -85,7 +87,9 @@ export function StatusPage({ live }: { live: Live }) {
               <tbody className="divide-y divide-border">
                 {games.map((game) => (
                   <tr key={`${game.gameId}/${game.color}`}>
-                    <td className="px-3 py-1.5 font-medium">{game.engine}</td>
+                    <td className="px-3 py-1.5 font-medium">
+                      {gameEngineText(game, games, settings.engines, settings.machine.busy)}
+                    </td>
                     <td className="px-3 py-1.5">{game.color === 'white' ? 'White' : 'Black'}</td>
                     <td className="px-3 py-1.5">{game.opponent ?? '–'}</td>
                     <td className="px-3 py-1.5">

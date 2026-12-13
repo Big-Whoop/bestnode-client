@@ -2,7 +2,6 @@ package ch.fahsel.bestnode.client.link;
 
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.play.Games;
-import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.protocol.Assign;
@@ -105,15 +104,16 @@ public class ServerLink {
 
 	private Mono<Void> connect(ServersProperties.Server server, List<EngineDescription> descriptions, Table table,
 			Consumer<Event> events) {
-		LimitsProperties limits = settings.current().limits();
-		LOG.info("Connecting to {} with {} engines ({}), {} loaded and {} busy at most", server.url(), descriptions.size(),
+		Limits limits = settings.limits();
+		LOG.info("Connecting to {} with {} engines ({}), {} loaded and {} busy at most, {} cores", server.url(),
+				descriptions.size(),
 				descriptions.stream().map(description -> description.name() + " (" + description.idName() + ")")
 					.collect(Collectors.joining(", ")),
-				limits.loaded(), limits.busy());
+				limits.loaded(), limits.busy(), limits.cores());
 		var http = HttpClient.create()
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
 		return new ReactorNettyWebSocketClient(http).execute(server.url(),
-				session -> session(session, server, descriptions, limits.limits(), table, events));
+				session -> session(session, server, descriptions, limits, table, events));
 	}
 
 	private Mono<Void> session(WebSocketSession session, ServersProperties.Server server,

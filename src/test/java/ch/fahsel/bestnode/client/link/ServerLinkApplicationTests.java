@@ -17,7 +17,6 @@ import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hello;
-import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Notation;
 import ch.fahsel.bestnode.protocol.Ping;
 import ch.fahsel.bestnode.protocol.Pong;
@@ -99,7 +98,11 @@ class ServerLinkApplicationTests {
 		Engines engines = SERVER.next(Engines.class, WAIT);
 		assertThat(engines.engines()).extracting(EngineDescription::name).containsExactly("fake", "second");
 		assertThat(engines.engines().getFirst().idName()).startsWith("FakeEngine ");
-		assertThat(engines.limits()).isEqualTo(new Limits(2, 1));
+		assertThat(engines.limits().loaded()).isEqualTo(2);
+		assertThat(engines.limits().busy()).isEqualTo(1);
+		// the machine's cores (F20): physical where /proc/cpuinfo has them, else the logical CPUs
+		assertThat(engines.limits().cores()).isPositive();
+		assertThat(engines.engines().getFirst().threads()).as("the fake engine's default Threads").isEqualTo(1);
 		assertThat(engines.engines()).allSatisfy(engine -> assertThat(engine.autoJoin()).isNull());
 
 		// F21: changed auto-join criteria reach the server at once, without a reconnect

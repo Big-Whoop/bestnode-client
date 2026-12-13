@@ -41,6 +41,8 @@ export interface EngineBody {
   arguments: string[];
   workingDirectory: string | null;
   enabled?: boolean;
+  /** Games at once (F20); null for no cap of its own. */
+  parallel: number | null;
 }
 
 export interface ServerBody {
@@ -72,7 +74,7 @@ export const api = {
   connect: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/connect`, {}),
   authorize: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/authorize`, {}),
   disconnect: (when: 'now' | 'after-games') => call<void>('POST', '/api/disconnect', { when }),
-  changeLimits: (loaded: number, busy: number) => call<Settings>('PUT', '/api/limits', { loaded, busy }),
+  changeLimits: (loaded: number | null, busy: number | null) => call<Settings>('PUT', '/api/limits', { loaded, busy }),
   files: (path: string | null, executables: boolean) =>
     call<FilesView>(
       'GET',

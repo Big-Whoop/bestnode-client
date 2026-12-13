@@ -90,6 +90,10 @@ bestnode:
   engines:
     - name: stockfish
       command: /usr/bin/stockfish
+      parallel: 6             # games at once, each its own process; empty: no cap of its own (F20)
+      options:
+        Threads: 1
+        Hash: 256
       options:
         Hash: 64
         Threads: 1
@@ -130,14 +134,25 @@ bestnode:
       # token: ...            # when the server's configuration has one for this client
   limits:
     announced:                # the first n engines are offered to the server; empty: all
-    loaded: 2                 # engine processes running at once
-    busy: 1                   # engines searching or pondering at once
+    loaded:                   # engine processes running at once; empty: busy + 1
+    busy:                     # engines searching or pondering at once; empty: physical cores / 2, 1 to 4
 ```
 
 Run **one client per machine** with all its engines: the limits are what keep the engines of one machine from
-sharing its CPU and memory during a game, and the server cannot see that two clients share a machine. With
-the defaults the client plays one game at a time; two of its engines may meet, but only without pondering
-(with pondering both would search at once). The server schedules within the limits and only enters a second
+sharing its CPU and memory during a game, and the server cannot see that two clients share a machine. Empty
+limits are automatic: on a machine with 2 cores the client plays one game at a time (1 busy, 2 loaded), with
+16 cores up to 4 (4 busy, 5 loaded); a value you set stays. Two of its engines may meet, but with pondering both
+count as searching.
+
+**Parallel games (F20).** An engine with `parallel` plays up to that many games at once, each in its own process
+with the configured options, so 6 games with `Threads: 1` and `Hash: 256` use up to 6 search threads and 1.5 GB of
+hash (twice the threads with pondering). The tournament's "games per engine" and `busy` cap it as well. The client
+refuses settings whose search threads exceed the machine's hardware threads; the engines page shows the budget
+and warns about hash above 75 % of the memory and `parallel` above `busy`.
+
+> **Heat.** Parallel games keep many cores busy for hours. This produces a lot of heat. You are responsible for
+> cooling that can carry this load continuously; BestNode does not watch temperatures.
+ The server schedules within the limits and only enters a second
 engine of a client in a tournament when the two can ever meet; the client answers an assignment beyond its
 limits with `end`.
 

@@ -3,20 +3,22 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ErrorText, Field, Input } from '@/components/ui/field';
 import { api } from '@/lib/api';
-import { limitsProblem } from '@/lib/limits';
+import { HEAT_NOTICE, machineText, memoryText } from '@/lib/budget';
+import { limitsProblem, limitValue } from '@/lib/limits';
 import type { Settings } from '@/lib/types';
 
 export function GeneralPage({ settings, onSaved }: { settings: Settings; onSaved: (settings: Settings) => void }) {
-  const [loaded, setLoaded] = useState(String(settings.limits.loaded));
-  const [busy, setBusy] = useState(String(settings.limits.busy));
+  const [loaded, setLoaded] = useState(String(settings.limits.loaded ?? ''));
+  const [busy, setBusy] = useState(String(settings.limits.busy ?? ''));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   useEffect(() => {
-    setLoaded(String(settings.limits.loaded));
-    setBusy(String(settings.limits.busy));
+    setLoaded(String(settings.limits.loaded ?? ''));
+    setBusy(String(settings.limits.busy ?? ''));
   }, [settings.limits.loaded, settings.limits.busy]);
-  const problem = limitsProblem(Number(loaded), Number(busy));
-  const changed = Number(loaded) !== settings.limits.loaded || Number(busy) !== settings.limits.busy;
+  const problem = limitsProblem(limitValue(loaded), limitValue(busy));
+  const changed = limitValue(loaded) !== settings.limits.loaded || limitValue(busy) !== settings.limits.busy;
+  const { machine } = settings;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
       <Card>
@@ -29,7 +31,7 @@ export function GeneralPage({ settings, onSaved }: { settings: Settings; onSaved
             onSubmit={(event) => {
               event.preventDefault();
               api
-                .changeLimits(Number(loaded), Number(busy))
+                .changeLimits(limitValue(loaded), limitValue(busy))
                 .then((next) => {
                   onSaved(next);
                   setError(null);
@@ -38,15 +40,34 @@ export function GeneralPage({ settings, onSaved }: { settings: Settings; onSaved
                 .catch((e: Error) => setError(e.message));
             }}
           >
-            <Field label="Loaded engines" hint="How many engine processes may run on this machine at the same time.">
-              <Input type="number" min={1} value={loaded} onChange={(event) => (setLoaded(event.target.value), setSaved(false))} />
+            <p className="text-sm">This machine: {machineText(machine)}{machine.memoryMb > 0 && `, ${memoryText(machine.memoryMb)} memory`}.</p>
+            <Field
+              label="Loaded engines"
+              hint="How many engine processes may run on this machine at the same time; every game process counts. Empty: one more than busy."
+            >
+              <Input
+                type="number"
+                min={1}
+                value={loaded}
+                placeholder={`auto: ${machine.loaded}`}
+                onChange={(event) => (setLoaded(event.target.value), setSaved(false))}
+              />
             </Field>
             <Field
               label="Busy engines"
-              hint="How many engines may search or ponder at the same time, at most as many as loaded. With 2 loaded and 1 busy the client plays one game at a time; two of its own engines may meet, without pondering."
+              hint="How many engines may search or ponder at the same time, at most as many as loaded; an engine never plays more games at once than this. Empty: half the physical cores, 1 to 4."
             >
-              <Input type="number" min={1} value={busy} onChange={(event) => (setBusy(event.target.value), setSaved(false))} />
+              <Input
+                type="number"
+                min={1}
+                value={busy}
+                placeholder={`auto: ${machine.busy}`}
+                onChange={(event) => (setBusy(event.target.value), setSaved(false))}
+              />
             </Field>
+            <p className="text-warning text-sm" role="note">
+              {HEAT_NOTICE}
+            </p>
             <ErrorText error={problem ?? error} />
             <div className="flex items-center gap-3">
               <Button type="submit" disabled={problem !== null || !changed}>

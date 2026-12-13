@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { AutoJoinForm } from '@/components/AutoJoinForm';
+import { BudgetNotes } from '@/components/BudgetNotes';
 import { FilePicker } from '@/components/FilePicker';
 import { OptionsForm } from '@/components/OptionsForm';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input, Textarea } from '@/components/ui/field';
 import { api } from '@/lib/api';
+import { parallelProblem } from '@/lib/budget';
 import type { EngineView, OptionsView, Settings } from '@/lib/types';
 
 /**
@@ -14,10 +16,12 @@ import type { EngineView, OptionsView, Settings } from '@/lib/types';
  */
 export function EngineDialog({
   engine,
+  settings,
   onSaved,
   onClose,
 }: {
   engine: EngineView | null;
+  settings: Settings;
   onSaved: (settings: Settings) => void;
   onClose: () => void;
 }) {
@@ -26,6 +30,7 @@ export function EngineDialog({
   const [command, setCommand] = useState(engine?.command ?? '');
   const [args, setArgs] = useState((engine?.arguments ?? []).join('\n'));
   const [directory, setDirectory] = useState(engine?.workingDirectory ?? '');
+  const [parallel, setParallel] = useState(engine?.parallel == null ? '' : String(engine.parallel));
   const [picking, setPicking] = useState<'command' | 'directory' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [options, setOptions] = useState<OptionsView | null>(null);
@@ -42,7 +47,16 @@ export function EngineDialog({
     name !== saved.name ||
     command !== saved.command ||
     args !== saved.arguments.join('\n') ||
-    (directory || null) !== saved.workingDirectory;
+    (directory || null) !== saved.workingDirectory ||
+    (parallel.trim() === '' ? null : Number(parallel)) !== saved.parallel;
+  const parallelError = parallelProblem(parallel);
+  // the budget as it would be with this form saved
+  const edited: EngineView = {
+    ...(saved ?? { name: '', enabled: true, command: '', arguments: [], workingDirectory: null, options: {}, idName: null, idAuthor: null, games: 0 }),
+    name: name.trim(),
+    parallel: parallelError || parallel.trim() === '' ? null : Number(parallel),
+  };
+  const budgetEngines = [...settings.engines.filter((other) => other.name !== saved?.name), edited];
 
   const saveExecutable = () => {
     const body = {
@@ -50,6 +64,7 @@ export function EngineDialog({
       command: command.trim(),
       arguments: args.split('\n').map((line) => line.trim()).filter((line) => line !== ''),
       workingDirectory: directory.trim() === '' ? null : directory.trim(),
+      parallel: parallel.trim() === '' ? null : Number(parallel),
     };
     const request = saved === null ? api.addEngine(body) : api.changeEngine(saved.name, body);
     request
@@ -105,8 +120,22 @@ export function EngineDialog({
               </Button>
             </div>
           </Field>
+          <Field
+            label="Games at once"
+            hint="How many games this engine may play at the same time, 1 to 64; each game runs in its own process with the options below. Empty: no cap of its own, the tournament and the limits decide."
+          >
+            <Input type="number" min={1} max={64} value={parallel} onChange={(event) => setParallel(event.target.value)} placeholder="no own cap" />
+          </Field>
+          <ErrorText error={parallelError} />
+          <div className="-mx-3">
+            <BudgetNotes engines={budgetEngines} settings={settings} />
+          </div>
           <div className="flex items-center gap-3">
-            <Button type="button" disabled={!dirty || name.trim() === '' || command.trim() === ''} onClick={saveExecutable}>
+            <Button
+              type="button"
+              disabled={!dirty || name.trim() === '' || command.trim() === '' || parallelError !== null}
+              onClick={saveExecutable}
+            >
               {saved === null ? 'Save engine' : 'Save changes'}
             </Button>
             {saved !== null && !dirty && <span className="text-muted-foreground text-sm">Saved.</span>}

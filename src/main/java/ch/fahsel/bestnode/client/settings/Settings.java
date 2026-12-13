@@ -32,16 +32,24 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	private final LocalMachine machine;
 
+	private final HardwareSource hardware;
+
 	private final AtomicReference<ClientSettings> current;
 
 	private final Sinks.Many<ClientSettings> changes = Sinks.many().replay().latest();
 
+	/**
+	 * @throws IllegalArgumentException naming the property when the engines would search with more threads than the
+	 *         machine has (F20), so that the client does not start
+	 */
 	public Settings(SettingsProperties properties, EngineProperties engines, LimitsProperties limits,
-			ServersProperties servers, LocalMachine machine) {
+			ServersProperties servers, LocalMachine machine, HardwareSource hardware) {
 		this.file = properties.settingsFile().toAbsolutePath().normalize();
 		this.uci = engines.uci();
 		this.machine = machine;
+		this.hardware = hardware;
 		ClientSettings initial = new ClientSettings(engines.engines(), limits, servers.servers());
+		checkAtStartup(initial, hardware.hardware());
 		this.current = new AtomicReference<>(initial);
 		changes.tryEmitNext(initial);
 	}
@@ -62,7 +70,31 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	@Override
 	public Limits limits() {
-		return current().limits().limits();
+		return current().limits().limits(hardware.hardware().cores());
+	}
+
+	/** The machine's cores, threads and memory (F20). */
+	public Hardware hardware() {
+		return hardware.hardware();
+	}
+
+	/**
+	 * The check at startup, before the physical cores are read: an automatic {@code busy} is then computed from half
+	 * the logical CPUs as cores, as on a machine with two threads per core, so that a configuration the read cores
+	 * allow is never refused. The web UI checks every save against the cores as read.
+	 */
+	private static void checkAtStartup(ClientSettings settings, Hardware known) {
+		Hardware assumed = known.physicalCores() != null ? known
+				: new Hardware(Math.max(1, known.logicalCpus() / 2), known.logicalCpus(), known.memoryMb());
+		Budget.problem(settings, assumed).ifPresent(problem -> {
+			throw new IllegalArgumentException(problem);
+		});
+	}
+
+	private void checkBudget(ClientSettings settings) {
+		Budget.problem(settings, hardware.hardware()).ifPresent(problem -> {
+			throw new IllegalArgumentException(problem);
+		});
 	}
 
 	/** The current settings, then every change. */
@@ -83,6 +115,7 @@ public class Settings implements EngineCatalog, MachineLimits {
 			synchronized (this) {
 				before = current.get();
 				changed = change.apply(before);
+				checkBudget(changed);
 				current.set(changed);
 				changes.tryEmitNext(changed);
 			}
