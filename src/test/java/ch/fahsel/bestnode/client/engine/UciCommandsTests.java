@@ -82,7 +82,7 @@ class UciCommandsTests {
 		Fen arranged = new Fen(Fen.START.value(), true);
 		assertThat(arranged.isStart()).isFalse();
 		assertThat(UciCommands.position(arranged, List.of(new UciMove("e1h1"))))
-			.isEqualTo("position fen " + Fen.START.value() + " moves e1h1");
+			.isEqualTo("position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w HAha - 0 1 moves e1h1");
 		for (String castling : List.of("HAha", "Bb", "KQkq", "-", "Ah", "K")) {
 			String fen = "qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w " + castling + " - 0 1";
 			assertThat(new Fen(fen, true).value()).isEqualTo(fen);
@@ -94,6 +94,23 @@ class UciCommandsTests {
 			String fen = "qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w " + castling + " - 0 1";
 			assertThatThrownBy(() -> new Fen(fen, true)).as(castling).isInstanceOf(IllegalArgumentException.class);
 		}
+	}
+
+	@Test
+	void sendsChess960CastlingRightsAsRookFiles() {
+		// X-FEN in, Shredder-FEN out: the outermost rook on each side of the king; files stay files.
+		Map<String, String> sent = Map.of(
+				"qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w KQkq - 0 1",
+				"qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w HChc - 0 1",
+				"3k4/8/8/8/7q/8/8/R1K1R3 w KQ - 0 1", "3k4/8/8/8/7q/8/8/R1K1R3 w EA - 0 1",
+				"rk2r3/8/8/8/8/8/8/RK1R3R b Kkq - 3 20", "rk2r3/8/8/8/8/8/8/RK1R3R b Hea - 3 20",
+				"r3k1r1/8/8/8/8/8/8/R3K2R w Bq - 0 1", "r3k1r1/8/8/8/8/8/8/R3K2R w Ba - 0 1",
+				"4k3/8/8/8/8/8/8/4K3 w - - 0 1", "4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+		sent.forEach((xFen, shredder) -> assertThat(UciCommands.position(new Fen(xFen, true), List.of()))
+			.as(xFen)
+			.isEqualTo("position fen " + shredder));
+		String standard = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+		assertThat(UciCommands.position(new Fen(standard), List.of())).isEqualTo("position fen " + standard);
 	}
 
 	@Test

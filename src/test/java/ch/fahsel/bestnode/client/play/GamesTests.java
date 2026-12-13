@@ -385,8 +385,9 @@ class GamesTests {
 		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 1_000, 1_000));
 		next(BestMove.class);
 
+		// and with castling rights as rook files (Shredder-FEN), which pawnocchio 2.0.1 needs to stay in Chess960
 		assertThat(FakeEngines.received(log)).containsSubsequence("setoption name UCI_Chess960 value true", "isready",
-				"position fen " + Notation.START_FEN);
+				"position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w HAha - 0 1");
 		assertThat(FakeEngines.received(log)).noneMatch(line -> line.startsWith("position startpos"));
 		assertThat(FakeEngines.received(log)).doesNotContain("setoption name UCI_Chess960 value false");
 	}

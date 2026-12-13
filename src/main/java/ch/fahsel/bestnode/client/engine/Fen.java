@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
  * A position in Forsyth-Edwards Notation, checked for its syntax: six fields, eight ranks of eight squares,
  * one king per side, side to move, castling rights, en passant square and the two counters. Whether the
  * position is reachable is not checked. A Chess960 FEN (F14) may name castling rooks by their files (X-FEN and
- * Shredder-FEN) and is never sent as {@code startpos}.
+ * Shredder-FEN) and is never sent as {@code startpos}; engines get it as Shredder-FEN ({@link #shredder()}).
  *
  * @param value the FEN, its fields separated by one space
  * @param chess960 whether the position is played by the Chess960 rules
@@ -69,9 +69,58 @@ public record Fen(String value, boolean chess960) {
 		return equals(START);
 	}
 
+	/**
+	 * This position with castling rights named by the rooks' files (Shredder-FEN), as a Chess960 position is
+	 * sent to engines: {@code K} and {@code Q} become the file of the outermost rook on that side of the king on
+	 * its home rank, {@code k} and {@code q} likewise for black. Unambiguous, and some engines (pawnocchio 2.0.1)
+	 * forget {@code UCI_Chess960} when a FEN has {@code KQkq}. A standard position, or a right without such a
+	 * rook, stays as it is.
+	 */
+	public Fen shredder() {
+		if (!chess960) {
+			return this;
+		}
+		String[] fields = value.split(" ");
+		String[] ranks = fields[0].split("/");
+		String white = expand(ranks[7]);
+		String black = expand(ranks[0]);
+		StringBuilder castling = new StringBuilder();
+		for (char right : fields[2].toCharArray()) {
+			castling.append(switch (right) {
+				case 'K' -> rookFile(white, 'K', 'R', true, right);
+				case 'Q' -> rookFile(white, 'K', 'R', false, right);
+				case 'k' -> Character.toLowerCase(rookFile(black, 'k', 'r', true, right));
+				case 'q' -> Character.toLowerCase(rookFile(black, 'k', 'r', false, right));
+				default -> right;
+			});
+		}
+		fields[2] = castling.toString();
+		return new Fen(String.join(" ", fields), true);
+	}
+
 	@Override
 	public String toString() {
 		return value;
+	}
+
+	/** The rank as eight characters, a dot for an empty square. */
+	private static String expand(String rank) {
+		StringBuilder squares = new StringBuilder(8);
+		for (char c : rank.toCharArray()) {
+			squares.append(Character.isDigit(c) ? ".".repeat(c - '0') : String.valueOf(c));
+		}
+		return squares.toString();
+	}
+
+	/** The upper-case file of the outermost rook on one side of the king, or the right itself without one. */
+	private static char rookFile(String rank, char king, char rook, boolean kingside, char right) {
+		int kingFile = rank.indexOf(king);
+		if (kingFile < 0) {
+			return right;
+		}
+		int file = kingside ? rank.lastIndexOf(rook) : rank.indexOf(rook);
+		boolean onThatSide = kingside ? file > kingFile : file >= 0 && file < kingFile;
+		return onThatSide ? (char) ('A' + file) : right;
 	}
 
 	private static int squares(String rank) {
