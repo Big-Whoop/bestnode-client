@@ -23,7 +23,7 @@ import reactor.core.publisher.Mono;
 class EngineOptions {
 
 	/** Set by the client per game from the tournament (F04, protocol 0.4); not editable. */
-	static final Set<String> SET_BY_THE_TOURNAMENT = Set.of("multipv", "ponder", "uci_showwdl");
+	static final Set<String> SET_BY_THE_TOURNAMENT = Set.of("multipv", "ponder", "uci_showwdl", "uci_chess960");
 
 	private final Games games;
 

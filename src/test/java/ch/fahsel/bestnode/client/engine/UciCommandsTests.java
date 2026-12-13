@@ -78,6 +78,25 @@ class UciCommandsTests {
 	}
 
 	@Test
+	void sendsChess960PositionsAlwaysAsAFenWithTheirRookFiles() {
+		Fen arranged = new Fen(Fen.START.value(), true);
+		assertThat(arranged.isStart()).isFalse();
+		assertThat(UciCommands.position(arranged, List.of(new UciMove("e1h1"))))
+			.isEqualTo("position fen " + Fen.START.value() + " moves e1h1");
+		for (String castling : List.of("HAha", "Bb", "KQkq", "-", "Ah", "K")) {
+			String fen = "qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w " + castling + " - 0 1";
+			assertThat(new Fen(fen, true).value()).isEqualTo(fen);
+			if (!castling.equals("KQkq") && !castling.equals("-") && !castling.equals("K")) {
+				assertThatThrownBy(() -> new Fen(fen)).as(castling).isInstanceOf(IllegalArgumentException.class);
+			}
+		}
+		for (String castling : List.of("HAhaB", "aH", "Ii", "")) {
+			String fen = "qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w " + castling + " - 0 1";
+			assertThatThrownBy(() -> new Fen(fen, true)).as(castling).isInstanceOf(IllegalArgumentException.class);
+		}
+	}
+
+	@Test
 	void rejectsMovesNotInUciNotation() {
 		for (String wrong : List.of("e4", "Nf3", "e2e4 quit", "e7e8k", "i2i4", "e2e9", "0000", "(none)", "")) {
 			assertThatThrownBy(() -> new UciMove(wrong)).as(wrong).isInstanceOf(IllegalArgumentException.class);
