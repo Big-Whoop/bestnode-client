@@ -26,9 +26,9 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import org.springframework.core.io.Resource;
@@ -89,8 +89,8 @@ public final class LocalMachine implements AutoCloseable {
 
 	/**
 	 * Every file under a folder of the class path, read into memory, by its path below the folder ({@code
-	 * index.html}, {@code assets/index.js}). Read once, a running client keeps them even when its jar is replaced
-	 * by a new build.
+	 * index.html}, {@code assets/index.js}). Read once, a running client keeps them when a new build replaces its
+	 * jar (classes not loaded yet are lost then all the same: run the client from a copy of the jar).
 	 *
 	 * @param folder the folder, e.g. {@code static}
 	 */

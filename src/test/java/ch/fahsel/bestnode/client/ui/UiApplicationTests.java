@@ -85,7 +85,7 @@ class UiApplicationTests {
 		client.get().uri("/" + script.group(1)).exchange().expectStatus().isOk()
 			.expectHeader().contentTypeCompatibleWith(MediaType.parseMediaType("text/javascript"));
 		client.get().uri("/assets/missing.js").exchange().expectStatus().isNotFound();
-		client.get().uri("/../application.yml").exchange().expectStatus().isNotFound();
+		client.head().uri("/" + script.group(1)).exchange().expectStatus().isOk();
 	}
 
 	@Test

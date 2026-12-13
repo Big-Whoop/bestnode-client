@@ -130,7 +130,7 @@ public class UiServer implements SmartLifecycle {
 	}
 
 	private Mono<Void> serve(Path keyFile) {
-		// The UI's files are read once: a new build that replaces the jar of a running client leaves the UI working.
+		// The UI's files are read once, so a new build that replaces the jar of a running client leaves them served.
 		return machine.classPathFiles("static").flatMap(files -> {
 			if (!files.containsKey("index.html")) {
 				LOG.warn("The web UI's files are missing from this build (static/index.html); only its API answers");
