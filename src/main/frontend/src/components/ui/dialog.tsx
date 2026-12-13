@@ -19,7 +19,7 @@ export function Dialog({
     return () => window.removeEventListener('keydown', key);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-2 sm:p-6" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-scrim p-2 sm:p-6" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-label={title}

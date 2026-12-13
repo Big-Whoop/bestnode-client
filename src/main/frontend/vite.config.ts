@@ -11,5 +11,5 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   build: { outDir: process.env.BESTNODE_UI_OUT ?? 'dist', emptyOutDir: true },
   server: { proxy: { '/api': 'http://localhost:8357' } },
-  test: { include: ['src/**/*.test.ts'] },
+  test: { include: ['src/**/*.test.ts'], css: { include: [/index\.css/] } },
 });
