@@ -91,7 +91,8 @@ public class Games {
 	 * it. Fails with an {@link EngineException} when it cannot be started or rejects its options.
 	 */
 	public Mono<EngineDescription> describe(String engineName) {
-		return read(engineName, true).map(info -> Descriptions.of(engineName, info));
+		return read(engineName, true).map(info -> Descriptions.of(engineName, info,
+				catalog.engines().engine(engineName).orElse(null)));
 	}
 
 	/**
@@ -100,6 +101,11 @@ public class Games {
 	 */
 	public Mono<EngineInfo> inspect(String engineName) {
 		return read(engineName, false);
+	}
+
+	/** How many games the engine plays now (F20). */
+	public int games(String engineName) {
+		return machine.games(engineName);
 	}
 
 	/** How many engines are loaded and busy now, against the limits. */
@@ -169,7 +175,12 @@ public class Games {
 						if (!engineNames.get().contains(assign.engine())) {
 							return Flux.just(end(assign, "this client does not announce " + assign.engine()));
 						}
-						String over = machine.take(assign.gameId(), assign.color(), assign.pondering());
+						Integer parallel = catalog.engines()
+							.engine(assign.engine())
+							.map(EngineProperties.Engine::parallel)
+							.orElse(null);
+						String over = machine.take(assign.gameId(), assign.color(), assign.pondering(), assign.engine(),
+								parallel);
 						if (over != null) {
 							LOG.warn("Game {}: refusing {} for {}: {}", assign.gameId(), assign.color().name().toLowerCase(),
 									assign.engine(), over);

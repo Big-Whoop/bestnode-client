@@ -2,7 +2,7 @@ package ch.fahsel.bestnode.client.play;
 
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.Limits;
-import java.util.EnumSet;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -48,15 +48,23 @@ final class Machine {
 	}
 
 	/**
-	 * Takes a seat if it fits the limits.
+	 * Takes a seat if it fits the limits and the engine's own cap on parallel games (F20).
 	 *
+	 * @param engine the engine that plays the seat
+	 * @param parallel how many games the engine may play at once, {@code null} for no cap of its own
 	 * @return why it does not fit, or {@code null} when it was taken
 	 */
-	synchronized String take(UUID gameId, Color color, boolean ponder) {
+	synchronized String take(UUID gameId, Color color, boolean ponder, String engine, Integer parallel) {
 		Game before = games.get(gameId);
-		Set<Color> seats = before == null ? EnumSet.noneOf(Color.class) : EnumSet.copyOf(before.seats());
-		if (!seats.add(color)) {
+		Map<Color, String> seats = new EnumMap<>(Color.class);
+		if (before != null) {
+			seats.putAll(before.seats());
+		}
+		if (seats.putIfAbsent(color, engine) != null) {
 			return "the seat is already taken";
+		}
+		if (parallel != null && games(engine, gameId) >= parallel) {
+			return "over the engine's parallel games: " + parallel;
 		}
 		Limits limits = source.limits();
 		var after = new Game(seats, ponder);
@@ -76,8 +84,8 @@ final class Machine {
 		if (game == null) {
 			return;
 		}
-		Set<Color> seats = EnumSet.noneOf(Color.class);
-		seats.addAll(game.seats());
+		Map<Color, String> seats = new EnumMap<>(Color.class);
+		seats.putAll(game.seats());
 		seats.remove(color);
 		if (seats.isEmpty()) {
 			games.remove(gameId);
@@ -85,6 +93,18 @@ final class Machine {
 		else {
 			games.put(gameId, new Game(seats, game.ponder()));
 		}
+	}
+
+	/** The games the engine plays now, each counted once (F20). */
+	synchronized int games(String engine) {
+		return games(engine, null);
+	}
+
+	private int games(String engine, UUID except) {
+		return (int) games.entrySet()
+			.stream()
+			.filter(entry -> !entry.getKey().equals(except) && entry.getValue().seats().containsValue(engine))
+			.count();
 	}
 
 	synchronized int loaded() {
@@ -95,7 +115,8 @@ final class Machine {
 		return games.values().stream().mapToInt(Game::busy).sum();
 	}
 
-	private record Game(Set<Color> seats, boolean ponder) {
+	/** A game's seats on this machine, by colour, with the engine that plays each. */
+	private record Game(Map<Color, String> seats, boolean ponder) {
 
 		int loaded() {
 			return seats.size();

@@ -36,8 +36,13 @@ final class SettingsYaml {
 		if (settings.limits().announced() != null) {
 			limits.put("announced", settings.limits().announced());
 		}
-		limits.put("loaded", settings.limits().loaded());
-		limits.put("busy", settings.limits().busy());
+		// empty limits stay automatic (F20); the key is left out
+		if (settings.limits().loaded() != null) {
+			limits.put("loaded", settings.limits().loaded());
+		}
+		if (settings.limits().busy() != null) {
+			limits.put("busy", settings.limits().busy());
+		}
 		bestnode.put("limits", limits);
 		bestnode.put("servers", settings.servers().stream().map(SettingsYaml::server).toList());
 		return "# Written by the BestNode client's web UI. It may be edited by hand while the client is not running;\n"
@@ -48,6 +53,9 @@ final class SettingsYaml {
 		Map<String, Object> map = new LinkedHashMap<>();
 		map.put("name", engine.name());
 		map.put("enabled", engine.enabled());
+		if (engine.parallel() != null) {
+			map.put("parallel", engine.parallel());
+		}
 		map.put("command", engine.command());
 		map.put("arguments", engine.arguments());
 		if (engine.workingDirectory() != null) {

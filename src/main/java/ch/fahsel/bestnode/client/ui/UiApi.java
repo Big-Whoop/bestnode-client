@@ -8,6 +8,7 @@ import ch.fahsel.bestnode.client.link.Connections;
 import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
+import ch.fahsel.bestnode.client.settings.Hardware;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
@@ -290,14 +291,20 @@ class UiApi {
 			return new EngineView(engine.name(), engine.enabled(), engine.command(), engine.arguments(),
 					engine.workingDirectory() == null ? null : engine.workingDirectory().toString(), engine.options(),
 					info.map(EngineInfo::name).orElse(null), info.map(EngineInfo::author).orElse(null),
-					info.map(UiApi::capabilities).orElse(List.of()));
+					info.map(UiApi::capabilities).orElse(List.of()), engine.parallel(), games.games(engine.name()),
+					info.map(known -> spinDefault(known, "Threads")).orElse(null),
+					info.map(known -> spinDefault(known, "Hash")).orElse(null));
 		}).toList();
 		List<ServerView> servers = current.servers().stream()
 			.map(server -> new ServerView(server.id(), server.url().toString(), server.name(), server.token() != null,
 					format(server.connectTimeout())))
 			.toList();
+		Hardware hardware = settings.hardware();
+		var machineView = new MachineView(hardware.physicalCores(), hardware.logicalCpus(), hardware.memoryMb(),
+				current.limits().loaded(hardware.cores()), current.limits().busy(hardware.cores()));
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
-				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()));
+				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
+				machineView);
 	}
 
 	/** What a tournament may ask of an engine: MultiPV up to its maximum, Ponder and Chess960 (F14). */
@@ -362,7 +369,8 @@ class UiApi {
 	}
 
 	/** An engine as the form sends it. */
-	record EngineBody(String name, String command, List<String> arguments, String workingDirectory, Boolean enabled) {
+	record EngineBody(String name, String command, List<String> arguments, String workingDirectory, Boolean enabled,
+			Integer parallel) {
 
 		EngineProperties.Engine engine(boolean enabledByDefault, Map<String, String> options) {
 			if (name != null && (name.strip().length() > 100 || name.chars().anyMatch(Character::isISOControl))) {
@@ -372,7 +380,7 @@ class UiApi {
 					: arguments.stream().filter(argument -> !argument.isBlank()).toList();
 			Path directory = workingDirectory == null || workingDirectory.isBlank() ? null : path(workingDirectory.strip());
 			return new EngineProperties.Engine(name == null ? null : name.strip(), command == null ? null : command.strip(),
-					cleanArguments, directory, options, enabled == null ? enabledByDefault : enabled);
+					cleanArguments, directory, options, enabled == null ? enabledByDefault : enabled, parallel);
 		}
 	}
 
@@ -407,14 +415,27 @@ class UiApi {
 		}
 	}
 
-	record LimitsBody(int loaded, int busy) {
+	/** The limits as the form sends them; empty means automatic (F20). */
+	record LimitsBody(Integer loaded, Integer busy) {
 	}
 
 	record DisconnectBody(String when) {
 	}
 
 	record SettingsView(String file, List<EngineView> engines, LimitsProperties limits, List<ServerView> servers,
-			UiView ui) {
+			UiView ui, MachineView machine) {
+	}
+
+	/**
+	 * The machine (F20) and the limits that apply on it, automatic values resolved.
+	 *
+	 * @param physicalCores the physical cores, {@code null} when not known
+	 * @param logicalCpus all hardware threads
+	 * @param memoryMb the memory in MB, 0 when not known
+	 * @param loaded the {@code loaded} limit that applies
+	 * @param busy the {@code busy} limit that applies
+	 */
+	record MachineView(Integer physicalCores, int logicalCpus, long memoryMb, int loaded, int busy) {
 	}
 
 	/**
@@ -422,7 +443,18 @@ class UiApi {
 	 * {@code Ponder} and {@code Chess960}, empty until the engine has been read.
 	 */
 	record EngineView(String name, boolean enabled, String command, List<String> arguments, String workingDirectory,
-			Map<String, String> options, String idName, String idAuthor, List<String> capabilities) {
+			Map<String, String> options, String idName, String idAuthor, List<String> capabilities, Integer parallel,
+			int games, Long defaultThreads, Long defaultHashMb) {
+	}
+
+	/** The engine's default of a spin option such as {@code Threads}, {@code null} when it has none (F20). */
+	private static Long spinDefault(EngineInfo info, String optionName) {
+		return info.options()
+			.stream()
+			.filter(option -> option.name().equalsIgnoreCase(optionName))
+			.findFirst()
+			.map(option -> option instanceof UciOption.Spin spin ? spin.defaultValue() : null)
+			.orElse(null);
 	}
 
 	record ServerView(String id, String url, String name, boolean tokenSet, String connectTimeout) {
