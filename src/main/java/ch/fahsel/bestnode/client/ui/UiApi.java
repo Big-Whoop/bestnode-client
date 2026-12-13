@@ -29,12 +29,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.core.codec.CodecException;
-import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.BodyInserters;
+import org.springframework.web.reactive.function.server.RequestPredicate;
+import org.springframework.web.reactive.function.server.RequestPredicates;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerRequest;
@@ -48,6 +51,9 @@ import reactor.core.publisher.Mono;
 class UiApi {
 
 	private static final Logger LOG = LoggerFactory.getLogger(UiApi.class);
+
+	private static final RequestPredicate READ = RequestPredicates.method(HttpMethod.GET)
+		.or(RequestPredicates.method(HttpMethod.HEAD));
 
 	private static final Duration HEARTBEAT = Duration.ofSeconds(15);
 
@@ -78,7 +84,13 @@ class UiApi {
 		this.connections = connections;
 	}
 
-	RouterFunction<ServerResponse> routes() {
+	/**
+	 * The API and the UI's files.
+	 *
+	 * @param files the UI's static files by their path, read into memory at start, so that they are still served
+	 *        when a new build replaces the jar of a running client
+	 */
+	RouterFunction<ServerResponse> routes(Map<String, byte[]> files) {
 		return RouterFunctions.route()
 			.GET("/api/ping", request -> ServerResponse.noContent().build())
 			.GET("/api/settings", request -> ok(view(settings.current())))
@@ -100,12 +112,20 @@ class UiApi {
 			.GET("/api/events", request -> ServerResponse.ok()
 				.contentType(MediaType.TEXT_EVENT_STREAM)
 				.body(BodyInserters.fromServerSentEvents(events())))
-			.GET("/", request -> ServerResponse.ok()
-				.contentType(MediaType.TEXT_HTML)
-				.bodyValue(new ClassPathResource("static/index.html")))
+			.route(RequestPredicates.path("/").and(READ), request -> file(files, "index.html"))
+			.route(RequestPredicates.path("/**").and(READ), request -> file(files, request.path().substring(1)))
 			.build()
-			.and(RouterFunctions.resources("/**", new ClassPathResource("static/")))
 			.filter((request, next) -> next.handle(request).onErrorResume(UiApi::failure));
+	}
+
+	private static Mono<ServerResponse> file(Map<String, byte[]> files, String path) {
+		byte[] content = files.get(path);
+		if (content == null) {
+			return ServerResponse.notFound().build();
+		}
+		return ServerResponse.ok()
+			.contentType(MediaTypeFactory.getMediaType(path).orElse(MediaType.APPLICATION_OCTET_STREAM))
+			.bodyValue(content);
 	}
 
 	private Mono<ServerResponse> addEngine(ServerRequest request) {

@@ -50,7 +50,9 @@ public class UiServer implements SmartLifecycle {
 
 	private final UiAccess access;
 
-	private final HttpHandler handler;
+	private final UiApi api;
+
+	private final HandlerStrategies strategies;
 
 	private volatile Disposable running;
 
@@ -66,11 +68,11 @@ public class UiServer implements SmartLifecycle {
 		this.machine = machine;
 		this.exit = exit;
 		this.access = new UiAccess(Clock.systemUTC(), !properties.loopback());
-		HandlerStrategies strategies = HandlerStrategies.builder().codecs(codecs -> {
+		this.api = api;
+		this.strategies = HandlerStrategies.builder().codecs(codecs -> {
 			codecs.defaultCodecs().jacksonJsonEncoder(new JacksonJsonEncoder(json));
 			codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(json));
 		}).build();
-		this.handler = RouterFunctions.toHttpHandler(api.routes().filter(new UiGuard(access)), strategies);
 	}
 
 	@Override
@@ -128,11 +130,18 @@ public class UiServer implements SmartLifecycle {
 	}
 
 	private Mono<Void> serve(Path keyFile) {
-		HttpServer server = HttpServer.create()
-			.bindAddress(() -> new InetSocketAddress(properties.address(), properties.port()))
-			.handle(new ReactorHttpHandlerAdapter(handler));
-		return Mono.usingWhen(server.bind(), bound -> listening(bound, keyFile).then(Mono.never()),
-				bound -> Mono.fromRunnable(bound::dispose));
+		// The UI's files are read once, so a new build that replaces the jar of a running client leaves them served.
+		return machine.classPathFiles("static").flatMap(files -> {
+			if (!files.containsKey("index.html")) {
+				LOG.warn("The web UI's files are missing from this build (static/index.html); only its API answers");
+			}
+			HttpHandler handler = RouterFunctions.toHttpHandler(api.routes(files).filter(new UiGuard(access)), strategies);
+			HttpServer server = HttpServer.create()
+				.bindAddress(() -> new InetSocketAddress(properties.address(), properties.port()))
+				.handle(new ReactorHttpHandlerAdapter(handler));
+			return Mono.usingWhen(server.bind(), bound -> listening(bound, keyFile).then(Mono.never()),
+					bound -> Mono.fromRunnable(bound::dispose));
+		});
 	}
 
 	private Mono<Void> listening(DisposableServer bound, Path keyFile) {
