@@ -40,11 +40,12 @@ server**, and **only `ui` serves HTTP** (ADR 1003).
 **Conventions.** Constructor injection only; configuration through `@ConfigurationProperties` records named
 `*Properties`, never `@Value`; host names and URLs only in configuration; no deprecated API; no generic
 exceptions; no `System.out`; loggers are `private static final Logger LOG`; test classes end in `Tests`;
-no `@Disabled`.
+no `@Disabled`; in the web UI only the named colours of the palette in `index.css`, the server's (ADR 1004): a
+new colour needs a reason in its pull request (checked by `palette.test.ts`).
 
 All of the above are ArchUnit rules except "state lives in the subscription", "host names and URLs only in
-configuration" and, in the client, "starts only programs from its own configuration", which reviews check. The
-rules are in `src/test/java/.../architecture/`, and every test fails when Reactor dropped a signal during it
+configuration" and, in the client, "starts only programs from its own configuration", which reviews check, and
+the palette, which `palette.test.ts` checks. The rules are in `src/test/java/.../architecture/`, and every test fails when Reactor dropped a signal during it
 (`DroppedSignalsExtension`).
 
 **Architecture rules are decisions.** A rule, or an exception in it, is never changed or skipped to make a

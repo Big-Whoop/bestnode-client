@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { clock, describe, reconnecting, timeControl } from '@/lib/connection';
 import type { Live } from '@/lib/live';
+import { cn } from '@/lib/utils';
 
 export function StatusPage({ live }: { live: Live }) {
   const { connection, games, load, log } = live;
@@ -9,7 +10,7 @@ export function StatusPage({ live }: { live: Live }) {
       <Card>
         <CardHeader>
           <h2 className="font-semibold">Connection</h2>
-          <a href="#/servers" className="text-primary text-sm hover:underline">
+          <a href="#/servers" className="text-link text-sm hover:underline">
             Servers
           </a>
         </CardHeader>
@@ -27,7 +28,7 @@ export function StatusPage({ live }: { live: Live }) {
               {reconnecting(connection) && (
                 <p className="text-muted-foreground">
                   {reconnecting(connection)}. The client keeps trying until it is signed in again or you disconnect on the{' '}
-                  <a href="#/servers" className="text-primary hover:underline">Servers</a> page.
+                  <a href="#/servers" className="text-link hover:underline">Servers</a> page.
                 </p>
               )}
               {connection.reason && (
@@ -40,7 +41,7 @@ export function StatusPage({ live }: { live: Live }) {
               <p className="text-muted-foreground text-xs">since {new Date(connection.since).toLocaleString()}</p>
               {connection.phase === 'OFFLINE' && (
                 <p className="text-muted-foreground">
-                  The client connects only when you say so: choose a server on the <a href="#/servers" className="text-primary hover:underline">Servers</a> page.
+                  The client connects only when you say so: choose a server on the <a href="#/servers" className="text-link hover:underline">Servers</a> page.
                 </p>
               )}
             </>
@@ -50,19 +51,19 @@ export function StatusPage({ live }: { live: Live }) {
       <Card>
         <CardHeader>
           <h2 className="font-semibold">Engines in use</h2>
-          <a href="#/general" className="text-primary text-sm hover:underline">
+          <a href="#/general" className="text-link text-sm hover:underline">
             Limits
           </a>
         </CardHeader>
         <CardContent className="grid gap-3 text-sm sm:grid-cols-2">
           <Meter label="Loaded" value={load?.loaded} max={load?.maxLoaded} />
-          <Meter label="Busy" value={load?.busy} max={load?.maxBusy} />
+          <Meter label="Busy" value={load?.busy} max={load?.maxBusy} running />
         </CardContent>
       </Card>
       <Card className="lg:col-span-2">
         <CardHeader>
           <h2 className="font-semibold">Games</h2>
-          <span className="text-muted-foreground text-sm">{games.length} running</span>
+          <span className={games.length > 0 ? 'rounded bg-info-strong px-1.5 text-sm font-semibold text-info-foreground' : 'text-muted-foreground text-sm'}>{games.length} running</span>
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
           {games.length === 0 ? (
@@ -97,7 +98,7 @@ export function StatusPage({ live }: { live: Live }) {
                       {clock(game.whiteMs)} / {clock(game.blackMs)}
                     </td>
                     <td className="px-3 py-1.5">
-                      <a href={game.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                      <a href={game.url} target="_blank" rel="noreferrer" className="text-link hover:underline">
                         Watch
                       </a>
                     </td>
@@ -136,7 +137,8 @@ export function StatusPage({ live }: { live: Live }) {
   );
 }
 
-function Meter({ label, value, max }: { label: string; value: number | undefined; max: number | undefined }) {
+/** A bar of how many of the allowed engines are loaded or busy; busy engines are running, in the running blue. */
+function Meter({ label, value, max, running = false }: { label: string; value: number | undefined; max: number | undefined; running?: boolean }) {
   const ratio = value !== undefined && max ? Math.min(1, value / max) : 0;
   return (
     <div className="space-y-1">
@@ -146,8 +148,8 @@ function Meter({ label, value, max }: { label: string; value: number | undefined
           {value ?? '–'} of {max ?? '–'}
         </span>
       </div>
-      <div className="bg-muted h-2 rounded-full">
-        <div className="bg-primary h-2 rounded-full transition-all" style={{ width: `${ratio * 100}%` }} />
+      <div className="bg-track h-2 rounded-full">
+        <div className={cn('h-2 rounded-full transition-all', running ? 'bg-info-strong' : 'bg-primary')} style={{ width: `${ratio * 100}%` }} />
       </div>
     </div>
   );
