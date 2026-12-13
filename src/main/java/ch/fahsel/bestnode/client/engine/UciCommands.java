@@ -32,9 +32,10 @@ public final class UciCommands {
 		return List.copyOf(lines);
 	}
 
-	/** {@code position startpos|fen <fen> [moves ...]}. */
+	/** {@code position startpos|fen <fen> [moves ...]}; a Chess960 FEN as Shredder-FEN ({@link Fen#shredder()}). */
 	public static String position(Fen start, List<UciMove> moves) {
-		StringBuilder line = new StringBuilder(start.isStart() ? "position startpos" : "position fen " + start.value());
+		StringBuilder line = new StringBuilder(
+				start.isStart() ? "position startpos" : "position fen " + start.shredder().value());
 		if (!moves.isEmpty()) {
 			line.append(" moves ");
 			line.append(moves.stream().map(UciMove::value).collect(Collectors.joining(" ")));
