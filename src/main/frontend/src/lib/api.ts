@@ -1,4 +1,4 @@
-import type { FilesView, OptionsView, Settings } from '@/lib/types';
+import type { AutoJoin, FilesView, OptionsView, Settings } from '@/lib/types';
 
 /** An error the client answered, with its message. */
 export class ApiError extends Error {
@@ -67,6 +67,7 @@ export const api = {
   readOptions: (name: string) => call<OptionsView>('POST', `/api/engines/${enc(name)}/options/read`, {}),
   saveOptions: (name: string, options: Record<string, string>) =>
     call<OptionsView>('PUT', `/api/engines/${enc(name)}/options`, { options }),
+  saveAutoJoin: (name: string, body: AutoJoin) => call<Settings>('PUT', `/api/engines/${enc(name)}/auto-join`, body),
   addServer: (body: ServerBody) => call<Settings>('POST', '/api/servers', body),
   changeServer: (id: string, body: ServerBody) => call<Settings>('PUT', `/api/servers/${enc(id)}`, body),
   removeServer: (id: string) => call<Settings>('DELETE', `/api/servers/${enc(id)}`),

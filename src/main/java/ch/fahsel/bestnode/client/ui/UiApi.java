@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.client.ui;
 
+import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
@@ -102,6 +103,7 @@ class UiApi {
 			.GET("/api/engines/{name}/options", this::knownOptions)
 			.POST("/api/engines/{name}/options/read", this::readOptions)
 			.PUT("/api/engines/{name}/options", this::saveOptions)
+			.PUT("/api/engines/{name}/auto-join", this::saveAutoJoin)
 			.POST("/api/servers", this::addServer)
 			.PUT("/api/servers/{id}", this::changeServer)
 			.DELETE("/api/servers/{id}", this::removeServer)
@@ -145,7 +147,7 @@ class UiApi {
 				EngineProperties.Engine was = current.engine(name)
 					.orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 				EngineProperties.Engine changed = body.engine(body.enabled() == null ? was.enabled() : body.enabled(),
-						was.options());
+						was.options()).withAutoJoin(was.autoJoin());
 				if (!name.equals(changed.name()) && current.engine(changed.name()).isPresent()) {
 					throw new SettingsConflictException("an engine named " + changed.name() + " exists");
 				}
@@ -201,6 +203,25 @@ class UiApi {
 			return settings.update(current -> current.withEngine(name, engine -> engine.withOptions(keep)))
 				.map(changed -> optionsView(changed.engine(name).orElseThrow(), info));
 		}).flatMap(UiApi::ok);
+	}
+
+	/**
+	 * Saves an engine's auto-join criteria (F21); they reach the connected servers at once. Chess960 is refused for an
+	 * engine whose options were read and lack {@code UCI_Chess960}.
+	 */
+	private Mono<ServerResponse> saveAutoJoin(ServerRequest request) {
+		String name = request.pathVariable("name");
+		return request.bodyToMono(AutoJoinProperties.class).flatMap(body -> {
+			body.problem().ifPresent(problem -> {
+				throw new IllegalArgumentException("auto-join." + problem);
+			});
+			boolean chess960 = options.known(name).map(info -> capabilities(info).contains("Chess960")).orElse(true);
+			if (body.wantsChess960() && !chess960) {
+				throw new IllegalArgumentException("auto-join.variants: " + name
+						+ " has no option UCI_Chess960, so it cannot play Chess960");
+			}
+			return settings.update(current -> current.withEngine(name, engine -> engine.withAutoJoin(body)));
+		}).flatMap(changed -> ok(view(changed)));
 	}
 
 	private Mono<ServerResponse> addServer(ServerRequest request) {
@@ -293,7 +314,8 @@ class UiApi {
 					info.map(EngineInfo::name).orElse(null), info.map(EngineInfo::author).orElse(null),
 					info.map(UiApi::capabilities).orElse(List.of()), engine.parallel(), games.games(engine.name()),
 					info.map(known -> spinDefault(known, "Threads")).orElse(null),
-					info.map(known -> spinDefault(known, "Hash")).orElse(null));
+					info.map(known -> spinDefault(known, "Hash")).orElse(null),
+					engine.autoJoin() == null ? AutoJoinProperties.off() : engine.autoJoin());
 		}).toList();
 		List<ServerView> servers = current.servers().stream()
 			.map(server -> new ServerView(server.id(), server.url().toString(), server.name(), server.token() != null,
@@ -440,11 +462,12 @@ class UiApi {
 
 	/**
 	 * A configured engine; {@code capabilities} are what a tournament may ask of it, such as {@code MultiPV 500},
-	 * {@code Ponder} and {@code Chess960}, empty until the engine has been read.
+	 * {@code Ponder} and {@code Chess960}, empty until the engine has been read; {@code autoJoin} its criteria, off
+	 * when it has none (F21).
 	 */
 	record EngineView(String name, boolean enabled, String command, List<String> arguments, String workingDirectory,
 			Map<String, String> options, String idName, String idAuthor, List<String> capabilities, Integer parallel,
-			int games, Long defaultThreads, Long defaultHashMb) {
+			int games, Long defaultThreads, Long defaultHashMb, AutoJoinProperties autoJoin) {
 	}
 
 	/** The engine's default of a spin option such as {@code Threads}, {@code null} when it has none (F20). */

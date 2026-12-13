@@ -18,6 +18,22 @@ export interface EngineView {
   /** The engine's own defaults of `Threads` and `Hash` (MB), once it was read; null otherwise. */
   defaultThreads?: number | null;
   defaultHashMb?: number | null;
+  /** When it joins tournaments by itself (F21); off when never set. */
+  autoJoin?: AutoJoin;
+}
+
+/** An engine's auto-join criteria (F21): an empty list or null means any. */
+export interface AutoJoin {
+  enabled: boolean;
+  variants: string[];
+  minSecondsPerSide: number | null;
+  maxSecondsPerSide: number | null;
+  maxMultiPv: number | null;
+  ponder: 'any' | 'on' | 'off' | null;
+  formats: string[];
+  maxGames: number | null;
+  maxTournaments: number | null;
+  owners: string[];
 }
 
 export interface ServerView {

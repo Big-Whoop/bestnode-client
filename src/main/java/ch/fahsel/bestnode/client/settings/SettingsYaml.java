@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.client.settings;
 
+import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -64,7 +65,32 @@ final class SettingsYaml {
 		Map<String, Object> options = new LinkedHashMap<>();
 		engine.options().forEach((name, value) -> options.put(key(name), value(value)));
 		map.put("options", options);
+		if (engine.autoJoin() != null) {
+			map.put("auto-join", autoJoin(engine.autoJoin()));
+		}
 		return map;
+	}
+
+	/** Only what is set: a missing value means "any" (F21). */
+	private static Map<String, Object> autoJoin(AutoJoinProperties autoJoin) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		map.put("enabled", autoJoin.enabled());
+		putIfSet(map, "variants", autoJoin.variants().isEmpty() ? null : autoJoin.variants());
+		putIfSet(map, "min-seconds-per-side", autoJoin.minSecondsPerSide());
+		putIfSet(map, "max-seconds-per-side", autoJoin.maxSecondsPerSide());
+		putIfSet(map, "max-multi-pv", autoJoin.maxMultiPv());
+		putIfSet(map, "ponder", autoJoin.ponder());
+		putIfSet(map, "formats", autoJoin.formats().isEmpty() ? null : autoJoin.formats());
+		putIfSet(map, "max-games", autoJoin.maxGames());
+		putIfSet(map, "max-tournaments", autoJoin.maxTournaments());
+		putIfSet(map, "owners", autoJoin.owners().isEmpty() ? null : autoJoin.owners());
+		return map;
+	}
+
+	private static void putIfSet(Map<String, Object> map, String key, Object value) {
+		if (value != null) {
+			map.put(key, value);
+		}
 	}
 
 	private static Map<String, Object> server(ServersProperties.Server server) {

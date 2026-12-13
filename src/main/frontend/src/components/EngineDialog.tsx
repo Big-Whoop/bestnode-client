@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AutoJoinForm } from '@/components/AutoJoinForm';
 import { BudgetNotes } from '@/components/BudgetNotes';
 import { FilePicker } from '@/components/FilePicker';
 import { OptionsForm } from '@/components/OptionsForm';
@@ -161,6 +162,14 @@ export function EngineDialog({
                 api.settings().then(onSaved).catch(() => undefined);
               }}
             />
+          )}
+        </section>
+        <section className="space-y-3">
+          <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">3. Auto-join</h3>
+          {saved === null || dirty ? (
+            <p className="text-muted-foreground text-sm">Save the executable first.</p>
+          ) : (
+            <AutoJoinForm key={saved.name} engine={saved} onSaved={onSaved} />
           )}
         </section>
       </div>
