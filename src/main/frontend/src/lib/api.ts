@@ -69,6 +69,7 @@ export const api = {
   changeServer: (id: string, body: ServerBody) => call<Settings>('PUT', `/api/servers/${enc(id)}`, body),
   removeServer: (id: string) => call<Settings>('DELETE', `/api/servers/${enc(id)}`),
   connect: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/connect`, {}),
+  authorize: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/authorize`, {}),
   disconnect: (when: 'now' | 'after-games') => call<void>('POST', '/api/disconnect', { when }),
   changeLimits: (loaded: number, busy: number) => call<Settings>('PUT', '/api/limits', { loaded, busy }),
   files: (path: string | null, executables: boolean) =>

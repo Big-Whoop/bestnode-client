@@ -47,6 +47,8 @@ public class Connections implements SmartLifecycle {
 
 	private final ServerLink link;
 
+	private final DeviceAuthorization authorization;
+
 	private final Settings settings;
 
 	private final ServerProperties legacy;
@@ -65,8 +67,9 @@ public class Connections implements SmartLifecycle {
 
 	private volatile boolean started;
 
-	public Connections(ServerLink link, Settings settings, ServerProperties legacy) {
+	public Connections(ServerLink link, DeviceAuthorization authorization, Settings settings, ServerProperties legacy) {
 		this.link = link;
+		this.authorization = authorization;
 		this.settings = settings;
 		this.legacy = legacy;
 		this.clock = Clock.systemUTC();
@@ -106,13 +109,30 @@ public class Connections implements SmartLifecycle {
 	public synchronized void connect(String id) {
 		ServersProperties.Server server = settings.current().server(id)
 			.orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+		start(server, server.token() == null);
+	}
+
+	/**
+	 * Asks the server with this id for a new token, which the user approves in the browser, and connects with it
+	 * (F05): what Connect does for a server without a token, and "Authorize again" after a refused token.
+	 *
+	 * @throws SettingsNotFoundException when there is none
+	 * @throws SettingsConflictException when the client is connected or connecting
+	 */
+	public synchronized void authorize(String id) {
+		ServersProperties.Server server = settings.current().server(id)
+			.orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+		start(server, true);
+	}
+
+	private void start(ServersProperties.Server server, boolean authorize) {
 		if (state.get().active()) {
 			throw new SettingsConflictException("the client is " + state.get().phase().name().toLowerCase()
 					+ " to " + state.get().server() + "; only one server at a time");
 		}
 		drain.set(Sinks.empty());
-		set(new ConnectionState(id, ConnectionState.Phase.CONNECTING, clock.instant(), null, null, null, null));
-		emit(new Command(server, true));
+		set(new ConnectionState(server.id(), ConnectionState.Phase.CONNECTING, clock.instant(), null, null, null, null));
+		emit(new Command(server, true, authorize));
 	}
 
 	/**
@@ -131,13 +151,14 @@ public class Connections implements SmartLifecycle {
 		if (afterGames && current.phase() == ConnectionState.Phase.CONNECTED) {
 			LOG.info("Disconnecting from {} after the running games", current.server());
 			set(new ConnectionState(current.server(), ConnectionState.Phase.DISCONNECTING, clock.instant(),
-					current.software(), current.protocol(), null, null));
+					current.software(), current.protocol(), null, null).withAccount(current.account()));
 			drain.get().tryEmitEmpty();
 			return;
 		}
 		LOG.info("Disconnecting from {}", current.server());
-		set(ConnectionState.offline(current.server(), clock.instant(), "disconnected"));
-		emit(new Command(null, false));
+		set(ConnectionState.offline(current.server(), clock.instant(),
+				current.phase() == ConnectionState.Phase.AUTHORIZING ? "the authorization was cancelled" : "disconnected"));
+		emit(new Command(null, false, false));
 	}
 
 	/** Whether the client is connected, connecting or disconnecting to the server with this id. */
@@ -164,6 +185,9 @@ public class Connections implements SmartLifecycle {
 		if (!command.connect()) {
 			return Flux.empty();
 		}
+		if (command.authorize()) {
+			return authorized(command.server()).flatMapMany(server -> run(new Command(server, true, false)));
+		}
 		// Each attempt yields the server to try next, or nothing; expand loops without nesting the attempts. The
 		// games outlive each attempt and end with the last one, or with a disconnect.
 		return Flux.defer(() -> {
@@ -178,6 +202,41 @@ public class Connections implements SmartLifecycle {
 		});
 	}
 
+	/**
+	 * The server with a token the user approved in the browser, written to the settings file; the server as it is
+	 * when it takes clients without a token (no accounts); empty when the authorization ended without one.
+	 */
+	private Mono<ServersProperties.Server> authorized(ServersProperties.Server server) {
+		String id = server.id();
+		String name = server.name() != null ? server.name() : "client";
+		return authorization.authorize(server, name, code -> update(id, current -> current.active()
+				? ConnectionState.authorizing(id, clock.instant(), code) : current))
+			.flatMap(token -> settings.update(current -> current.server(id)
+					.map(stored -> current.withServer(id, new ServersProperties.Server(id, stored.url(), stored.name(),
+							token.token(), stored.connectTimeout())))
+					.orElse(current))
+				.doOnNext(changed -> LOG.info("{} approved this client as {}; its token is in {}", id, token.name(),
+						settings.file()))
+				.flatMap(changed -> Mono.justOrEmpty(changed.server(id))))
+			.doOnNext(approved -> update(id, current -> new ConnectionState(id, ConnectionState.Phase.CONNECTING,
+					clock.instant(), null, null, null, null)))
+			.switchIfEmpty(Mono.defer(() -> {
+				if (server.name() == null) {
+					update(id, current -> ConnectionState.offline(id, clock.instant(),
+							"the server gives no tokens; set the client's name to connect"));
+					return Mono.empty();
+				}
+				return Mono.just(server); // no accounts: the server takes the client by its name
+			}).filter(ignored -> state.get().active() && id.equals(state.get().server())))
+			.onErrorResume(error -> {
+				LOG.warn("Authorizing with {} ended: {}", id, error.getMessage());
+				update(id, current -> ConnectionState.offline(id, clock.instant(),
+						error instanceof DeviceAuthorization.AuthorizationEndedException ? error.getMessage()
+								: "the server could not be reached: " + error.getMessage()));
+				return Mono.empty();
+			});
+	}
+
 	/** One connection to the server; when it ends, the server to connect to again, if the client reconnects. */
 	private Mono<ServersProperties.Server> attempt(ServersProperties.Server server, Tries tries,
 			ServerLink.Table table) {
@@ -190,7 +249,8 @@ public class Connections implements SmartLifecycle {
 					update(server.id(), current -> new ConnectionState(server.id(),
 							current.phase() == ConnectionState.Phase.DISCONNECTING ? current.phase()
 									: ConnectionState.Phase.CONNECTED,
-							clock.instant(), signedIn.software(), signedIn.protocol(), null, null));
+							clock.instant(), signedIn.software(), signedIn.protocol(), null, null)
+						.withAccount(signedIn.account()));
 				}
 				case ServerLink.Event.Closed closed -> {
 					tries.closed(closed.status());
@@ -307,7 +367,8 @@ public class Connections implements SmartLifecycle {
 			});
 	}
 
-	private record Command(ServersProperties.Server server, boolean connect) {
+	/** Connect (after asking for a token first, with {@code authorize}) or disconnect. */
+	private record Command(ServersProperties.Server server, boolean connect, boolean authorize) {
 	}
 
 	/**

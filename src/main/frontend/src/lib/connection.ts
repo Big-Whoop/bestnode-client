@@ -2,6 +2,7 @@ import type { ConnectionState, Phase } from '@/lib/types';
 
 const LABELS: Record<Phase, string> = {
   OFFLINE: 'Offline',
+  AUTHORIZING: 'Waiting for approval',
   CONNECTING: 'Connecting',
   CONNECTED: 'Connected',
   DISCONNECTING: 'Disconnecting after the running games',
@@ -16,7 +17,12 @@ export function describe(state: ConnectionState): string {
   if (state.server === null || state.phase === 'OFFLINE') {
     return label;
   }
-  return `${label}: ${state.server}`;
+  return `${label}: ${state.server}${state.account && state.phase !== 'AUTHORIZING' ? ` as ${state.account}` : ''}`;
+}
+
+/** Whether the server refused the client's token (4001), so that a new one must be authorized (F05). */
+export function tokenRefused(state: ConnectionState | null, server: string): boolean {
+  return state !== null && state.server === server && state.phase === 'REFUSED' && state.code === 4001;
 }
 
 /** The colour of the state's dot. */
@@ -24,6 +30,7 @@ export function tone(phase: Phase): 'success' | 'warning' | 'danger' | 'muted' {
   switch (phase) {
     case 'CONNECTED':
       return 'success';
+    case 'AUTHORIZING':
     case 'CONNECTING':
     case 'DISCONNECTING':
     case 'RECONNECTING':
@@ -39,7 +46,7 @@ export function tone(phase: Phase): 'success' | 'warning' | 'danger' | 'muted' {
 /** Whether the client is on, or on its way to or off, a server; then no other server can be connected. */
 export function active(state: ConnectionState): boolean {
   return (
-    state.phase === 'CONNECTING' || state.phase === 'CONNECTED' || state.phase === 'DISCONNECTING' || state.phase === 'RECONNECTING'
+    state.phase === 'AUTHORIZING' || state.phase === 'CONNECTING' || state.phase === 'CONNECTED' || state.phase === 'DISCONNECTING' || state.phase === 'RECONNECTING'
   );
 }
 
