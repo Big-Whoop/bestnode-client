@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
+import { summary as autoJoinSummary } from '@/lib/autoJoin';
 import { api } from '@/lib/api';
 import type { EngineView, Settings } from '@/lib/types';
 
@@ -45,6 +46,9 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
                       {engine.capabilities.join(' · ')}
                     </div>
                   )}
+                  <div className={engine.autoJoin?.enabled ? 'text-foreground text-xs' : 'text-muted-foreground text-xs'}>
+                    {autoJoinSummary(engine.autoJoin)}
+                  </div>
                   <div className="text-muted-foreground truncate font-mono text-xs">
                     {[engine.command, ...engine.arguments].join(' ')}
                   </div>

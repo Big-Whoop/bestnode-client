@@ -34,6 +34,10 @@ The client starts **offline** and opens the default browser on its web UI, `http
   client read the engine's options and change them in a form built from what the engine reports (only values
   that differ from the engine's defaults are saved; `MultiPV`, `Ponder` and `UCI_ShowWDL` are set by the
   tournament);
+- let an engine join matching tournaments by itself (auto-join, F21): in the engine's dialog, switch it on and
+  set what it plays (variants, time per side as base + 40 × increment, MultiPV, pondering, formats, games,
+  tournaments at once, whose tournaments). When a tournament with auto-join starts on a connected server and has
+  a free slot, the server may enter the engine; changes reach connected servers at once;
 - add the servers you play for and connect to one of them. The client never connects by itself at start; once
   a connection made by hand is signed in, the client reconnects by itself when it is lost (at once, then from
   1 s doubling to 30 s), but not after a refusal or an incompatible protocol, and Disconnect stops it. Engines

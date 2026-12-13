@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -119,12 +120,25 @@ public class ServerLink {
 			List<EngineDescription> descriptions, Limits limits, Table table, Consumer<Event> events) {
 		return Mono.defer(() -> {
 			var outbound = new Outbound();
+			// the engines as last sent on this connection, with their auto-join criteria at that moment (F21)
+			var sent = new AtomicReference<List<EngineDescription>>();
 			outbound.send(new Hello(Version.current(), SOFTWARE, server.name(), server.token()));
 			table.attach(outbound);
 			Mono<Void> sending = session.send(outbound.messages().map(message -> session.textMessage(encode(message))));
 			Mono<Void> receiving = session.receive()
 				.map(WebSocketMessage::getPayloadAsText)
-				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, table, events))
+				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, table, events, sent))
+				.then();
+			// Auto-join criteria changed in the web UI reach the server at once, in a new engines message (F21); every
+			// other change of the engines waits for the next connect (F10).
+			Mono<Void> resending = settings.changes()
+				.map(changed -> withCriteria(descriptions))
+				.filter(now -> sent.get() != null && !now.equals(sent.get()))
+				.doOnNext(now -> {
+					sent.set(now);
+					LOG.info("Sending the engines' auto-join criteria again to {}", server.url());
+					outbound.send(new Engines(now, limits));
+				})
 				.then();
 			// Once the last game has ended while draining, every engine has quit: the connection is closed.
 			Mono<Void> drained = table.played()
@@ -143,7 +157,7 @@ public class ServerLink {
 					events.accept(new Event.Closed(status));
 				})
 				.then();
-			return Mono.firstWithSignal(receiving, drained)
+			return Mono.firstWithSignal(receiving, drained, resending.then(Mono.never()))
 				.then(closed)
 				.doFinally(signal -> {
 					table.detach(outbound);
@@ -154,7 +168,8 @@ public class ServerLink {
 	}
 
 	private void receive(String text, ServersProperties.Server server, List<EngineDescription> descriptions,
-			Limits limits, Outbound outbound, Table table, Consumer<Event> events) {
+			Limits limits, Outbound outbound, Table table, Consumer<Event> events,
+			AtomicReference<List<EngineDescription>> sent) {
 		Message message;
 		try {
 			message = json.readValue(text, Message.class);
@@ -173,7 +188,9 @@ public class ServerLink {
 				LOG.info("Connected to {} ({})", server.url(), hello.software());
 				events.accept(new Event.SignedIn(hello.software(),
 						hello.protocol().major() + "." + hello.protocol().minor(), hello.name()));
-				outbound.send(new Engines(descriptions, limits));
+				List<EngineDescription> now = withCriteria(descriptions);
+				sent.set(now);
+				outbound.send(new Engines(now, limits));
 				table.signedIn();
 			}
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
@@ -185,6 +202,19 @@ public class ServerLink {
 			}
 			default -> LOG.warn("Ignoring {} from the server", message.getClass().getSimpleName());
 		}
+	}
+
+	/**
+	 * The descriptions read on the first connection, each with its engine's auto-join criteria as configured now
+	 * (F21): the criteria are settings, not something the engine reports, so they are never kept with the description.
+	 */
+	private List<EngineDescription> withCriteria(List<EngineDescription> descriptions) {
+		var current = settings.current();
+		return descriptions.stream()
+			.map(description -> new EngineDescription(description.name(), description.idName(), description.idAuthor(),
+					description.options(), description.parallel(), description.threads(), description.hashMb(),
+					current.engine(description.name()).map(EngineProperties.Engine::criteria).orElse(null)))
+			.toList();
 	}
 
 	private String encode(Message message) {

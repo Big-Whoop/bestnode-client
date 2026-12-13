@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client.settings;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
@@ -52,7 +53,8 @@ class SettingsFileTests {
 		options.put("EvalFile", "/opt/nets/big net.nnue");
 		options.put("Book", "007");
 		var stockfish = new EngineProperties.Engine("stockfish", "/usr/games/stockfish", List.of("--x", "a b"),
-				Path.of("/opt/sf"), options, true);
+				Path.of("/opt/sf"), options, true, new AutoJoinProperties(true, List.of("standard"), 60, 604, null, "off",
+						List.of(), null, 2, List.of("peter", "anna")));
 		var komodo = new EngineProperties.Engine("komodo", "/opt/komodo", List.of(), null, Map.of(), false);
 		var server = new ServersProperties.Server("homelab", URI.create("wss://bestnode.example.org/ws/client"), "ryzen",
 				TOKEN, Duration.ofMillis(2500));
@@ -68,7 +70,28 @@ class SettingsFileTests {
 				"EvalFile", "Book");
 		assertThat(servers.servers()).containsExactly(server);
 		assertThat(limits).isEqualTo(new LimitsProperties(3, 4, 2));
-		assertThat(Files.readString(settings.file())).contains("'[Skill Level]': 10").contains("Hash: 256");
+		assertThat(Files.readString(settings.file())).contains("'[Skill Level]': 10").contains("Hash: 256")
+			.contains("auto-join:").contains("max-tournaments: 2");
+		assertThat(engines.engines().get(1).autoJoin()).isNull();
+	}
+
+	@Test
+	void autoJoinWrittenByHandIsRead() throws IOException {
+		Path file = folder.resolve("by-hand.yaml");
+		Files.writeString(file, """
+				bestnode:
+				  engines:
+				  - name: stockfish
+				    command: /usr/games/stockfish
+				    auto-join:
+				      enabled: true
+				      variants: [standard]
+				      max-seconds-per-side: 604
+				      ponder: off
+				""");
+		var engine = binder(file).bindOrCreate("bestnode", EngineProperties.class).engines().getFirst();
+		assertThat(engine.autoJoin())
+			.isEqualTo(new AutoJoinProperties(true, List.of("standard"), null, 604, null, "off", null, null, null, null));
 	}
 
 	@Test

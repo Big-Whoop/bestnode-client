@@ -148,6 +148,20 @@ class UiApplicationTests {
 			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("set by the tournament"));
 		change("PUT", "/api/engines/second/options", "{\"options\": {\"Nonsense\": \"3\"}}").expectStatus().isBadRequest();
 
+		// F21: auto-join criteria, checked like the settings file
+		change("PUT", "/api/engines/second/auto-join", "{\"enabled\": true, \"variants\": [\"standard\"], "
+				+ "\"minSecondsPerSide\": 60, \"maxSecondsPerSide\": 604, \"ponder\": \"off\", \"maxTournaments\": 2}")
+			.expectStatus().isOk().expectBody()
+			.jsonPath("$.engines[1].autoJoin.enabled").isEqualTo(true)
+			.jsonPath("$.engines[1].autoJoin.maxTournaments").isEqualTo(2)
+			.jsonPath("$.engines[0].autoJoin.enabled").isEqualTo(false);
+		assertThat(settings.current().engine("second").orElseThrow().criteria()).isNotNull();
+		change("PUT", "/api/engines/second/auto-join", "{\"enabled\": true, \"maxTournaments\": 17}").expectStatus()
+			.isBadRequest().expectBody().jsonPath("$.error")
+			.value(error -> assertThat((String) error).contains("max-tournaments"));
+		change("PUT", "/api/engines/nobody/auto-join", "{\"enabled\": true}").expectStatus().isNotFound();
+		assertThat(settings.current().engine("second").orElseThrow().autoJoin().maxTournaments()).isEqualTo(2);
+
 		change("POST", "/api/engines/second/enabled", "{\"enabled\": false}").expectStatus().isOk();
 		assertThat(settings.current().engine("second").orElseThrow().enabled()).isFalse();
 		change("DELETE", "/api/engines/second", null).expectStatus().isOk();

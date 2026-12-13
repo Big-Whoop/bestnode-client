@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
@@ -46,6 +47,12 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 				throw new IllegalArgumentException(
 						"bestnode.engines[" + i + "].name: " + engine.name() + " is configured twice");
 			}
+			if (engine.autoJoin() != null) {
+				int index = i;
+				engine.autoJoin().problem().ifPresent(problem -> {
+					throw new IllegalArgumentException("bestnode.engines[" + index + "].auto-join." + problem);
+				});
+			}
 		}
 		return copy;
 	}
@@ -65,22 +72,39 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	 * @param options the UCI options to set, by name; a name with spaces or underscores is written in brackets,
 	 *        {@code "[Skill Level]": 10}
 	 * @param enabled whether it plays; a disabled engine is neither announced nor started for a game (F10)
+	 * @param autoJoin which tournaments it joins by itself, or {@code null} for none (F21)
 	 */
 	public record Engine(String name, String command, @DefaultValue List<String> arguments, Path workingDirectory,
-			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled) {
+			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled, AutoJoinProperties autoJoin) {
 
+		@ConstructorBinding
 		public Engine {
 			arguments = List.copyOf(arguments);
 			// in the order they were written, so that setoption goes out in that order
 			options = Collections.unmodifiableMap(new LinkedHashMap<>(options));
 		}
 
+		/** An engine that joins no tournament by itself. */
+		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
+				Map<String, String> options, boolean enabled) {
+			this(name, command, arguments, workingDirectory, options, enabled, null);
+		}
+
 		public Engine withEnabled(boolean changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, changed);
+			return new Engine(name, command, arguments, workingDirectory, options, changed, autoJoin);
 		}
 
 		public Engine withOptions(Map<String, String> changed) {
-			return new Engine(name, command, arguments, workingDirectory, changed, enabled);
+			return new Engine(name, command, arguments, workingDirectory, changed, enabled, autoJoin);
+		}
+
+		public Engine withAutoJoin(AutoJoinProperties changed) {
+			return new Engine(name, command, arguments, workingDirectory, options, enabled, changed);
+		}
+
+		/** The criteria it sends to a server, or {@code null} when it joins nothing by itself (F21). */
+		public ch.fahsel.bestnode.protocol.AutoJoin criteria() {
+			return autoJoin == null ? null : autoJoin.criteria().orElse(null);
 		}
 	}
 

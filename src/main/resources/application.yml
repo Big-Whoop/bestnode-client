@@ -37,6 +37,17 @@ bestnode:
   #         Hash: 64
   #         Threads: 1
   #         "[Skill Level]": 20   # names with spaces or underscores go in brackets
+  #       auto-join:            # F21: join matching tournaments by itself when they start; empty means any
+  #         enabled: false
+  #         variants: [standard]            # standard, chess960
+  #         min-seconds-per-side: 60        # base time + 40 x increment, e.g. 3+2 = 260
+  #         max-seconds-per-side: 604
+  #         max-multi-pv: 8
+  #         ponder: "off"                   # any, on or off
+  #         formats: [round-robin, gauntlet]
+  #         max-games: 100
+  #         max-tournaments: 1              # running at the same time, per server
+  #         owners: []                      # only tournaments of these users
   engines: []
   uci:
     handshake-timeout: 10s   # uciok and readyok
