@@ -25,10 +25,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
@@ -80,6 +84,30 @@ public final class LocalMachine implements AutoCloseable {
 					return Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
 				}
 			}
+		}).subscribeOn(scheduler);
+	}
+
+	/**
+	 * Every file under a folder of the class path, read into memory, by its path below the folder ({@code
+	 * index.html}, {@code assets/index.js}). Read once, a running client keeps them even when its jar is replaced
+	 * by a new build.
+	 *
+	 * @param folder the folder, e.g. {@code static}
+	 */
+	public Mono<Map<String, byte[]>> classPathFiles(String folder) {
+		return Mono.fromCallable(() -> {
+			String root = "/" + folder + "/";
+			Map<String, byte[]> files = new TreeMap<>();
+			for (Resource resource : new PathMatchingResourcePatternResolver().getResources("classpath:" + folder + "/**")) {
+				String url = resource.getURL().toString();
+				int at = url.lastIndexOf(root);
+				if (at >= 0 && !url.endsWith("/") && resource.isReadable()) {
+					try (var in = resource.getInputStream()) {
+						files.put(url.substring(at + root.length()), in.readAllBytes());
+					}
+				}
+			}
+			return Map.copyOf(files);
 		}).subscribeOn(scheduler);
 	}
 

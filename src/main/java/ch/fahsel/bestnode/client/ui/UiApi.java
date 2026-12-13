@@ -29,9 +29,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.core.codec.CodecException;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.BodyInserters;
@@ -78,7 +78,13 @@ class UiApi {
 		this.connections = connections;
 	}
 
-	RouterFunction<ServerResponse> routes() {
+	/**
+	 * The API and the UI's files.
+	 *
+	 * @param files the UI's static files by their path, read into memory at start, so that the UI keeps working
+	 *        when the jar of a running client is replaced by a new build
+	 */
+	RouterFunction<ServerResponse> routes(Map<String, byte[]> files) {
 		return RouterFunctions.route()
 			.GET("/api/ping", request -> ServerResponse.noContent().build())
 			.GET("/api/settings", request -> ok(view(settings.current())))
@@ -100,12 +106,20 @@ class UiApi {
 			.GET("/api/events", request -> ServerResponse.ok()
 				.contentType(MediaType.TEXT_EVENT_STREAM)
 				.body(BodyInserters.fromServerSentEvents(events())))
-			.GET("/", request -> ServerResponse.ok()
-				.contentType(MediaType.TEXT_HTML)
-				.bodyValue(new ClassPathResource("static/index.html")))
+			.GET("/", request -> file(files, "index.html"))
+			.GET("/**", request -> file(files, request.path().substring(1)))
 			.build()
-			.and(RouterFunctions.resources("/**", new ClassPathResource("static/")))
 			.filter((request, next) -> next.handle(request).onErrorResume(UiApi::failure));
+	}
+
+	private static Mono<ServerResponse> file(Map<String, byte[]> files, String path) {
+		byte[] content = files.get(path);
+		if (content == null) {
+			return ServerResponse.notFound().build();
+		}
+		return ServerResponse.ok()
+			.contentType(MediaTypeFactory.getMediaType(path).orElse(MediaType.APPLICATION_OCTET_STREAM))
+			.bodyValue(content);
 	}
 
 	private Mono<ServerResponse> addEngine(ServerRequest request) {

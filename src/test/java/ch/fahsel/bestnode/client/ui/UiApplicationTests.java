@@ -13,6 +13,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,6 +73,19 @@ class UiApplicationTests {
 			.value(body -> assertThat(body).contains("<div id=\"root\">"));
 		client.get().uri("/?key=" + server.key()).exchange().expectStatus().isSeeOther().expectHeader().location("/");
 		client.get().uri("/?key=from-an-earlier-start").exchange().expectStatus().isSeeOther();
+	}
+
+	@Test
+	void servesItsFilesFromMemory() {
+		String index = client.get().uri("/").exchange().expectStatus().isOk()
+			.expectHeader().contentTypeCompatibleWith(MediaType.TEXT_HTML)
+			.expectBody(String.class).returnResult().getResponseBody();
+		Matcher script = Pattern.compile("src=\"/(assets/[^\"]+\\.js)\"").matcher(String.valueOf(index));
+		assertThat(script.find()).isTrue();
+		client.get().uri("/" + script.group(1)).exchange().expectStatus().isOk()
+			.expectHeader().contentTypeCompatibleWith(MediaType.parseMediaType("text/javascript"));
+		client.get().uri("/assets/missing.js").exchange().expectStatus().isNotFound();
+		client.get().uri("/../application.yml").exchange().expectStatus().isNotFound();
 	}
 
 	@Test
