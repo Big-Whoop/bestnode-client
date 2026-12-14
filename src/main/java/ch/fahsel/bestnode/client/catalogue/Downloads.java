@@ -47,6 +47,7 @@ public class Downloads {
 		this.machine = machine;
 		this.properties = properties;
 		this.http = HttpClient.create()
+			.resolver(machine.hostNames())
 			.proxyWithSystemProperties()
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) CONNECT.toMillis())
 			.responseTimeout(CONNECT)

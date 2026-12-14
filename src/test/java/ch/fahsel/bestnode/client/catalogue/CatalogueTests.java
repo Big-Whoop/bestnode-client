@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client.catalogue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.Processor;
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,7 +52,7 @@ class CatalogueTests {
 			String release = engine.source().getPath().replaceFirst("/tree/.*", "/releases/download/");
 			for (CatalogueEngine.Build build : engine.builds()) {
 				assertThat(build.url().getScheme()).isEqualTo("https");
-				assertThat(new Downloads(null, PROPERTIES).allowed(build.url())).as(build.url().toString()).isTrue();
+				assertThat(new Downloads(new LocalMachine(), PROPERTIES).allowed(build.url())).as(build.url().toString()).isTrue();
 				assertThat(build.url().getPath()).as(engine.id()).startsWith(release).doesNotContain("latest");
 				assertThat(build.sha256()).hasSize(64);
 				assertThat(build.size()).isGreaterThan(1_000_000);
