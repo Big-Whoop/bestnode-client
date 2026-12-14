@@ -10,6 +10,7 @@ import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
 import ch.fahsel.bestnode.client.selfplay.RecordingExit;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
+import ch.fahsel.bestnode.client.ui.UiServer;
 import ch.fahsel.bestnode.protocol.Assign;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
@@ -39,6 +40,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.WebTestClient;
 
 /**
  * Connecting by hand (F10): one server at a time, disconnecting now or after the running games, a refusal, a
@@ -67,6 +72,9 @@ class ConnectionsApplicationTests {
 
 	@Autowired
 	private RecordingExit exit;
+
+	@Autowired
+	private UiServer ui;
 
 	@DynamicPropertySource
 	static void server(DynamicPropertyRegistry registry) {
@@ -184,6 +192,32 @@ class ConnectionsApplicationTests {
 		finally {
 			settings.update(current -> current.withEngine(fake)).block();
 		}
+	}
+
+	@Test
+	void theEnginesAndThePlayTabAreLockedWhileConnectedAndTheServersAreNot() {
+		WebTestClient client = WebTestClient.bindToServer().baseUrl("http://localhost:" + ui.port())
+			.responseTimeout(WAIT).build();
+		connections.connect("one");
+		signIn();
+		String origin = "http://localhost:" + ui.port();
+		client.put().uri("/api/play").header(HttpHeaders.ORIGIN, origin).contentType(MediaType.APPLICATION_JSON)
+			.bodyValue("{\"limits\": {\"threads\": 1}}").exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT)
+			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("Disconnect first"));
+		client.post().uri("/api/engines/fake/enabled").header(HttpHeaders.ORIGIN, origin)
+			.contentType(MediaType.APPLICATION_JSON).bodyValue("{\"enabled\": false}").exchange().expectStatus()
+			.isEqualTo(HttpStatus.CONFLICT);
+		client.get().uri("/api/settings").exchange().expectStatus().isOk().expectBody()
+			.jsonPath("$.locked").isEqualTo(true);
+		// servers stay editable, and disconnecting works
+		client.put().uri("/api/servers/gone").header(HttpHeaders.ORIGIN, origin).contentType(MediaType.APPLICATION_JSON)
+			.bodyValue("{\"id\": \"gone\", \"url\": \"" + GONE.url() + "\", \"name\": \"box-4\", \"connectTimeout\": \"5s\"}").exchange().expectStatus().isOk();
+		client.post().uri("/api/disconnect").header(HttpHeaders.ORIGIN, origin).contentType(MediaType.APPLICATION_JSON)
+			.bodyValue("{\"when\": \"now\"}").exchange().expectStatus().is2xxSuccessful();
+		await().atMost(WAIT).until(() -> !connections.state().active());
+		client.get().uri("/api/settings").exchange().expectStatus().isOk().expectBody()
+			.jsonPath("$.locked").isEqualTo(false);
+		assertThat(settings.current().engine("fake").orElseThrow().enabled()).isTrue();
 	}
 
 	@Test
