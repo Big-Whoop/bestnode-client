@@ -14,11 +14,20 @@ concurrency:
 
 jobs:
   build:
-    # Runner scale set on llmb in Peter's homelab (nixos-infra, clusters/cpl/github-runners).
-    # Before this repository goes public, fork pull requests must not reach this runner.
-    runs-on: bestnode-client-bld
+    # Runner scale set on llmb in Peter's homelab (nixos-infra, clusters/cpl/github-runners). A pull request from a
+    # fork never reaches it (server ADR 0045): its build would run a stranger's code in Peter's LAN. The job keeps its
+    # name, so the required check "build" reports, and fails on a GitHub-hosted runner instead; a maintainer who wants
+    # the change pushes it to a branch of this repository. A fork can change this file too: that is why GitHub asks
+    # for approval before any workflow of an outside contributor runs, and a run whose .github/ changed is not approved.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'bestnode-client-bld' }}
     timeout-minutes: 30
     steps:
+      - name: Not from a fork
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "Pull requests from forks are not built here: the build runs on self-hosted runners (server ADR 0045)."
+          echo "A maintainer who wants the change pushes it to a branch of this repository and opens the pull request from there."
+          exit 1
       - uses: actions/checkout@v5
         with:
           # The whole history, so that the pull request's base commit is there to diff against.
