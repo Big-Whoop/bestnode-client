@@ -57,11 +57,11 @@ echo "== image with $engine"
 "$engine" build -q -f "$root/container/Containerfile" -t ghcr.io/big-whoop/bestnode-client:smoke "$work/context"
 
 cp "$root/container/compose.yaml" "$work/client/"
+# the jar under test, not a release it would update itself to
+printf 'services:\n  client:\n    environment:\n      BESTNODE_UPDATE_CHECK: "false"\n' > "$work/client/smoke.yaml"
 if [ -n "${BESTNODE_ENGINE:-}" ]; then
   install -m 755 "$BESTNODE_ENGINE" "$work/client/engines/engine"
-  printf 'services:\n  client:\n    volumes:\n      - ./engines:/engines:ro,z\n' > "$work/client/smoke.yaml"
-else
-  printf 'services:\n  client: {}\n' > "$work/client/smoke.yaml"
+  printf '    volumes:\n      - ./engines:/engines:ro,z\n' >> "$work/client/smoke.yaml"
 fi
 
 # --- helpers ---------------------------------------------------------------------------------------------------
