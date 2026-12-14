@@ -16,7 +16,7 @@ import reactor.netty.http.websocket.WebsocketOutbound;
 import tools.jackson.databind.json.JsonMapper;
 
 /** A server with one WebSocket endpoint, played by the test: it sends what the test says and keeps what it gets. */
-final class FakeServer implements AutoCloseable {
+public final class FakeServer implements AutoCloseable {
 
 	private final JsonMapper json = JsonMapper.builder().build();
 
@@ -42,7 +42,7 @@ final class FakeServer implements AutoCloseable {
 
 	private final BlockingQueue<Long> polls = new LinkedBlockingQueue<>();
 
-	FakeServer() {
+	public FakeServer() {
 		server = HttpServer.create()
 			.host("127.0.0.1")
 			.port(0)
@@ -90,11 +90,11 @@ final class FakeServer implements AutoCloseable {
 			.bindNow();
 	}
 
-	URI url() {
+	public URI url() {
 		return URI.create("ws://127.0.0.1:" + server.port() + "/ws/client");
 	}
 
-	void send(Message message) {
+	public void send(Message message) {
 		outgoing.get().tryEmitNext(json.writeValueAsString(message));
 	}
 
@@ -146,7 +146,7 @@ final class FakeServer implements AutoCloseable {
 	}
 
 	/** The next message of the given type from the client; messages of other types before it are skipped. */
-	<T extends Message> T next(Class<T> type, Duration timeout) {
+	public <T extends Message> T next(Class<T> type, Duration timeout) {
 		long deadline = System.nanoTime() + timeout.toNanos();
 		while (true) {
 			Message message;

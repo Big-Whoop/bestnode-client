@@ -559,6 +559,7 @@ class UiApi {
 					.map(changed -> event("settings", view(changed))),
 				connections.states().map(state -> event("connection", state)),
 				connections.games().map(playing -> event("games", playing)),
+				connections.notices().map(notice -> event("maintenance", notice)),
 				Flux.interval(Duration.ZERO, LOAD_INTERVAL).map(tick -> games.load()).distinctUntilChanged()
 					.map(load -> event("load", load)),
 				log.added().map(line -> event("logline", line)),

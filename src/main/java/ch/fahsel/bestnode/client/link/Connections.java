@@ -1,12 +1,16 @@
 package ch.fahsel.bestnode.client.link;
 
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
 import ch.fahsel.bestnode.client.settings.SettingsNotFoundException;
+import ch.fahsel.bestnode.protocol.Maintenance;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
@@ -32,6 +36,11 @@ import reactor.core.publisher.Sinks;
  * ADR 0021): at once, then with the {@link Backoff}, until it is signed in again or the user disconnects. Not after
  * a disconnect, a refusal or an incompatible protocol. The games and their engines are kept across a lost connection
  * (F12, server ADR 0022): they belong to the connect by hand, its {@link ServerLink.Table}, and end with it.
+ *
+ * <p>A server's scheduled update (F27, server ADR 0046) is kept as a {@link MaintenanceNotice}, also in a file next
+ * to the settings, so that it outlasts the client's own update and a restart: from T until {@code reconnectAt} the
+ * client does not connect to that server, neither to reconnect nor for a connect by hand or at start; it waits, then
+ * tries with its backoff until it is signed in.
  */
 @Component
 public class Connections implements SmartLifecycle {
@@ -45,6 +54,12 @@ public class Connections implements SmartLifecycle {
 	 */
 	private static final List<Integer> REFUSALS = List.of(4000, 4001, 4002, 4003, 4004, 4005);
 
+	/** The file next to the settings that keeps a server's scheduled update (F27). */
+	static final String NOTICE_FILE = "server-update";
+
+	/** Up to this much after {@code reconnectAt}, so that a server's clients do not all come back in one instant. */
+	private static final Duration RECONNECT_SPREAD = Duration.ofSeconds(10);
+
 	private final ServerLink link;
 
 	private final DeviceAuthorization authorization;
@@ -53,7 +68,15 @@ public class Connections implements SmartLifecycle {
 
 	private final ServerProperties legacy;
 
+	private final LocalMachine machine;
+
 	private final Clock clock;
+
+	private final AtomicReference<Optional<MaintenanceNotice>> notice = new AtomicReference<>(Optional.empty());
+
+	private final Sinks.Many<MaintenanceNotice.View> notices = Sinks.many().replay().latest();
+
+	private final Sinks.Many<Optional<MaintenanceNotice>> saves = Sinks.many().unicast().onBackpressureBuffer();
 
 	private final Sinks.Many<Command> commands = Sinks.many().unicast().onBackpressureBuffer();
 
@@ -67,21 +90,26 @@ public class Connections implements SmartLifecycle {
 
 	private volatile boolean started;
 
-	public Connections(ServerLink link, DeviceAuthorization authorization, Settings settings, ServerProperties legacy) {
+	public Connections(ServerLink link, DeviceAuthorization authorization, Settings settings, ServerProperties legacy,
+			LocalMachine machine) {
 		this.link = link;
+		this.machine = machine;
 		this.authorization = authorization;
 		this.settings = settings;
 		this.legacy = legacy;
 		this.clock = Clock.systemUTC();
 		this.state = new AtomicReference<>(ConnectionState.offline(null, clock.instant(), null));
 		states.tryEmitNext(state.get());
+		notices.tryEmitNext(new MaintenanceNotice.View(null));
 	}
 
 	@Override
 	public void start() {
 		started = true;
-		running = takeOverLegacyServer()
-			.thenMany(commands.asFlux().switchMap(this::run))
+		Flux<Void> connecting = restoreNotice().then(takeOverLegacyServer())
+			.thenMany(commands.asFlux().switchMap(this::run));
+		Flux<Void> saving = saves.asFlux().concatMap(this::save);
+		running = Flux.merge(connecting, saving)
 			.subscribe(ignored -> {
 			}, error -> LOG.error("Connecting failed: {}", error.getMessage(), error));
 	}
@@ -194,6 +222,16 @@ public class Connections implements SmartLifecycle {
 		return states.asFlux();
 	}
 
+	/** What a server told of its scheduled update (F27), if anything. */
+	public Optional<MaintenanceNotice> notice() {
+		return notice.get();
+	}
+
+	/** The notice, then every change. */
+	public Flux<MaintenanceNotice.View> notices() {
+		return notices.asFlux();
+	}
+
 	/** The games the client plays now, whenever they change. */
 	public Flux<List<ServerLink.GameView>> games() {
 		return link.games();
@@ -220,13 +258,80 @@ public class Connections implements SmartLifecycle {
 		return Flux.defer(() -> {
 			var tries = new Tries();
 			ServerLink.Table table = link.table(command.server(), drain.get().asMono());
-			Flux<Void> attempts = Mono.just(command.server())
+			Flux<Void> attempts = first(command.server(), tries)
 				.expand(server -> attempt(server, tries, table))
 				.then()
 				.doFinally(signal -> table.close())
 				.flux();
 			return Flux.merge(table.run(), attempts);
 		});
+	}
+
+	/**
+	 * The server of the first attempt: at once, or, while the server updates (F27), at {@code reconnectAt}; such an
+	 * attempt is retried with the backoff even before the client was ever signed in, since the server may still start.
+	 */
+	private Mono<ServersProperties.Server> first(ServersProperties.Server server, Tries tries) {
+		Duration hold = hold(server.id());
+		if (hold == null) {
+			return Mono.just(server);
+		}
+		tries.patient();
+		String id = server.id();
+		MaintenanceNotice waiting = notice.get().orElseThrow();
+		LOG.info("{} updates; connecting from {} on", id, waiting.reconnectAt());
+		update(id, current -> new ConnectionState(id, ConnectionState.Phase.RECONNECTING, clock.instant(), null, null,
+				null, "the server updates", 1, clock.instant().plus(hold)));
+		return Mono.delay(hold).flatMap(tick -> reconnecting(id, true) ? Mono.just(server) : Mono.empty());
+	}
+
+	/** How long a connect to this server waits for its update (F27); null when it need not. */
+	private Duration hold(String id) {
+		Instant now = clock.instant();
+		return notice.get()
+			.filter(known -> known.holds(id, now))
+			.map(known -> Duration.between(now, known.reconnectAt())
+				.plusMillis(ThreadLocalRandom.current().nextLong(RECONNECT_SPREAD.toMillis() + 1)))
+			.orElse(null);
+	}
+
+	/** A server's {@code maintenance}: kept, stored and shown; a cancelled update forgets it. */
+	private synchronized void notice(String id, Maintenance message) {
+		Optional<MaintenanceNotice> changed = MaintenanceNotice.of(id, message);
+		notice.set(changed);
+		notices.tryEmitNext(new MaintenanceNotice.View(changed.orElse(null)));
+		saves.tryEmitNext(changed);
+	}
+
+	/** The stored notice of an update, while its {@code reconnectAt} is still ahead. */
+	private Mono<Void> restoreNotice() {
+		return machine.read(noticeFile())
+			.map(stored -> stored.flatMap(MaintenanceNotice::parse)
+				.filter(known -> known.reconnectAt().isAfter(clock.instant())))
+			.doOnNext(stored -> stored.ifPresent(known -> {
+				LOG.info("{} updates at {}; the client connects to it from {} on", known.server(), known.at(),
+						known.reconnectAt());
+				notice.set(stored);
+				notices.tryEmitNext(new MaintenanceNotice.View(known));
+			}))
+			.onErrorResume(error -> {
+				LOG.warn("The stored server update cannot be read: {}", error.getMessage());
+				return Mono.empty();
+			})
+			.then();
+	}
+
+	private Mono<Void> save(Optional<MaintenanceNotice> changed) {
+		Path file = noticeFile();
+		return (changed.isPresent() ? machine.mark(file, changed.get().stored()).then() : machine.deleteTree(file))
+			.onErrorResume(error -> {
+				LOG.warn("The server update cannot be stored in {}: {}", file, error.getMessage());
+				return Mono.empty();
+			});
+	}
+
+	private Path noticeFile() {
+		return settings.file().toAbsolutePath().resolveSibling(NOTICE_FILE);
 	}
 
 	/**
@@ -280,6 +385,7 @@ public class Connections implements SmartLifecycle {
 							clock.instant(), signedIn.software(), signedIn.protocol(), null, null)
 						.withAccount(signedIn.account()));
 				}
+				case ServerLink.Event.Notice told -> notice(server.id(), told.message());
 				case ServerLink.Event.Closed closed -> {
 					tries.closed(closed.status());
 					if (REFUSALS.contains(closed.status().getCode())) {
@@ -328,12 +434,20 @@ public class Connections implements SmartLifecycle {
 					current.protocol(), code, tries.reason() == null ? "the server closed the connection" : tries.reason()));
 			return null;
 		}
-		if (error instanceof ServerLink.IncompatibleServerException || !tries.everSignedIn()) {
+		if (error instanceof ServerLink.IncompatibleServerException || !tries.retries()) {
 			lost(current, code, why);
 			return null;
 		}
 		int attempt = tries.next();
 		Duration wait = Backoff.before(attempt, ThreadLocalRandom.current().nextDouble());
+		Duration hold = hold(id);
+		if (hold != null && hold.compareTo(wait) > 0) {
+			// the server updates (F27): no attempt before reconnectAt
+			LOG.info("{} updates; reconnecting from {} on", id, clock.instant().plus(hold));
+			set(new ConnectionState(id, ConnectionState.Phase.RECONNECTING, clock.instant(), current.software(),
+					current.protocol(), code, "the server updates", attempt, clock.instant().plus(hold)));
+			return hold;
+		}
 		LOG.warn("The connection to {} is lost ({}); reconnecting, attempt {} in {} ms", id, why, attempt,
 				wait.toMillis());
 		set(new ConnectionState(id, ConnectionState.Phase.RECONNECTING, clock.instant(), current.software(),
@@ -414,6 +528,8 @@ public class Connections implements SmartLifecycle {
 
 		private boolean everSignedIn;
 
+		private boolean patient;
+
 		private int attempt;
 
 		private CloseStatus status;
@@ -431,8 +547,13 @@ public class Connections implements SmartLifecycle {
 			status = closed;
 		}
 
-		synchronized boolean everSignedIn() {
-			return everSignedIn;
+		/** The first attempt waited for a server's update (F27): it is retried like a lost connection. */
+		synchronized void patient() {
+			patient = true;
+		}
+
+		synchronized boolean retries() {
+			return everSignedIn || patient;
 		}
 
 		synchronized int next() {

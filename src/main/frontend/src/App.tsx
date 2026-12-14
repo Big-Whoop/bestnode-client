@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Logo } from '@/components/Logo';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
+import { maintenanceAction, maintenanceLine } from '@/lib/maintenance';
 import { updateLine } from '@/lib/update';
-import type { UpdateView } from '@/lib/types';
+import type { ConnectionState, MaintenanceNotice, UpdateView } from '@/lib/types';
 import { describe, tone } from '@/lib/connection';
 import { useLive } from '@/lib/live';
 import { usePage, type Page } from '@/lib/router';
@@ -55,6 +56,39 @@ function UpdateBanner({ update }: { update: UpdateView | null }) {
       )}
       {update.state === 'undone' && update.undone && <span className="text-muted-foreground">: {update.undone.reason}</span>}
       {error && <span className="text-danger">{error}</span>}
+    </div>
+  );
+}
+
+/** The yellow notice at the top centre (F27): a server's scheduled update, or a refusal of this client as too old. */
+function MaintenanceBanner({ notice, connection, update }: { notice: MaintenanceNotice | null; connection: ConnectionState | null; update: UpdateView | null }) {
+  const [error, setError] = useState<string | null>(null);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    // the line changes at T and disappears at reconnectAt
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const line = maintenanceLine(notice, connection, update?.version);
+  if (line === null) {
+    return null;
+  }
+  const action = maintenanceAction(notice, connection, update);
+  return (
+    <div className="mb-3 flex justify-center" data-maintenance>
+      <div role="status" className="rounded-md bg-warning px-3 py-1.5 text-center text-sm font-medium text-card">
+        {line}
+        {action === 'update-now' && (
+          <>
+            {' · '}
+            <button type="button" className="underline" onClick={() => api.installUpdate().catch((e: Error) => setError(e.message))}>
+              Update now
+            </button>
+          </>
+        )}
+        {action === 'updating' && ' · Updating…'}
+        {error && ` · ${error}`}
+      </div>
     </div>
   );
 }
@@ -149,6 +183,7 @@ export function App() {
           </Button>
         </div>
       </header>
+      <MaintenanceBanner notice={live.maintenance} connection={connection} update={live.update} />
       <UpdateBanner update={live.update} />
       <main>
         {settings === null ? (
@@ -160,7 +195,7 @@ export function App() {
         ) : page === 'servers' ? (
           <ServersPage settings={settings} connection={connection} games={games} onSaved={replaceSettings} />
         ) : page === 'general' ? (
-          <GeneralPage settings={settings} update={live.update} />
+          <GeneralPage settings={settings} update={live.update} maintenance={live.maintenance} />
         ) : (
           <StatusPage live={live} settings={settings} />
         )}

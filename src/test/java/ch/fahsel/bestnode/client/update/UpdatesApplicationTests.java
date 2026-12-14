@@ -4,7 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import ch.fahsel.bestnode.client.engine.FakeEngines;
+import ch.fahsel.bestnode.client.link.Connections;
+import ch.fahsel.bestnode.client.link.FakeServer;
+import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
+import ch.fahsel.bestnode.protocol.Engines;
+import ch.fahsel.bestnode.protocol.Hello;
+import ch.fahsel.bestnode.protocol.Maintenance;
+import ch.fahsel.bestnode.protocol.Version;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +21,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
@@ -58,6 +67,12 @@ class UpdatesApplicationTests {
 
 	private static final FakeLauncher LAUNCHER = new FakeLauncher(APP, null);
 
+	/** A BestNode server that tells of its scheduled update (F27). */
+	private static final FakeServer PLAY = new FakeServer();
+
+	@Autowired
+	private Connections connections;
+
 	@Autowired
 	private Updates updates;
 
@@ -67,6 +82,10 @@ class UpdatesApplicationTests {
 		registry.add("bestnode.update.url", () -> "http://127.0.0.1:" + SERVER.port() + "/update.json");
 		registry.add("bestnode.update.public-key", () -> TestKeys.publicPem(TestKeys.KEY));
 		registry.add("bestnode.update.check", () -> "true");
+		FakeEnginesProperties.register(registry, FakeEngines.engine("fake"), "bestnode.engines[0]");
+		registry.add("bestnode.servers[0].id", () -> "play");
+		registry.add("bestnode.servers[0].name", () -> "box-8");
+		registry.add("bestnode.servers[0].url", () -> PLAY.url().toString());
 	}
 
 	@TestConfiguration
@@ -82,6 +101,7 @@ class UpdatesApplicationTests {
 	@AfterAll
 	static void close() {
 		SERVER.disposeNow();
+		PLAY.close();
 	}
 
 	@BeforeEach
@@ -145,6 +165,29 @@ class UpdatesApplicationTests {
 		checked();
 		await().atMost(Duration.ofSeconds(10)).until(() -> LAUNCHER.switches.size() == 1);
 		assertThat(APP.resolve(Updates.LAST_AUTO)).exists();
+	}
+
+	@Test
+	void installsAtOnceAVersionTheServerNeedsAlthoughOneWasInstalledByItselfToday() throws IOException {
+		updates.automatic(true).block(Duration.ofSeconds(5));
+		Files.writeString(APP.resolve(Updates.LAST_AUTO), Instant.now().toString());
+		MANIFEST.set(TestKeys.signed(manifest("9.6.0", 25, sha256(JAR), JAR.length), TestKeys.KEY));
+		connections.connect("play");
+		PLAY.next(Hello.class, Duration.ofSeconds(10));
+		PLAY.send(new Hello(Version.current(), "bestnode-server", null, null));
+		PLAY.next(Engines.class, Duration.ofSeconds(10));
+
+		// free: no more game before T, and the server needs 9.6.0 from T on
+		PLAY.send(new Maintenance(Maintenance.Phase.FREE, Instant.now().plusSeconds(600), "9.6.0",
+				Instant.now().plusSeconds(720)));
+
+		await().atMost(Duration.ofSeconds(10)).until(() -> LAUNCHER.switches.size() == 1);
+		assertThat(Files.readString(APP.resolve(Updates.CURRENT))).isEqualTo("9.6.0");
+		assertThat(Files.readString(APP.resolve(Updates.RECONNECT))).as("connects again after the switch")
+			.isEqualTo("play");
+		Files.delete(APP.resolve(Updates.RECONNECT));
+		Files.delete(APP.resolve(Updates.LAST_AUTO));
+		connections.disconnect(false);
 	}
 
 	@Test

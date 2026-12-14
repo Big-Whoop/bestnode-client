@@ -3,10 +3,12 @@ package ch.fahsel.bestnode.client.update;
 import ch.fahsel.bestnode.client.catalogue.Downloads;
 import ch.fahsel.bestnode.client.link.ConnectionState;
 import ch.fahsel.bestnode.client.link.Connections;
+import ch.fahsel.bestnode.client.link.MaintenanceNotice;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.Measurements;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
+import ch.fahsel.bestnode.protocol.Maintenance;
 import java.net.URI;
 import java.nio.file.Path;
 import java.security.PublicKey;
@@ -69,6 +71,9 @@ public class Updates implements SmartLifecycle {
 
 	private static final Duration AUTO_EVERY = Duration.ofDays(1);
 
+	/** How often a client the server needs newer checks again until the version is published (F27). */
+	private static final Duration NEEDED_EVERY = Duration.ofMinutes(5);
+
 	private final Downloads downloads;
 
 	private final LocalMachine machine;
@@ -100,6 +105,14 @@ public class Updates implements SmartLifecycle {
 	private final Sinks.Many<Job> jobs = Sinks.many().unicast().onBackpressureBuffer();
 
 	private final Sinks.Many<UpdateView> changes = Sinks.many().replay().latest();
+
+	/**
+	 * Why an update is installed at once, not at most once a day (F27): the version a server needs ({@code free} or
+	 * {@code update} of its scheduled update), or {@link #ANY} after a refusal of this client's protocol.
+	 */
+	private final AtomicReference<Optional<String>> needed = new AtomicReference<>(Optional.empty());
+
+	private static final String ANY = "";
 
 	/** Set once a switch is under way: no second install, step back or check after it. */
 	private final java.util.concurrent.atomic.AtomicBoolean switching = new java.util.concurrent.atomic.AtomicBoolean();
@@ -200,9 +213,13 @@ public class Updates implements SmartLifecycle {
 		Flux<Void> checking = view.get().checking() != null ? Flux.empty()
 				: Flux.merge(Flux.interval(Duration.ZERO, properties.interval()).map(tick -> false),
 						connections.states()
-							.filter(state -> state.phase() == ConnectionState.Phase.REFUSED
-									&& Integer.valueOf(PROTOCOL_REFUSED).equals(state.code()))
+							.filter(Updates::refusedProtocol)
+							.doOnNext(state -> needed.set(Optional.of(ANY)))
 							.map(state -> true),
+						connections.notices().filter(this::needsNewer).map(notice -> true),
+						Flux.interval(NEEDED_EVERY, NEEDED_EVERY)
+							.filter(tick -> needed.get().isPresent() && view.get().state() != State.READY)
+							.map(tick -> true),
 						checks.asFlux())
 					.onBackpressureLatest()
 					.filter(ignored -> !switching.get())
@@ -239,6 +256,38 @@ public class Updates implements SmartLifecycle {
 	public int getPhase() {
 		// after the web UI, so that "started" means the UI answers
 		return Integer.MAX_VALUE - 1000;
+	}
+
+	private static boolean refusedProtocol(ConnectionState state) {
+		return state.phase() == ConnectionState.Phase.REFUSED && Integer.valueOf(PROTOCOL_REFUSED).equals(state.code());
+	}
+
+	/**
+	 * Whether a server's scheduled update needs a newer client than this one, now that the client gets no more game
+	 * ({@code free}) or the server updates ({@code update}); notes the version for {@link #automatically()}. A
+	 * notice that needs nothing newer forgets it.
+	 */
+	private boolean needsNewer(MaintenanceNotice.View view) {
+		MaintenanceNotice notice = view.notice();
+		boolean newer = notice != null && notice.client() != null && Versions.valid(notice.client())
+				&& Versions.compare(notice.client(), version) > 0
+				&& (notice.phase() == Maintenance.Phase.FREE || notice.phase() == Maintenance.Phase.UPDATE);
+		if (newer) {
+			LOG.info("{} needs BestNode client {} from {} on; checking for it now", notice.server(), notice.client(),
+					notice.at());
+			needed.set(Optional.of(notice.client()));
+		}
+		else {
+			needed.updateAndGet(current -> current.filter(ANY::equals));
+		}
+		return newer;
+	}
+
+	/** Whether the ready version is one a server needs now (F27), so that it is installed at once. */
+	private boolean neededNow(String latest) {
+		return needed.get()
+			.filter(wanted -> wanted.equals(ANY) || latest != null && Versions.compare(latest, wanted) >= 0)
+			.isPresent();
 	}
 
 	/** What the app folder says: automatic or not, the previous version, an update undone, when this one started. */
@@ -344,10 +393,23 @@ public class Updates implements SmartLifecycle {
 		return measured.then(connect)
 			.then(connections.states()
 				.filter(state -> id.equals(state.server()))
-				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED || !state.active())
+				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED || !state.active()
+						|| waitsForUpdate(id))
 				.next()
-				.flatMap(state -> state.phase() == ConnectionState.Phase.CONNECTED ? Mono.<Void>empty()
+				.flatMap(state -> state.phase() == ConnectionState.Phase.CONNECTED || waitsForUpdate(id)
+						? Mono.<Void>empty()
 						: Mono.error(new UpdateException("it could not connect to " + id + " again: " + state.reason()))));
+	}
+
+	/**
+	 * Whether the client waits for this server's update (F27) to connect: the new version runs and does as told, so
+	 * its start counts as confirmed; the server is not there to sign in to before {@code reconnectAt}.
+	 */
+	private boolean waitsForUpdate(String id) {
+		Instant now = clock.instant();
+		return connections.notice()
+			.filter(notice -> notice.server().equals(id) && now.isBefore(notice.reconnectAt()))
+			.isPresent() && connections.state().phase() == ConnectionState.Phase.RECONNECTING;
 	}
 
 	private Mono<Void> undo(Path at, String server, Throwable error) {
@@ -474,14 +536,16 @@ public class Updates implements SmartLifecycle {
 		String latest = view.get().latest();
 		return Mono.zip(machine.modified(folder.resolve(LAST_AUTO)),
 				machine.modified(folder.resolve(latest).resolve(DECLINED))).flatMap(found -> {
-			if (found.getT1().isPresent() && found.getT1().get().plus(AUTO_EVERY).isAfter(clock.instant())
+			boolean now = neededNow(latest);
+			if (!now && found.getT1().isPresent() && found.getT1().get().plus(AUTO_EVERY).isAfter(clock.instant())
 					|| found.getT2().isPresent()) {
 				return Mono.empty();
 			}
 			if (!switching.compareAndSet(false, true)) {
 				return Mono.empty();
 			}
-			LOG.info("Installing BestNode client {} automatically once no game runs", latest);
+			LOG.info("Installing BestNode client {} automatically once no game runs{}", latest,
+					now ? ", as the server needs it" : "");
 			ask(new Job(false, true));
 			return Mono.empty();
 		});
@@ -499,7 +563,8 @@ public class Updates implements SmartLifecycle {
 			return Mono.error(new UpdateException("only the installed client can install updates"));
 		}
 		ConnectionState before = connections.state();
-		String server = before.active() ? before.server() : null;
+		// a server that refused this client's protocol is connected to again with the new version (F27)
+		String server = before.active() || refusedProtocol(before) ? before.server() : null;
 		change(current -> current.with(State.INSTALLING, null));
 		Mono<Void> drained = Mono.defer(() -> {
 			if (!connections.state().active()) {
