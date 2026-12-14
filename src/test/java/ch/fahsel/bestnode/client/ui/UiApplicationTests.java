@@ -275,6 +275,8 @@ class UiApplicationTests {
 		get("/api/engines/" + second + "/options").expectStatus().isNoContent();
 		change("PUT", "/api/engines/" + second + "/options", "{\"options\": {\"Hash\": \"64\"}}").expectStatus()
 			.isEqualTo(HttpStatus.CONFLICT);
+		// the measurement records the id name too; the fake engine's name carries its process id
+		awaitMeasured();
 
 		JsonNode read = change("POST", "/api/engines/" + second + "/options/read", "{}").expectStatus().isOk()
 			.expectBody(JsonNode.class).returnResult().getResponseBody();
