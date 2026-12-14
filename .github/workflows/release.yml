@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# one release at a time: two runs of the same version would race to the tag
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   # what the client needs from the JDK (jdeps --print-module-deps, plus java.logging for the launcher, and jdk.net,
   # which dbus-java reads the session bus's peer credentials with: F29's tray icon on Linux)
