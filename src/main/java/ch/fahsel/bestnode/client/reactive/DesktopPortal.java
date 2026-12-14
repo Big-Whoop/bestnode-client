@@ -23,8 +23,13 @@ import java.util.Optional;
  */
 final class DesktopPortal {
 
-	/** The bus's answer to a method call: its return, or an error with its name. */
-	record Answer(boolean error, String errorName) {
+	/** Whether the portal opened the address; else why not, for the log. */
+	record Answer(boolean opened, String reason) {
+	}
+
+	/** A message read from the bus: the header fields the client needs and the body. */
+	record Message(byte type, long replySerial, String path, String interfaceName, String member, String errorName,
+			ByteBuffer body) {
 	}
 
 	private static final byte METHOD_CALL = 1;
@@ -32,6 +37,8 @@ final class DesktopPortal {
 	private static final byte METHOD_RETURN = 2;
 
 	private static final byte ERROR = 3;
+
+	private static final byte SIGNAL = 4;
 
 	private static final byte FIELD_PATH = 1;
 
@@ -46,6 +53,11 @@ final class DesktopPortal {
 	private static final byte FIELD_DESTINATION = 6;
 
 	private static final byte FIELD_SIGNATURE = 8;
+
+	private static final String REQUEST = "org.freedesktop.portal.Request";
+
+	/** The token that names the portal's request; unique per connection, which is all the portal asks. */
+	private static final String TOKEN = "bestnode";
 
 	/** The longest message the client reads; the bus allows more, but its answers here are a few hundred bytes. */
 	private static final int LONGEST_MESSAGE = 1 << 20;
@@ -81,36 +93,79 @@ final class DesktopPortal {
 		return Optional.empty();
 	}
 
-	/** Asks the portal on the bus at the socket to open the address. */
+	/**
+	 * Asks the portal on the bus at the socket to open the address and waits for its response: the portal may first
+	 * ask the user for the application, and it ends a request whose sender has left the bus.
+	 */
 	static Answer open(Path bus, URI address) throws IOException {
 		try (SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(bus))) {
 			authenticate(channel);
 			write(channel, call(1, "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "org.freedesktop.DBus",
 					"", new Marshal()));
-			Marshal arguments = new Marshal();
-			arguments.string("");
-			arguments.string(address.toString());
-			// the options, a{sv}: none; an empty array is still padded to its entries' alignment
-			arguments.align(4);
-			arguments.uint32(0);
-			arguments.align(8);
-			write(channel, call(2, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI", "OpenURI",
-					"org.freedesktop.portal.Desktop", "ssa{sv}", arguments));
+			String name = readReplyTo(channel, 1).body().map(DesktopPortal::string).orElse("");
+			Marshal match = new Marshal();
+			match.string("type='signal',interface='" + REQUEST + "',member='Response'");
+			write(channel, call(2, "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "org.freedesktop.DBus",
+					"s", match));
+			Optional<String> refused = readReplyTo(channel, 2).error();
+			if (refused.isPresent()) {
+				return new Answer(false, "the session bus refused to pass on the response: " + refused.get());
+			}
+			write(channel, call(3, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI", "OpenURI",
+					"org.freedesktop.portal.Desktop", "ssa{sv}", openUri(address)));
+			// the request's path, as the portal names it from the client's bus name and the token; its return names
+			// the path it actually uses, and its response may come before that return
+			String request = requestPath(name);
 			while (true) {
-				Answer answer = readAnswerTo(channel, 2);
-				if (answer != null) {
-					return answer;
+				Message message = read(channel);
+				if (message.replySerial() == 3 && message.type() == ERROR) {
+					return new Answer(false, message.errorName());
+				}
+				if (message.replySerial() == 3 && message.type() == METHOD_RETURN) {
+					request = string(message.body());
+				}
+				else if (message.type() == SIGNAL && REQUEST.equals(message.interfaceName())
+						&& "Response".equals(message.member()) && request.equals(message.path())) {
+					long code = Integer.toUnsignedLong(message.body().getInt(0));
+					return code == 0 ? new Answer(true, "")
+							: new Answer(false, code == 1 ? "the user cancelled" : "the portal could not open it");
 				}
 			}
 		}
 	}
 
-	/** SASL EXTERNAL with this process's user id, as every bus accepts on its Unix socket. */
+	/** The body of OpenURI: no parent window, the address, and the handle token as the only option. */
+	static Marshal openUri(URI address) {
+		Marshal body = new Marshal();
+		body.string("");
+		body.string(address.toString());
+		// a{sv} with one entry; the entries start 8-aligned, so they are marshalled on their own from 0, and the
+		// array's length counts them without the padding after the length
+		Marshal entries = new Marshal();
+		entries.string("handle_token");
+		entries.signature("s");
+		entries.string(TOKEN);
+		byte[] encoded = entries.toByteArray();
+		body.uint32(encoded.length);
+		body.align(8);
+		body.raw(encoded);
+		return body;
+	}
+
+	/** The path the portal gives the request of the client with the bus name, by the portal's documented scheme. */
+	static String requestPath(String name) {
+		String sender = (name.startsWith(":") ? name.substring(1) : name).replace('.', '_');
+		return "/org/freedesktop/portal/desktop/request/" + sender + "/" + TOKEN;
+	}
+
+	/** SASL EXTERNAL; the bus takes the user from the socket's credentials, so the client names none. */
 	private static void authenticate(SocketChannel channel) throws IOException {
-		Object uid = Files.getAttribute(Path.of("/proc/self"), "unix:uid");
-		String hex = HexFormat.of().formatHex(String.valueOf(uid).getBytes(StandardCharsets.US_ASCII));
-		channel.write(ByteBuffer.wrap(("\0AUTH EXTERNAL " + hex + "\r\n").getBytes(StandardCharsets.US_ASCII)));
+		channel.write(ByteBuffer.wrap("\0AUTH EXTERNAL\r\n".getBytes(StandardCharsets.US_ASCII)));
 		String reply = readLine(channel);
+		if (reply.equals("DATA")) {
+			channel.write(ByteBuffer.wrap("DATA\r\n".getBytes(StandardCharsets.US_ASCII)));
+			reply = readLine(channel);
+		}
 		if (!reply.startsWith("OK ")) {
 			throw new IOException("The session bus refused the authentication: " + reply);
 		}
@@ -166,8 +221,25 @@ final class DesktopPortal {
 		}
 	}
 
-	/** Reads one message; the answer if it is the return or the error for the serial, else null. */
-	private static Answer readAnswerTo(SocketChannel channel, int serial) throws IOException {
+	/** The return of a method call: its body, or the name of the error. */
+	record Reply(Optional<ByteBuffer> body, Optional<String> error) {
+	}
+
+	/** Reads messages up to the return or the error for the serial; signals before it are passed over. */
+	private static Reply readReplyTo(SocketChannel channel, long serial) throws IOException {
+		while (true) {
+			Message message = read(channel);
+			if (message.replySerial() == serial && message.type() == METHOD_RETURN) {
+				return new Reply(Optional.of(message.body()), Optional.empty());
+			}
+			if (message.replySerial() == serial && message.type() == ERROR) {
+				return new Reply(Optional.empty(), Optional.of(message.errorName()));
+			}
+		}
+	}
+
+	/** Reads one message. */
+	private static Message read(SocketChannel channel) throws IOException {
 		ByteBuffer fixed = readFully(channel, 16);
 		ByteOrder order = switch (fixed.get(0)) {
 			case 'l' -> ByteOrder.LITTLE_ENDIAN;
@@ -175,7 +247,6 @@ final class DesktopPortal {
 			default -> throw new IOException("The session bus sent a message of unknown byte order");
 		};
 		fixed.order(order);
-		byte type = fixed.get(1);
 		long bodyLength = Integer.toUnsignedLong(fixed.getInt(4));
 		long fieldsLength = Integer.toUnsignedLong(fixed.getInt(12));
 		long headerRest = (fieldsLength + 7) / 8 * 8;
@@ -183,52 +254,76 @@ final class DesktopPortal {
 			throw new IOException("The session bus sent a message longer than " + LONGEST_MESSAGE + " bytes");
 		}
 		ByteBuffer rest = readFully(channel, (int) (headerRest + bodyLength)).order(order);
-		return answer(type, rest, (int) fieldsLength, serial);
+		return message(fixed.get(1), rest, (int) fieldsLength);
 	}
 
-	/** The answer in a message's header fields, which start at offset 16 of the message: at 0 of the buffer. */
-	static Answer answer(byte type, ByteBuffer fields, int fieldsLength, int serial) throws IOException {
-		Long replySerial = null;
-		String errorName = "";
-		int position = 0;
-		while (position < fieldsLength) {
-			position = align(position, 8);
-			byte code = fields.get(position);
-			int signatureLength = Byte.toUnsignedInt(fields.get(position + 1));
-			String signature = new String(fields.array(), fields.arrayOffset() + position + 2, signatureLength,
-					StandardCharsets.US_ASCII);
-			position += 2 + signatureLength + 1;
-			switch (signature) {
-				case "u" -> {
-					position = align(position, 4);
-					long value = Integer.toUnsignedLong(fields.getInt(position));
-					position += 4;
-					if (code == FIELD_REPLY_SERIAL) {
-						replySerial = value;
+	/**
+	 * A message from its type and what follows the fixed part: the header fields, which start at offset 16 of the
+	 * message and so at 0 here, then the body at the next multiple of 8.
+	 */
+	static Message message(byte type, ByteBuffer rest, int fieldsLength) throws IOException {
+		try {
+			long replySerial = -1;
+			String path = "";
+			String interfaceName = "";
+			String member = "";
+			String errorName = "";
+			int position = 0;
+			while (position < fieldsLength) {
+				position = align(position, 8);
+				byte code = rest.get(position);
+				int signatureLength = Byte.toUnsignedInt(rest.get(position + 1));
+				String signature = text(rest, position + 2, signatureLength);
+				position += 2 + signatureLength + 1;
+				switch (signature) {
+					case "u" -> {
+						position = align(position, 4);
+						long value = Integer.toUnsignedLong(rest.getInt(position));
+						position += 4;
+						if (code == FIELD_REPLY_SERIAL) {
+							replySerial = value;
+						}
 					}
-				}
-				case "s", "o" -> {
-					position = align(position, 4);
-					int length = fields.getInt(position);
-					String value = new String(fields.array(), fields.arrayOffset() + position + 4, length,
-							StandardCharsets.UTF_8);
-					position += 4 + length + 1;
-					if (code == FIELD_ERROR_NAME) {
-						errorName = value;
+					case "s", "o" -> {
+						position = align(position, 4);
+						int length = rest.getInt(position);
+						String value = text(rest, position + 4, length);
+						position += 4 + length + 1;
+						switch (code) {
+							case FIELD_PATH -> path = value;
+							case FIELD_INTERFACE -> interfaceName = value;
+							case FIELD_MEMBER -> member = value;
+							case FIELD_ERROR_NAME -> errorName = value;
+							default -> {
+								// a field the client does not need
+							}
+						}
 					}
+					case "g" -> position += 1 + Byte.toUnsignedInt(rest.get(position)) + 1;
+					default -> throw new IOException("The session bus sent a header field of type " + signature);
 				}
-				case "g" -> position += 1 + Byte.toUnsignedInt(fields.get(position)) + 1;
-				default -> throw new IOException("The session bus sent a header field of type " + signature);
 			}
+			int bodyStart = align(fieldsLength, 8);
+			ByteBuffer body = rest.slice(bodyStart, rest.limit() - bodyStart).order(rest.order());
+			return new Message(type, replySerial, path, interfaceName, member, errorName, body);
 		}
-		boolean ours = replySerial != null && replySerial == serial;
-		if (ours && type == METHOD_RETURN) {
-			return new Answer(false, "");
+		catch (IndexOutOfBoundsException | IllegalArgumentException ex) {
+			throw new IOException("The session bus sent a malformed message", ex);
 		}
-		if (ours && type == ERROR) {
-			return new Answer(true, errorName);
+	}
+
+	/** The string or object path at the start of a body. */
+	private static String string(ByteBuffer body) {
+		return text(body, 4, body.getInt(0));
+	}
+
+	private static String text(ByteBuffer buffer, int offset, int length) {
+		if (length < 0 || offset + length > buffer.limit()) {
+			throw new IndexOutOfBoundsException("a string of " + length + " bytes at " + offset);
 		}
-		return null;
+		byte[] bytes = new byte[length];
+		buffer.get(offset, bytes);
+		return new String(bytes, StandardCharsets.UTF_8);
 	}
 
 	private static ByteBuffer readFully(SocketChannel channel, int length) throws IOException {

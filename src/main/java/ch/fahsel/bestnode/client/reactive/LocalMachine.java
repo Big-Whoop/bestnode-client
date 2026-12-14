@@ -5,6 +5,7 @@ import io.netty.resolver.AddressResolverGroup;
 import io.netty.resolver.InetNameResolver;
 import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Promise;
+import java.awt.AWTError;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
@@ -64,8 +65,11 @@ public final class LocalMachine implements AutoCloseable {
 
 	private static final Logger LOG = LoggerFactory.getLogger(LocalMachine.class);
 
-	/** How long the desktop portal may take to answer: it starts on demand, which takes a moment on a cold login. */
-	private static final Duration PORTAL_TIMEOUT = Duration.ofSeconds(10);
+	/**
+	 * How long the desktop portal may take to answer: it starts on demand, which takes a moment on a cold login, and
+	 * it may first ask the user which application opens the address.
+	 */
+	private static final Duration PORTAL_TIMEOUT = Duration.ofSeconds(60);
 
 	private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
 
@@ -586,7 +590,8 @@ public final class LocalMachine implements AutoCloseable {
 				Desktop.getDesktop().browse(address);
 				return true;
 			}
-			catch (UnsupportedOperationException | IOException | LinkageError ex) {
+			catch (IOException | RuntimeException | AWTError | LinkageError ex) {
+				// without a display, for one, Desktop throws an AWTError: the portal may still open it
 				LOG.debug("Java's Desktop could not open a browser", ex);
 				return false;
 			}
@@ -595,28 +600,34 @@ public final class LocalMachine implements AutoCloseable {
 			.subscribeOn(scheduler);
 	}
 
+	/**
+	 * Asks the desktop portal. Every failure becomes false inside the call, so that a cancel by the timeout, which
+	 * interrupts the call and closes its socket, leaves no error for Reactor to drop.
+	 */
 	private Mono<Boolean> portal(URI address) {
-		Optional<Path> bus = DesktopPortal.sessionBus(System.getenv());
-		if (bus.isEmpty()) {
-			LOG.debug("No session bus to ask the desktop portal on");
-			return Mono.just(false);
-		}
 		return Mono.fromCallable(() -> {
-			DesktopPortal.Answer answer = DesktopPortal.open(bus.get(), address);
-			if (answer.error()) {
-				LOG.debug("The desktop portal did not open the address: {}", answer.errorName());
+			try {
+				Optional<Path> bus = DesktopPortal.sessionBus(System.getenv());
+				if (bus.isEmpty()) {
+					LOG.debug("No session bus to ask the desktop portal on");
+					return false;
+				}
+				DesktopPortal.Answer answer = DesktopPortal.open(bus.get(), address);
+				if (!answer.opened()) {
+					LOG.info("The desktop portal did not open the browser: {}", answer.reason());
+				}
+				return answer.opened();
 			}
-			return !answer.error();
+			catch (IOException | RuntimeException ex) {
+				LOG.debug("The desktop portal could not be asked", ex);
+				return false;
+			}
 		})
 			.subscribeOn(scheduler)
 			.timeout(PORTAL_TIMEOUT, Mono.fromSupplier(() -> {
-				LOG.debug("The desktop portal did not answer within {}", PORTAL_TIMEOUT);
+				LOG.info("The desktop portal did not answer within {}", PORTAL_TIMEOUT);
 				return false;
-			}))
-			.onErrorResume(IOException.class, ex -> {
-				LOG.debug("The desktop portal could not be asked", ex);
-				return Mono.just(false);
-			});
+			}));
 	}
 
 	private static boolean linux() {

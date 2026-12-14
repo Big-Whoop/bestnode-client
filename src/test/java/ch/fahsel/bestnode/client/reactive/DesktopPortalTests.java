@@ -1,9 +1,11 @@
 package ch.fahsel.bestnode.client.reactive;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.StandardProtocolFamily;
 import java.net.URI;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
@@ -57,49 +59,92 @@ class DesktopPortalTests {
 	}
 
 	@Test
-	void asksThePortalToOpenTheAddress() throws Exception {
-		DesktopPortal.Answer answer = withBus(List.of(signal(), reply(2, 1, null), reply(2, 2, null)));
+	void writesTheHandleTokenAsAnOption() {
+		// "", the address, then a{sv}: length 33, padding to 8, {"handle_token", <"bestnode">}
+		assertThat(HexFormat.of().formatHex(DesktopPortal.openUri(URI.create("http://x/")).toByteArray()))
+			.isEqualTo("000000000000000009000000687474703a2f2f782f0000002100000000000000"
+					+ "0c00000068616e646c655f746f6b656e000173000800000062657374" + "6e6f646500");
+	}
 
-		assertThat(answer).isEqualTo(new DesktopPortal.Answer(false, ""));
+	@Test
+	void namesTheRequestAsThePortalDoes() {
+		assertThat(DesktopPortal.requestPath(":1.42")).isEqualTo("/org/freedesktop/portal/desktop/request/1_42/bestnode");
+	}
+
+	@Test
+	void opensWhenThePortalResponds() throws Exception {
+		DesktopPortal.Answer answer = withBus(List.of(signal(), reply(1, ":1.42")), List.of(reply(2, null)),
+				List.of(reply(3, REQUEST), response(REQUEST + "-other", 2), response(REQUEST, 0)));
+
+		assertThat(answer).isEqualTo(new DesktopPortal.Answer(true, ""));
+	}
+
+	@Test
+	void takesAResponseThatComesBeforeTheReturn() throws Exception {
+		DesktopPortal.Answer answer = withBus(List.of(reply(1, ":1.42")), List.of(reply(2, null)),
+				List.of(response(REQUEST, 1), reply(3, REQUEST)));
+
+		assertThat(answer).isEqualTo(new DesktopPortal.Answer(false, "the user cancelled"));
 	}
 
 	@Test
 	void reportsThePortalsError() throws Exception {
-		DesktopPortal.Answer answer = withBus(
-				List.of(reply(2, 1, null), reply(3, 2, "org.freedesktop.DBus.Error.ServiceUnknown")));
+		DesktopPortal.Answer answer = withBus(List.of(reply(1, ":1.42")), List.of(reply(2, null)),
+				List.of(error(3, "org.freedesktop.DBus.Error.ServiceUnknown")));
 
-		assertThat(answer).isEqualTo(new DesktopPortal.Answer(true, "org.freedesktop.DBus.Error.ServiceUnknown"));
+		assertThat(answer).isEqualTo(new DesktopPortal.Answer(false, "org.freedesktop.DBus.Error.ServiceUnknown"));
 	}
 
-	/** Opens the web UI's address with a bus that answers with the messages, and checks what the client sent. */
-	private DesktopPortal.Answer withBus(List<byte[]> answers) throws Exception {
+	@Test
+	void failsOnAMalformedMessage() {
+		ByteBuffer fields = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+		fields.put(0, (byte) 1).put(1, (byte) 1).put(2, (byte) 'o').putInt(4, 1000);
+
+		assertThatThrownBy(() -> DesktopPortal.message((byte) 2, fields, 16)).isInstanceOf(IOException.class);
+	}
+
+	private static final String REQUEST = "/org/freedesktop/portal/desktop/request/1_42/bestnode";
+
+	/**
+	 * Opens the web UI's address with a fake bus that answers each of the client's three method calls with the
+	 * messages given for it, and checks what the client sent.
+	 */
+	@SafeVarargs
+	private DesktopPortal.Answer withBus(List<byte[]>... answers) throws Exception {
 		Path socket = folder.resolve("bus");
-		try (ServerSocketChannel server = ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX)) {
+		try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
 			server.bind(UnixDomainSocketAddress.of(socket));
 			CompletableFuture<List<String>> received = CompletableFuture.supplyAsync(() -> serve(server, answers));
 
 			DesktopPortal.Answer answer = DesktopPortal.open(socket, URI.create("http://localhost:8357/#/setup"));
 
 			List<String> messages = received.get(10, TimeUnit.SECONDS);
-			assertThat(messages.get(0)).startsWith("\0AUTH EXTERNAL ").endsWith("\r\n");
-			assertThat(messages.get(1)).isEqualTo("BEGIN\r\n");
-			assertThat(messages.get(2)).contains("Hello");
-			assertThat(messages.get(3)).contains("/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI",
-					"OpenURI", "org.freedesktop.portal.Desktop", "ssa{sv}", "http://localhost:8357/#/setup");
+			assertThat(messages.get(0)).isEqualTo("\0AUTH EXTERNAL\r\n");
+			assertThat(messages.get(1)).isEqualTo("DATA\r\n");
+			assertThat(messages.get(2)).isEqualTo("BEGIN\r\n");
+			assertThat(messages.get(3)).contains("Hello");
+			assertThat(messages.get(4)).contains("AddMatch",
+					"type='signal',interface='org.freedesktop.portal.Request',member='Response'");
+			assertThat(messages.get(5)).contains("/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI",
+					"OpenURI", "org.freedesktop.portal.Desktop", "ssa{sv}", "http://localhost:8357/#/setup",
+					"handle_token", "bestnode");
 			return answer;
 		}
 	}
 
-	private static List<String> serve(ServerSocketChannel server, List<byte[]> answers) {
+	private static List<String> serve(ServerSocketChannel server, List<byte[]>[] answers) {
 		try (SocketChannel client = server.accept()) {
 			List<String> received = new ArrayList<>();
 			received.add(line(client));
+			client.write(ByteBuffer.wrap("DATA\r\n".getBytes(StandardCharsets.US_ASCII)));
+			received.add(line(client));
 			client.write(ByteBuffer.wrap("OK 0123456789abcdef\r\n".getBytes(StandardCharsets.US_ASCII)));
 			received.add(line(client));
-			received.add(message(client));
-			received.add(message(client));
-			for (byte[] answer : answers) {
-				client.write(ByteBuffer.wrap(answer));
+			for (List<byte[]> step : answers) {
+				received.add(message(client));
+				for (byte[] answer : step) {
+					client.write(ByteBuffer.wrap(answer));
+				}
 			}
 			return received;
 		}
@@ -113,7 +158,9 @@ class DesktopPortalTests {
 		ByteBuffer one = ByteBuffer.allocate(1);
 		do {
 			one.clear();
-			client.read(one);
+			if (client.read(one) < 0) {
+				throw new IOException("closed after " + line);
+			}
 			line.write(one.get(0));
 		}
 		while (one.get(0) != '\n');
@@ -125,28 +172,57 @@ class DesktopPortalTests {
 		int body = fixed.getInt(4);
 		int fields = (fixed.getInt(12) + 7) / 8 * 8;
 		ByteBuffer rest = read(client, fields + body);
-		return new String(fixed.array(), StandardCharsets.ISO_8859_1) + new String(rest.array(), StandardCharsets.ISO_8859_1);
+		return new String(fixed.array(), StandardCharsets.ISO_8859_1)
+				+ new String(rest.array(), StandardCharsets.ISO_8859_1);
 	}
 
 	private static ByteBuffer read(SocketChannel client, int length) throws IOException {
 		ByteBuffer buffer = ByteBuffer.allocate(length);
-		while (buffer.hasRemaining() && client.read(buffer) >= 0) {
-			// reads on
+		while (buffer.hasRemaining()) {
+			if (client.read(buffer) < 0) {
+				throw new IOException("closed");
+			}
 		}
 		return buffer;
 	}
 
-	/** A method return (2) or error (3) for the serial, without a body. */
-	private static byte[] reply(int type, int replySerial, String errorName) {
+	/** A method return for the serial, with a string or object path as its body if there is one. */
+	private static byte[] reply(int replySerial, String value) {
+		DesktopPortal.Marshal fields = replySerial(replySerial);
+		DesktopPortal.Marshal body = new DesktopPortal.Marshal();
+		if (value != null) {
+			fields.field((byte) 8, "g", value.startsWith("/") ? "o" : "s");
+			body.string(value);
+		}
+		return message(2, fields, body.toByteArray());
+	}
+
+	private static byte[] error(int replySerial, String errorName) {
+		DesktopPortal.Marshal fields = replySerial(replySerial);
+		fields.field((byte) 4, "s", errorName);
+		return message(3, fields, new byte[0]);
+	}
+
+	private static DesktopPortal.Marshal replySerial(int replySerial) {
 		DesktopPortal.Marshal fields = new DesktopPortal.Marshal();
-		fields.align(8);
 		fields.bytes(5);
 		fields.signature("u");
 		fields.uint32(replySerial);
-		if (errorName != null) {
-			fields.field((byte) 4, "s", errorName);
-		}
-		return message(type, fields);
+		return fields;
+	}
+
+	/** The portal's Response on the request's path: the code, then the results, here none. */
+	private static byte[] response(String path, int code) {
+		DesktopPortal.Marshal fields = new DesktopPortal.Marshal();
+		fields.field((byte) 1, "o", path);
+		fields.field((byte) 2, "s", "org.freedesktop.portal.Request");
+		fields.field((byte) 3, "s", "Response");
+		fields.field((byte) 8, "g", "ua{sv}");
+		DesktopPortal.Marshal body = new DesktopPortal.Marshal();
+		body.uint32(code);
+		body.uint32(0);
+		body.align(8);
+		return message(4, fields, body.toByteArray());
 	}
 
 	/** A signal the client is not waiting for, as the bus sends NameAcquired after Hello. */
@@ -156,12 +232,8 @@ class DesktopPortalTests {
 		fields.field((byte) 3, "s", "NameAcquired");
 		fields.field((byte) 8, "g", "s");
 		DesktopPortal.Marshal body = new DesktopPortal.Marshal();
-		body.string(":1.1");
+		body.string(":1.42");
 		return message(4, fields, body.toByteArray());
-	}
-
-	private static byte[] message(int type, DesktopPortal.Marshal fields) {
-		return message(type, fields, new byte[0]);
 	}
 
 	private static byte[] message(int type, DesktopPortal.Marshal fields, byte[] body) {

@@ -22,8 +22,12 @@ programs from its own configuration, so that would change a rule.
   desktop portal, `org.freedesktop.portal.OpenURI.OpenURI` on the session D-Bus, which every current desktop
   (GNOME, KDE, and the wlroots desktops with their portal) runs and which opens the user's default browser.
 - The client speaks the few D-Bus messages it needs itself (`DesktopPortal`): it connects to the session bus's
-  Unix socket, authenticates with SASL EXTERNAL, says Hello and calls OpenURI. No library and no process. The
-  calls block and run on `LocalMachine`'s virtual threads (ADR 1002); the answer is awaited at most 10 s.
+  Unix socket, authenticates with SASL EXTERNAL from the socket's credentials, says Hello, subscribes to the
+  request's Response signal and calls OpenURI with a handle token. No library and no process.
+- The calls block and run on `LocalMachine`'s virtual threads (ADR 1002). The client waits for the request's
+  response, at most 60 s, because the portal may first ask the user which application opens the address and
+  ends a request whose sender has left the bus. Every failure, a timeout included, means "not opened"; none
+  ends the client.
 - When neither works the client logs the address, as before.
 
 ## Consequences
@@ -31,5 +35,5 @@ programs from its own configuration, so that would change a rule.
 - The process rules stay as they are.
 - A desktop without a portal (a bare window manager) and a bus on an abstract socket only still get no browser;
   the address is in the log, and the AppImage's user can open it by hand.
-- The D-Bus code is small and covers only method calls with string arguments and the replies to them; anything
-  more belongs in a library and a new decision.
+- The D-Bus code is small and covers only method calls with string arguments, their replies and that one
+  signal; anything more belongs in a library and a new decision.
