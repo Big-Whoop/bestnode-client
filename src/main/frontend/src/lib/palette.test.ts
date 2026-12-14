@@ -8,6 +8,13 @@ const sources = import.meta.glob<string>(['/src/**/*.{ts,tsx,css}', '!/src/**/*.
   eager: true,
 });
 
+// The favicon and the repository's logo files (branding/) cannot use the palette's names.
+const logoFiles = import.meta.glob<string>(['/public/*.svg', '../../../../../branding/*.svg'], {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
 const COLOUR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb)\(/g;
 // Tailwind's own colour scales (bg-red-600, text-zinc-500, ...) and black and white bypass the palette.
 const TAILWIND_COLOUR =
@@ -31,7 +38,10 @@ const APPROVED: Record<string, string> = {
   'slate-94': '#e7ebf3',
   'slate-96': '#eef2f9',
   'mist-99': '#f8faff',
+  'graphite-24': '#1d1f23',
   'blue-48': '#3e5c96',
+  'bright-blue-75': '#7fb0ff',
+  'indigo-39': '#2727af',
   'indigo-50': '#4b4bd7',
   'indigo-68': '#7f8cf9',
   'green-53': '#00832e',
@@ -98,5 +108,19 @@ describe('palette', () => {
     const all = Object.values(sources).join('\n');
     const unused = names.filter((name) => !all.includes(`var(${name})`) && !all.includes(`'${name}'`));
     expect(unused).toEqual([]);
+  });
+
+  it('draws the logo files only in approved colours', () => {
+    const approved = new Set(Object.values(APPROVED));
+    const strays: string[] = [];
+    for (const [path, text] of Object.entries(logoFiles)) {
+      for (const match of text.matchAll(COLOUR_LITERAL)) {
+        if (!approved.has(match[0])) {
+          strays.push(`${path}: ${match[0]}`);
+        }
+      }
+    }
+    expect(Object.keys(logoFiles).length).toBeGreaterThan(4);
+    expect(strays).toEqual([]);
   });
 });
