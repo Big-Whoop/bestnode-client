@@ -145,6 +145,7 @@ export function PlayPage({
   const [error, setError] = useState<string | null>(null);
   /** When the tab was saved last, until it is changed again: the feedback of Save. */
   const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [saving, setSaving] = useState(false);
 
   // engines added or removed on the Engines tab meanwhile: kept in the order, new ones at the end
   const order = [...localOrder.filter((key) => saved[key]), ...savedOrder.filter((key) => !localOrder.includes(key))];
@@ -213,6 +214,11 @@ export function PlayPage({
   }
   const dirty = changedCells > 0;
 
+  // the confirmation of Save stands until the tab is changed again
+  useEffect(() => {
+    if (dirty) setSavedAt(null);
+  }, [dirty]);
+
   // leaving with unsaved changes asks first
   useEffect(() => {
     if (!dirty) return undefined;
@@ -247,6 +253,7 @@ export function PlayPage({
 
   const save = () => {
     setError(null);
+    setSaving(true);
     api
       .savePlay({
         limits: limitsBody(limits),
@@ -261,7 +268,8 @@ export function PlayPage({
         setLocalOrder(order);
         setSavedAt(new Date());
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setSaving(false));
   };
 
   const on = engines.filter((engine) => rows[engine.key].enabled).length;
@@ -403,7 +411,7 @@ export function PlayPage({
                 <th className={cn(th, sticky)} rowSpan={2}>
                   Engine
                 </th>
-                <th className={cn(th, 'border-border border-l')} rowSpan={2} title="What one game of the engine uses, measured when the page was saved">
+                <th className={cn(th, 'border-border border-l')} rowSpan={2} title="What one game of the engine uses, measured when the engine was added or changed">
                   Footprint
                   <br />
                   per game
@@ -623,7 +631,7 @@ export function PlayPage({
           )}
           <ErrorText error={error} />
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={busy || !dirty || errorList.length > 0} onClick={save}>
+            <Button disabled={busy || saving || !dirty || errorList.length > 0} onClick={save}>
               Save
             </Button>
             <Button variant="outline" disabled={busy || !dirty} onClick={discard}>

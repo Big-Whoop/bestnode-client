@@ -113,6 +113,7 @@ export function App() {
   const [quitting, setQuitting] = useState<'ask' | 'done' | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
   // Quit or Disconnect in the tray icon's menu while games run opens the UI with the question (F29); the games come with the live data
   useEffect(() => {
     const ask = hashParam(window.location.hash, 'ask');
@@ -124,6 +125,9 @@ export function App() {
       setDisconnecting(true);
     }
   }, []);
+  const phase = connection?.phase ?? null;
+  // an error of the header's switch stands until the connection moves on
+  useEffect(() => setConnectError(null), [phase]);
   const busy = connection !== null && active(connection);
   const usedServer = busy ? connection.server : null;
   useEffect(() => {
@@ -198,10 +202,16 @@ export function App() {
     }
   };
   const target = settings === null ? null : connectTarget(settings.servers, connection, remembered(), settings.connectAtStart);
-  const connect = (id: string) =>
+  // the header's switch never ends running games without asking, also not while it waits for them
+  const switchOff = () => (games.length > 0 ? setDisconnecting(true) : disconnect());
+  const connect = (id: string) => {
+    setConnecting(true);
     (tokenRefused(connection, id) ? api.authorize(id) : api.connect(id))
       .then(() => setConnectError(null))
-      .catch((e: Error) => setConnectError(e.message));
+      .catch((e: Error) => setConnectError(e.message))
+      .finally(() => setConnecting(false));
+  };
+  const measuring = settings !== null && settings.measuring !== null;
   const link = (target: Page, label: string) => (
     <a href={`#/${target}`} className={page === target ? 'font-semibold' : 'text-muted-foreground hover:text-foreground'}>
       {label}
@@ -230,11 +240,17 @@ export function App() {
             <Switch
               checked
               label=""
-              title={connection.phase === 'DISCONNECTING' ? 'Leave now' : connection.phase === 'AUTHORIZING' ? 'Cancel' : `Disconnect from ${connection.server}`}
-              onCheckedChange={disconnect}
+              title={connection.phase === 'AUTHORIZING' ? 'Cancel' : `Disconnect from ${connection.server}`}
+              onCheckedChange={switchOff}
             />
           ) : target !== null ? (
-            <Switch checked={false} label="" title={`Connect to ${target}`} onCheckedChange={() => connect(target)} />
+            <Switch
+              checked={false}
+              label=""
+              disabled={connecting || measuring}
+              title={measuring ? 'The engines are being measured; connect when that has ended' : `Connect to ${target}`}
+              onCheckedChange={() => connect(target)}
+            />
           ) : (
             settings !== null && (
               <a href="#/servers" className="text-link hover:underline">
@@ -245,7 +261,15 @@ export function App() {
           <span className={cn('inline-block h-2.5 w-2.5 rounded-full', TONES[connection ? tone(connection.phase) : 'muted'])} />
           <span>
             {connection ? describe(connection) : '…'}
-            {!busy && target !== null && connection?.server !== target && <span className="text-muted-foreground"> · {target}</span>}
+            {!busy && target !== null && phase === 'OFFLINE' && <span className="text-muted-foreground"> · {target}</span>}
+            {phase === 'AUTHORIZING' && page !== 'servers' && (
+              <>
+                {' · '}
+                <a href="#/servers" className="text-link hover:underline">
+                  Approve
+                </a>
+              </>
+            )}
           </span>
           {!live.online && <span className="text-danger">· client not reachable</span>}
           <Button variant="outline" className="ml-2" onClick={() => (games.length > 0 ? setQuitting('ask') : quit())}>

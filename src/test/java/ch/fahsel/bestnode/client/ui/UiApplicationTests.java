@@ -183,7 +183,7 @@ class UiApplicationTests {
 	}
 
 	@Test
-	void savesThePlayTabAllOrNothingAndMeasuresTheEngines() {
+	void savesThePlayTabAllOrNothing() {
 		int threads = Runtime.getRuntime().availableProcessors();
 		awaitMeasured();
 		change("PUT", "/api/play", "{\"limits\": {\"threads\": " + (threads + 1) + "}}").expectStatus().isBadRequest()
@@ -241,8 +241,10 @@ class UiApplicationTests {
 		awaitMeasured();
 		var kept = settings.current().engine(third).orElseThrow().footprint();
 		assertThat(kept).isNotNull();
-		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isOk();
-		awaitMeasured();
+		// not even the engine whose measurement failed: nothing runs after the save
+		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isOk().expectBody()
+			.jsonPath("$.measuring").doesNotExist()
+			.jsonPath("$.engines[2].footprint.state").isEqualTo("failed");
 		assertThat(settings.current().engine(third).orElseThrow().footprint()).isEqualTo(kept);
 
 		Instant saved = Instant.now();
