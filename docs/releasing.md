@@ -17,9 +17,9 @@ themselves within a day, the others show it.
 
 ## Starting it
 
-**Every night by itself:** `.github/workflows/nightly.yml` runs at 02:00 UTC (and on *Actions → nightly → Run
-workflow*, optionally as a dry run). When `main` changed since the last release in more than documentation (`docs/`,
-top-level Markdown), it dispatches `release.yml` with the next version: the minor goes up when the protocol's
+**Every night by itself:** `.github/workflows/nightly.yml` runs at 01:07 UTC (and on *Actions → nightly → Run
+workflow*, optionally as a dry run). When `main` changed since the last release in more than documentation and workflows (`docs/`,
+top-level Markdown, `.github/`), it dispatches `release.yml` with the next version: the minor goes up when the protocol's
 `MAJOR.MINOR` in `gradle/libs.versions.toml` changed since the last release, else the patch. The server's nightly
 runs at 03:30 UTC, so that a server release that needs this client finds it.
 
