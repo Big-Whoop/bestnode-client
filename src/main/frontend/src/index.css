@@ -3,8 +3,9 @@
 /*
  * The palette: every colour the UI uses, by name, the same names and values as the server's web UI (its
  * index.css, ADR 0024 in bestnode-server). A name is the colour family and its OKLCH lightness in percent. Slate
- * (neutrals tinted towards the server board's blue), mist (near white), blue (running), indigo (the accent), and
- * green, amber and red for success, warnings and errors at matching lightness and chroma; no pure black or white.
+ * (neutrals tinted towards the server board's blue), mist (near white), graphite (the logo's black piece), blue
+ * (running), bright blue (the logo's face), indigo (the accent), and green, amber and red for success, warnings
+ * and errors at matching lightness and chroma; no pure black or white.
  * Only the server's colours that this UI uses are here. The theme tokens below take only these names;
  * palette.test.ts fails on a colour literal anywhere else. The palette is Peter's (ADR 0036 in bestnode-server):
  * no colour here is changed, added or removed without his consent to that one change, asked as a single explicit
@@ -24,7 +25,10 @@
   --slate-94: #e7ebf3;
   --slate-96: #eef2f9;
   --mist-99: #f8faff;
+  --graphite-24: #1d1f23;
   --blue-48: #3e5c96;
+  --bright-blue-75: #7fb0ff;
+  --indigo-39: #2727af;
   --indigo-50: #4b4bd7;
   --indigo-68: #7f8cf9;
   --green-53: #00832e;
@@ -59,6 +63,20 @@
   --color-track: var(--slate-88);
   /* behind a dialog: the dark theme's page background, translucent */
   --color-scrim: color-mix(in oklab, var(--slate-20) 60%, transparent);
+  --color-brand: var(--indigo-50);
+}
+
+/* The logo (Logo.tsx), as in the server's web UI. */
+:root {
+  --logo-limb: var(--slate-24);
+  --logo-body: var(--indigo-50);
+  --logo-body-accent: var(--indigo-39);
+  --logo-screen: var(--slate-20);
+  --logo-face: var(--bright-blue-75);
+  --logo-white-piece: var(--mist-99);
+  --logo-white-outline: var(--slate-24);
+  --logo-black-piece: var(--graphite-24);
+  --logo-black-outline: var(--slate-24);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -79,6 +97,10 @@
     --color-warning: var(--amber-80);
     --color-danger: var(--red-72);
     --color-track: var(--slate-40);
+    --color-brand: var(--indigo-68);
+    --logo-limb: var(--slate-94);
+    --logo-white-outline: var(--slate-94);
+    --logo-black-outline: var(--slate-80);
   }
 }
 
