@@ -43,6 +43,8 @@ import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
@@ -53,12 +55,17 @@ import reactor.core.scheduler.Schedulers;
 /**
  * The blocking calls on this machine other than the processes' pipes: files, folders, the host name, the
  * network addresses, the names of other hosts and the default browser. They run on virtual threads (ADR 1002,
- * ADR 1003, ADR 1006). Closing it, as
+ * ADR 1003, ADR 1006, ADR 1007). Closing it, as
  * Spring does with the context, disposes them and releases the locks it holds.
  */
 @SchedulerWrapper
 @Component
 public final class LocalMachine implements AutoCloseable {
+
+	private static final Logger LOG = LoggerFactory.getLogger(LocalMachine.class);
+
+	/** How long the desktop portal may take to answer: it starts on demand, which takes a moment on a cold login. */
+	private static final Duration PORTAL_TIMEOUT = Duration.ofSeconds(10);
 
 	private static final Set<PosixFilePermission> OWNER_ONLY = PosixFilePermissions.fromString("rw-------");
 
@@ -565,20 +572,55 @@ public final class LocalMachine implements AutoCloseable {
 		}).onErrorResume(SocketException.class, ex -> Mono.just(List.of())).subscribeOn(scheduler);
 	}
 
-	/** Opens the address in the default browser. Emits false when this machine has no desktop to open it on. */
+	/**
+	 * Opens the address in the default browser: with Java's {@code Desktop}, else on Linux through the XDG desktop
+	 * portal (ADR 1007). Emits false when this machine has no desktop to open it on.
+	 */
 	public Mono<Boolean> browse(URI address) {
-		return Mono.fromCallable(() -> {
+		Mono<Boolean> desktop = Mono.fromCallable(() -> {
 			try {
 				if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+					LOG.debug("Java's Desktop cannot open a browser on this machine");
 					return false;
 				}
 				Desktop.getDesktop().browse(address);
 				return true;
 			}
 			catch (UnsupportedOperationException | IOException | LinkageError ex) {
+				LOG.debug("Java's Desktop could not open a browser", ex);
 				return false;
 			}
-		}).subscribeOn(scheduler);
+		});
+		return desktop.flatMap(opened -> opened || !linux() ? Mono.just(opened) : portal(address))
+			.subscribeOn(scheduler);
+	}
+
+	private Mono<Boolean> portal(URI address) {
+		Optional<Path> bus = DesktopPortal.sessionBus(System.getenv());
+		if (bus.isEmpty()) {
+			LOG.debug("No session bus to ask the desktop portal on");
+			return Mono.just(false);
+		}
+		return Mono.fromCallable(() -> {
+			DesktopPortal.Answer answer = DesktopPortal.open(bus.get(), address);
+			if (answer.error()) {
+				LOG.debug("The desktop portal did not open the address: {}", answer.errorName());
+			}
+			return !answer.error();
+		})
+			.subscribeOn(scheduler)
+			.timeout(PORTAL_TIMEOUT, Mono.fromSupplier(() -> {
+				LOG.debug("The desktop portal did not answer within {}", PORTAL_TIMEOUT);
+				return false;
+			}))
+			.onErrorResume(IOException.class, ex -> {
+				LOG.debug("The desktop portal could not be asked", ex);
+				return Mono.just(false);
+			});
+	}
+
+	private static boolean linux() {
+		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("linux");
 	}
 
 	@Override
