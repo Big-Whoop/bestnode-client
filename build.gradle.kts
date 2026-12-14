@@ -69,7 +69,24 @@ dependencies {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("catalogue-release")
+    }
+}
+
+// F25 acceptance criterion 14: downloads every Linux build of the catalogue and asks it for its name; needs the
+// network, so it runs on the release workflow and when catalogue/engines.yaml changes, not in `build`.
+tasks.register<Test>("catalogueCheck") {
+    description = "Downloads the catalogue's Linux builds and checks them."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("catalogue-release")
+    }
+    // it checks the upstream downloads, not our code: never up to date, never from the build cache
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
 }
 
 // The release version comes from the tag (-Pbestnode.version=0.9.0); the launcher reads it from the jar's manifest,
