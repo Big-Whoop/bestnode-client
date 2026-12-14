@@ -2,6 +2,7 @@ package ch.fahsel.bestnode.client.settings;
 
 import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.FootprintProperties;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,13 +38,11 @@ final class SettingsYaml {
 		if (settings.limits().announced() != null) {
 			limits.put("announced", settings.limits().announced());
 		}
-		// empty limits stay automatic (F20); the key is left out
-		if (settings.limits().loaded() != null) {
-			limits.put("loaded", settings.limits().loaded());
-		}
-		if (settings.limits().busy() != null) {
-			limits.put("busy", settings.limits().busy());
-		}
+		// empty limits stay automatic; the key is left out (F22)
+		putIfSet(limits, "threads", settings.limits().threads());
+		putIfSet(limits, "memory-gb", settings.limits().memoryGb());
+		putIfSet(limits, "auto-join-percent", settings.limits().autoJoinPercent());
+		putIfSet(limits, "auto-join-pick", settings.limits().autoJoinPick());
 		bestnode.put("limits", limits);
 		bestnode.put("servers", settings.servers().stream().map(SettingsYaml::server).toList());
 		return "# Written by the BestNode client's web UI. It may be edited by hand while the client is not running;\n"
@@ -57,9 +56,6 @@ final class SettingsYaml {
 			map.put("display-name", engine.displayName());
 		}
 		map.put("enabled", engine.enabled());
-		if (engine.parallel() != null) {
-			map.put("parallel", engine.parallel());
-		}
 		map.put("command", engine.command());
 		map.put("arguments", engine.arguments());
 		if (engine.workingDirectory() != null) {
@@ -70,6 +66,9 @@ final class SettingsYaml {
 		map.put("options", options);
 		if (engine.autoJoin() != null) {
 			map.put("auto-join", autoJoin(engine.autoJoin()));
+		}
+		if (engine.footprint() != null) {
+			map.put("footprint", footprint(engine.footprint()));
 		}
 		return map;
 	}
@@ -85,8 +84,18 @@ final class SettingsYaml {
 		putIfSet(map, "ponder", autoJoin.ponder());
 		putIfSet(map, "formats", autoJoin.formats().isEmpty() ? null : autoJoin.formats());
 		putIfSet(map, "max-games", autoJoin.maxGames());
-		putIfSet(map, "max-tournaments", autoJoin.maxTournaments());
 		putIfSet(map, "owners", autoJoin.owners().isEmpty() ? null : autoJoin.owners());
+		return map;
+	}
+
+	private static Map<String, Object> footprint(FootprintProperties footprint) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		map.put("threads", footprint.threads());
+		map.put("memory-mb", footprint.memoryMb());
+		putIfSet(map, "measured-at", footprint.measuredAt() == null ? null : footprint.measuredAt().toString());
+		map.put("estimated", footprint.estimated());
+		putIfSet(map, "binary", footprint.binary());
+		putIfSet(map, "setup", footprint.setup());
 		return map;
 	}
 

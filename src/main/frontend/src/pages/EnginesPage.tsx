@@ -1,17 +1,25 @@
 import { useState } from 'react';
-import { BudgetNotes } from '@/components/BudgetNotes';
 import { EngineDialog } from '@/components/EngineDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
-import { summary as autoJoinSummary } from '@/lib/autoJoin';
+import { FootprintLine } from '@/components/FootprintLine';
+import { LockedBanner } from '@/components/LockedBanner';
 import { api } from '@/lib/api';
-import { parallelText } from '@/lib/budget';
 import type { EngineView, Settings } from '@/lib/types';
 
-export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved: (settings: Settings) => void }) {
+export function EnginesPage({
+  settings,
+  server,
+  onSaved,
+}: {
+  settings: Settings;
+  server: string | null;
+  onSaved: (settings: Settings) => void;
+}) {
+  const { locked } = settings;
   const [editing, setEditing] = useState<EngineView | 'new' | null>(null);
   const [removing, setRemoving] = useState<EngineView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,10 +31,14 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
       })
       .catch((e: Error) => setError(e.message));
   return (
+    <div>
+    <LockedBanner settings={settings} server={server} />
     <Card>
       <CardHeader>
         <h2 className="font-semibold">Engines</h2>
-        <Button onClick={() => setEditing('new')}>Add engine</Button>
+        <Button disabled={locked} onClick={() => setEditing('new')}>
+          Add engine
+        </Button>
       </CardHeader>
       <CardContent className="space-y-2 p-0">
         <div className="px-3 pt-2">
@@ -50,17 +62,12 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
                   ) : (
                     engine.displayName && <div className="text-muted-foreground text-xs">UCI: {engine.idName}</div>
                   )}
-                  <div className="text-muted-foreground text-xs" title="Games this engine may play at the same time; each game is its own process">
-                    {parallelText(engine.parallel)}
-                  </div>
+                  <FootprintLine engine={engine} settings={settings} />
                   {engine.capabilities && engine.capabilities.length > 0 && (
                     <div className="text-muted-foreground text-xs" title="What a tournament may ask of this engine">
                       {engine.capabilities.join(' · ')}
                     </div>
                   )}
-                  <div className={engine.autoJoin?.enabled ? 'text-foreground text-xs' : 'text-muted-foreground text-xs'}>
-                    {autoJoinSummary(engine.autoJoin)}
-                  </div>
                   <div className="text-muted-foreground truncate font-mono text-xs">
                     {[engine.command, ...engine.arguments].join(' ')}
                   </div>
@@ -73,6 +80,7 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
                   )}
                 </div>
                 <Switch
+                  disabled={locked}
                   checked={engine.enabled}
                   label={engine.enabled ? 'Enabled' : 'Disabled'}
                   onCheckedChange={(enabled) => run(api.enableEngine(engine.key, enabled))}
@@ -80,14 +88,20 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
                 <Button variant="outline" onClick={() => setEditing(engine)}>
                   Edit
                 </Button>
-                <Button variant="danger" onClick={() => setRemoving(engine)}>
+                <Button variant="danger" disabled={locked} onClick={() => setRemoving(engine)}>
                   Remove
                 </Button>
               </li>
             ))}
           </ul>
         )}
-        <BudgetNotes engines={settings.engines} settings={settings} />
+        <p className="text-muted-foreground px-3 pb-3 text-xs">
+          The order, the limits and auto-join are set on the{' '}
+          <a href="#/play" className="text-link hover:underline">
+            Play
+          </a>{' '}
+          tab.
+        </p>
       </CardContent>
       {editing !== null && (
         <EngineDialog
@@ -120,6 +134,7 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
         </Dialog>
       )}
     </Card>
+    </div>
   );
 }
 

@@ -180,6 +180,11 @@ public final class Engine {
 		process.closeInput();
 	}
 
+	/** The engine process's id, once it has started (F22). */
+	public Mono<Long> pid() {
+		return process.pid();
+	}
+
 	/** Completes when the process has exited, however it ended. */
 	public Mono<Void> exited() {
 		return process.exit().then().onErrorComplete();

@@ -2,15 +2,24 @@ package ch.fahsel.bestnode.client.settings;
 
 import ch.fahsel.bestnode.client.engine.EngineCatalog;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.FootprintProperties;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.play.MachineLimits;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
+import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Limits;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -38,18 +47,22 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	private final Sinks.Many<ClientSettings> changes = Sinks.many().replay().latest();
 
+	/** The stamps of the engines' command files, by engine, as last checked (F22). */
+	private final Map<String, String> binaries = new ConcurrentHashMap<>();
+
 	/**
-	 * @throws IllegalArgumentException naming the property when the engines would search with more threads than the
-	 *         machine has (F20), so that the client does not start
+	 * @throws IllegalArgumentException naming the property when a limit exceeds the machine (F22), so that the client
+	 *         does not start
 	 */
 	public Settings(SettingsProperties properties, EngineProperties engines, LimitsProperties limits,
-			ServersProperties servers, LocalMachine machine, HardwareSource hardware) {
+			ServersProperties servers, LocalMachine machine, HardwareSource hardware, Environment environment) {
 		this.file = properties.settingsFile().toAbsolutePath().normalize();
 		this.uci = engines.uci();
 		this.machine = machine;
 		this.hardware = hardware;
+		warnAboutLegacy(environment, engines.engines().size());
 		ClientSettings initial = new ClientSettings(engines.engines(), limits, servers.servers());
-		checkAtStartup(initial, hardware.hardware());
+		checkLimits(initial, hardware.hardware());
 		this.current = new AtomicReference<>(initial);
 		changes.tryEmitNext(initial);
 	}
@@ -70,7 +83,39 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	@Override
 	public Limits limits() {
-		return current().limits().limits(hardware.hardware().cores());
+		Hardware known = hardware.hardware();
+		return current().limits().limits(known.cores(), known.memoryMb());
+	}
+
+	@Override
+	public Optional<Footprint> footprint(String engine) {
+		return current().engine(engine).filter(this::measured).map(configured -> configured.footprint().footprint());
+	}
+
+	/**
+	 * Whether the engine's footprint was measured for its configuration as it is now and its command's file as last
+	 * checked; before the first check the file counts as unchanged.
+	 */
+	public boolean measured(EngineProperties.Engine engine) {
+		FootprintProperties footprint = engine.footprint();
+		return footprint != null
+				&& footprint.currentFor(engine, binaries.getOrDefault(engine.name(), footprint.binary()));
+	}
+
+	/** The stamp of the engine's command file as last checked, {@code null} before. */
+	public String binary(EngineProperties.Engine engine) {
+		return binaries.get(engine.name());
+	}
+
+	/** Checks the command files of all engines again; completes once their stamps are known (F22). */
+	public Mono<Void> checkBinaries() {
+		return Flux.fromStream(() -> current().engines().stream()).concatMap(this::checkBinary).then();
+	}
+
+	/** The stamp of the engine's command file now; remembered. */
+	public Mono<String> checkBinary(EngineProperties.Engine engine) {
+		return machine.stamp(engine.command(), engine.workingDirectory())
+			.doOnNext(stamp -> binaries.put(engine.name(), stamp));
 	}
 
 	/** The machine's cores, threads and memory (F20). */
@@ -79,22 +124,44 @@ public class Settings implements EngineCatalog, MachineLimits {
 	}
 
 	/**
-	 * The check at startup, before the physical cores are read: an automatic {@code busy} is then computed from half
-	 * the logical CPUs as cores, as on a machine with two threads per core, so that a configuration the read cores
-	 * allow is never refused. The web UI checks every save against the cores as read.
+	 * Refuses limits beyond the machine (F22): more threads than its logical CPUs, more memory than it has (where
+	 * that is known).
+	 *
+	 * @throws IllegalArgumentException naming the property
 	 */
-	private static void checkAtStartup(ClientSettings settings, Hardware known) {
-		Hardware assumed = known.physicalCores() != null ? known
-				: new Hardware(Math.max(1, known.logicalCpus() / 2), known.logicalCpus(), known.memoryMb());
-		Budget.problem(settings, assumed).ifPresent(problem -> {
-			throw new IllegalArgumentException(problem);
-		});
+	static void checkLimits(ClientSettings settings, Hardware machine) {
+		LimitsProperties limits = settings.limits();
+		if (limits.threads() != null && limits.threads() > machine.logicalCpus()) {
+			throw new IllegalArgumentException("bestnode.limits.threads must be at most this machine's "
+					+ machine.logicalCpus() + " threads: " + limits.threads());
+		}
+		if (limits.memoryGb() != null && machine.memoryMb() > 0
+				&& Math.round(limits.memoryGb() * 1024) > machine.memoryMb()) {
+			throw new IllegalArgumentException("bestnode.limits.memory-gb must be at most this machine's "
+					+ String.format(Locale.ROOT, "%.1f", machine.memoryMb() / 1024.0) + " GB: " + limits.memoryGb());
+		}
 	}
 
-	private void checkBudget(ClientSettings settings) {
-		Budget.problem(settings, hardware.hardware()).ifPresent(problem -> {
-			throw new IllegalArgumentException(problem);
-		});
+	/** Settings of F09 and F20 that F22 replaced are read once and ignored, with a warning naming them. */
+	private static void warnAboutLegacy(Environment environment, int engines) {
+		List<String> ignored = new ArrayList<>();
+		for (String key : List.of("bestnode.limits.loaded", "bestnode.limits.busy")) {
+			if (environment.containsProperty(key)) {
+				ignored.add(key);
+			}
+		}
+		for (int i = 0; i < engines; i++) {
+			for (String key : List.of("bestnode.engines[" + i + "].parallel",
+					"bestnode.engines[" + i + "].auto-join.max-tournaments")) {
+				if (environment.containsProperty(key)) {
+					ignored.add(key);
+				}
+			}
+		}
+		if (!ignored.isEmpty()) {
+			LOG.warn("Ignoring {}: the hard limits bestnode.limits.threads, memory-gb and auto-join-percent replace them"
+					+ " (F22); they are dropped from the settings file at the next save", ignored);
+		}
 	}
 
 	/** The current settings, then every change. */
@@ -115,7 +182,7 @@ public class Settings implements EngineCatalog, MachineLimits {
 			synchronized (this) {
 				before = current.get();
 				changed = change.apply(before);
-				checkBudget(changed);
+				checkLimits(changed, hardware.hardware());
 				current.set(changed);
 				changes.tryEmitNext(changed);
 			}

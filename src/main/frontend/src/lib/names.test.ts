@@ -14,8 +14,8 @@ const engine = (key: string, shownName: string): EngineView => ({
   options: {},
   idName: shownName,
   idAuthor: null,
-  parallel: null,
   games: 0,
+  footprint: { state: 'missing', threads: null, memoryMb: null, measuredAt: null, estimated: false, failure: null },
 });
 
 describe('displayNameProblem', () => {

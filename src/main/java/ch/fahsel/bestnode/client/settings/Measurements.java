@@ -1,0 +1,250 @@
+package ch.fahsel.bestnode.client.settings;
+
+import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.FootprintProperties;
+import ch.fahsel.bestnode.client.play.Games;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.stereotype.Component;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+
+/**
+ * Measures the engines' footprints (F22, ADR 0035 of bestnode-server): one engine after another, never two at once,
+ * each stored with the engine in the settings file. A measurement that fails keeps the engine unmeasured and marks it
+ * with the reason until it is measured again. Also checks the engines' command files after every change of the
+ * settings, so that a footprint of a changed file counts as stale.
+ */
+@Component
+public class Measurements implements SmartLifecycle {
+
+	private static final Logger LOG = LoggerFactory.getLogger(Measurements.class);
+
+	private final Settings settings;
+
+	private final Games games;
+
+	private final Clock clock;
+
+	private final Sinks.Many<List<String>> requests = Sinks.many().unicast().onBackpressureBuffer();
+
+	private final Sinks.Many<Instant> changed = Sinks.many().multicast().directBestEffort();
+
+	/** Why the engine's last measurement failed, by engine. */
+	private final Map<String, String> failures = new ConcurrentHashMap<>();
+
+	/** The measurement that runs, {@code null} while none does. */
+	private final AtomicReference<Progress> progress = new AtomicReference<>();
+
+	/** The measurements asked for that have not ended. */
+	private final AtomicInteger pending = new AtomicInteger();
+
+	private volatile Disposable running;
+
+	public Measurements(Settings settings, Games games) {
+		this.settings = settings;
+		this.games = games;
+		this.clock = Clock.systemUTC();
+	}
+
+	/**
+	 * Measures the engines one after another, after those asked for before; the measurement runs on after this
+	 * returns.
+	 */
+	public void measure(List<String> engines) {
+		if (engines.isEmpty()) {
+			return;
+		}
+		pending.incrementAndGet();
+		synchronized (requests) {
+			requests.tryEmitNext(List.copyOf(engines));
+		}
+	}
+
+	/** Measures every enabled engine, in the configured order. */
+	public void measureEnabled() {
+		measure(settings.current()
+			.engines()
+			.stream()
+			.filter(EngineProperties.Engine::enabled)
+			.map(EngineProperties.Engine::name)
+			.toList());
+	}
+
+	/** The measurement that runs, {@code null} while none does. */
+	public Progress progress() {
+		return progress.get();
+	}
+
+	/** Whether a measurement runs or is asked for. */
+	public boolean measuring() {
+		return pending.get() > 0;
+	}
+
+	/** Where the engine's footprint stands, as the web UI shows it. */
+	public FootprintView view(EngineProperties.Engine engine) {
+		FootprintProperties footprint = engine.footprint();
+		Progress now = progress.get();
+		if (now != null && now.engine().equals(engine.name())) {
+			return FootprintView.of(FootprintView.State.MEASURING, footprint, null);
+		}
+		String failure = failures.get(engine.name());
+		if (failure != null) {
+			return FootprintView.of(FootprintView.State.FAILED, null, failure);
+		}
+		if (footprint == null) {
+			return FootprintView.of(FootprintView.State.MISSING, null, null);
+		}
+		return FootprintView.of(settings.measured(engine) ? FootprintView.State.MEASURED : FootprintView.State.STALE,
+				footprint, null);
+	}
+
+	/** A tick whenever a measurement starts, ends, or the command files were checked. */
+	public Flux<Instant> changes() {
+		return changed.asFlux();
+	}
+
+	@Override
+	public void start() {
+		Flux<Void> measuring = requests.asFlux().concatMap(this::measureAll);
+		Flux<Void> checking = settings.changes()
+			.concatMap(ignored -> settings.checkBinaries()
+				.doOnSuccess(done -> changed())
+				.onErrorResume(error -> {
+					LOG.warn("The engines' files could not be checked: {}", error.toString());
+					return Mono.empty();
+				}));
+		running = Flux.merge(measuring, checking)
+			.subscribe(ignored -> {
+			}, error -> LOG.error("Measuring the engines failed: {}", error.getMessage(), error));
+	}
+
+	@Override
+	public void stop() {
+		Disposable subscription = running;
+		if (subscription != null) {
+			subscription.dispose();
+		}
+		running = null;
+	}
+
+	@Override
+	public boolean isRunning() {
+		return running != null;
+	}
+
+	@Override
+	public int getPhase() {
+		// after the settings and the hardware, before the web UI
+		return Integer.MIN_VALUE + 2000;
+	}
+
+	private Mono<Void> measureAll(List<String> engines) {
+		return Flux.range(0, engines.size())
+			.concatMap(index -> measureOne(engines.get(index), index + 1, engines.size()))
+			.onErrorResume(error -> {
+				LOG.error("Measuring the engines failed: {}", error.getMessage(), error);
+				return Mono.empty();
+			})
+			.then()
+			.doFinally(signal -> {
+				progress.set(null);
+				pending.decrementAndGet();
+				changed();
+			});
+	}
+
+	private Mono<Void> measureOne(String name, int number, int total) {
+		return Mono.defer(() -> {
+			EngineProperties.Engine engine = settings.current().engine(name).orElse(null);
+			if (engine == null) {
+				return Mono.empty();
+			}
+			String setup = FootprintProperties.setup(engine);
+			progress.set(new Progress(name, number, total));
+			failures.remove(name);
+			changed();
+			LOG.info("Measuring {} ({} of {})", name, number, total);
+			return settings.checkBinary(engine)
+				.flatMap(binary -> games.measure(name).flatMap(measured -> {
+					LOG.info("{} uses {} threads and {} MB{}", name, measured.threads(), measured.memoryMb(),
+							measured.estimated() ? " (memory estimated)" : "");
+					return settings.update(current -> current.withEngine(name,
+							configured -> configured.withFootprint(new FootprintProperties(measured.threads(),
+									measured.memoryMb(), clock.instant(), measured.estimated(), binary, setup))));
+				}))
+				.then()
+				.onErrorResume(error -> {
+					LOG.warn("Measuring {} failed: {}", name, error.getMessage());
+					failures.put(name, error.getMessage());
+					return settings.update(current -> current.withEngine(name, configured -> configured.withFootprint(null)))
+						.then()
+						.onErrorResume(gone -> Mono.empty());
+				});
+		});
+	}
+
+	private void changed() {
+		changed.tryEmitNext(clock.instant());
+	}
+
+	/**
+	 * The measurement that runs.
+	 *
+	 * @param engine the engine being measured
+	 * @param number its number among those measured, from 1
+	 * @param total how many are measured
+	 */
+	public record Progress(String engine, int number, int total) {
+	}
+
+	/**
+	 * Where an engine's footprint stands.
+	 *
+	 * @param state measured, measuring, stale (measured for another configuration or file), missing or failed
+	 * @param threads the measured threads, {@code null} without a footprint
+	 * @param memoryMb the measured memory, {@code null} without a footprint
+	 * @param measuredAt when it was measured
+	 * @param estimated whether the memory is estimated from {@code Hash}
+	 * @param failure why the last measurement failed
+	 */
+	public record FootprintView(State state, Integer threads, Long memoryMb, Instant measuredAt, boolean estimated,
+			String failure) {
+
+		static FootprintView of(State state, FootprintProperties footprint, String failure) {
+			return footprint == null ? new FootprintView(state, null, null, null, false, failure)
+					: new FootprintView(state, footprint.threads(), footprint.memoryMb(), footprint.measuredAt(),
+							footprint.estimated(), failure);
+		}
+
+		/** The states, written in lower case in JSON. */
+		public enum State {
+
+			@JsonProperty("measured")
+			MEASURED,
+
+			@JsonProperty("measuring")
+			MEASURING,
+
+			@JsonProperty("stale")
+			STALE,
+
+			@JsonProperty("missing")
+			MISSING,
+
+			@JsonProperty("failed")
+			FAILED
+		}
+	}
+}

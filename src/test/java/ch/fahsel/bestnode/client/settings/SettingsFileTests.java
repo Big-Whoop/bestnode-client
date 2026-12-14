@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.FootprintProperties;
+import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import java.io.IOException;
@@ -14,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,14 +58,16 @@ class SettingsFileTests {
 		options.put("UCI_Elo", "1800");
 		options.put("EvalFile", "/opt/nets/big net.nnue");
 		options.put("Book", "007");
-		var stockfish = new EngineProperties.Engine("stockfish", "/usr/games/stockfish", List.of("--x", "a b"),
-				Path.of("/opt/sf"), options, true, 6, new AutoJoinProperties(true, List.of("standard"), 60, 604, null,
-						"off", List.of(), null, 2, List.of("peter", "anna")), "Stockfish (ryzen tuned)");
+		EngineProperties.Engine unmeasured = new EngineProperties.Engine("stockfish", "/usr/games/stockfish", List.of("--x", "a b"),
+				Path.of("/opt/sf"), options, true, new AutoJoinProperties(true, List.of("standard"), 60, 604, null,
+						"off", List.of(), null, List.of("peter", "anna")), "Stockfish (ryzen tuned)", null);
+		var stockfish = unmeasured.withFootprint(new FootprintProperties(2, 290, Instant.parse("2026-12-14T03:00:00Z"),
+				false, "1234 bytes, modified 2026-12-01T10:00:00Z", FootprintProperties.setup(unmeasured)));
 		var komodo = new EngineProperties.Engine("komodo", "/opt/komodo", List.of(), null, Map.of(), false);
 		var server = new ServersProperties.Server("homelab", URI.create("wss://bestnode.example.org/ws/client"), "ryzen",
 				TOKEN, Duration.ofMillis(2500));
 		settings.update(current -> current.withEngine(stockfish).withEngine(komodo).withServer(server)
-			.withLimits(new LimitsProperties(3, 4, 2))).block();
+			.withLimits(new LimitsProperties(3, 12, 24.5, 25, "round-robin"))).block();
 
 		Binder binder = binder(settings.file());
 		var engines = binder.bindOrCreate("bestnode", EngineProperties.class);
@@ -72,9 +77,11 @@ class SettingsFileTests {
 		assertThat(engines.engines().getFirst().options().keySet()).containsExactly("Hash", "Skill Level", "UCI_Elo",
 				"EvalFile", "Book");
 		assertThat(servers.servers()).containsExactly(server);
-		assertThat(limits).isEqualTo(new LimitsProperties(3, 4, 2));
+		assertThat(limits).isEqualTo(new LimitsProperties(3, 12, 24.5, 25, "round-robin"));
 		assertThat(Files.readString(settings.file())).contains("'[Skill Level]': 10").contains("Hash: 256")
-			.contains("auto-join:").contains("max-tournaments: 2").contains("display-name: Stockfish (ryzen tuned)");
+			.contains("auto-join:").contains("display-name: Stockfish (ryzen tuned)").contains("memory-mb: 290")
+			.contains("auto-join-pick: round-robin");
+		assertThat(engines.engines().getFirst().footprint()).isEqualTo(stockfish.footprint());
 		assertThat(engines.engines().get(1).autoJoin()).isNull();
 	}
 
@@ -113,7 +120,7 @@ class SettingsFileTests {
 				""");
 		var engine = binder(file).bindOrCreate("bestnode", EngineProperties.class).engines().getFirst();
 		assertThat(engine.autoJoin())
-			.isEqualTo(new AutoJoinProperties(true, List.of("standard"), null, 604, null, "off", null, null, null, null));
+			.isEqualTo(new AutoJoinProperties(true, List.of("standard"), null, 604, null, "off", null, null, null));
 	}
 
 	@Test
@@ -121,66 +128,77 @@ class SettingsFileTests {
 		Settings settings = settings();
 		settings.update(current -> current.withLimits(LimitsProperties.automatic())).block();
 
-		assertThat(Files.readString(settings.file())).doesNotContain("loaded").doesNotContain("busy");
+		assertThat(Files.readString(settings.file())).doesNotContain("threads").doesNotContain("memory-gb");
 		assertThat(binder(settings.file()).bindOrCreate("bestnode.limits", LimitsProperties.class))
 			.isEqualTo(LimitsProperties.automatic());
-		assertThat(settings.limits()).isEqualTo(new ch.fahsel.bestnode.protocol.Limits(5, 4, 8));
+		// the 8 cores, 75 % of 32,000 MB rounded down to whole GB, half of both for auto-join
+		assertThat(settings.limits()).isEqualTo(new Limits(8, 23 * 1024, 50, Limits.AutoJoinPick.FIRST));
 	}
 
 	@Test
-	void engineSettingsThatSearchWithMoreThreadsThanTheMachineHasAreRefused() throws IOException {
+	void limitsBeyondTheMachineAreRefusedOnSave() throws IOException {
 		Settings settings = settings();
-		settings.update(current -> current.withLimits(new LimitsProperties(null, 8, 8))).block();
-		var wide = new EngineProperties.Engine("sf", "/usr/games/stockfish", List.of(), null, Map.of("Threads", "4"), true,
-				6);
+		settings.update(current -> current.withLimits(LimitsProperties.automatic())).block();
 		String before = Files.readString(settings.file());
 
-		assertThatThrownBy(() -> settings.update(current -> current.withEngine(wide)).block())
+		assertThatThrownBy(
+				() -> settings.update(current -> current.withLimits(new LimitsProperties(null, 17, null, null, null))).block())
 			.isInstanceOf(IllegalArgumentException.class)
-			.hasMessageContaining("up to 24 search threads, but this machine has 16 threads");
+			.hasMessageContaining("bestnode.limits.threads must be at most this machine's 16 threads");
 		assertThat(Files.readString(settings.file())).isEqualTo(before);
-		settings.update(current -> current.withEngine(wide.withOptions(Map.of("Threads", "2")))).block();
-		assertThat(settings.current().engines()).hasSize(1);
-		assertThatThrownBy(() -> settings.update(current -> current.withEngine(new EngineProperties.Engine("big", "/x",
-				List.of(), null, Map.of(), true, 65))).block())
-			.hasMessageContaining("bestnode.engines[1].parallel must be 1 to 64");
 	}
 
 	@Test
-	void theClientDoesNotStartWithMoreSearchThreadsThanTheMachineHas() {
-		var wide = new EngineProperties.Engine("sf", "/usr/games/stockfish", List.of(), null, Map.of("Threads", "3"), true);
-
+	void theClientDoesNotStartWithLimitsBeyondTheMachine() {
 		assertThatThrownBy(() -> new Settings(new SettingsProperties(folder.resolve("client.yaml")),
-				new EngineProperties(List.of(wide), UCI), new LimitsProperties(null, 8, 8), new ServersProperties(List.of()),
-				machine, () -> HARDWARE))
+				new EngineProperties(List.of(), UCI), new LimitsProperties(null, null, 40.0, null, null),
+				new ServersProperties(List.of()), machine, () -> HARDWARE, new StandardEnvironment()))
 			.isInstanceOf(IllegalArgumentException.class)
-			.hasMessageStartingWith("bestnode.engines: up to 24 search threads");
+			.hasMessageStartingWith("bestnode.limits.memory-gb must be at most this machine's 31.3 GB");
 	}
 
 	@Test
-	void atStartupBeforeTheCoresAreReadAutomaticBusyCountsHalfTheThreadsAsCores() {
-		// 4 cores with 8 threads, cores not read yet: automatic busy 2, so 2 x 4 threads fit the 8 threads
-		var four = new EngineProperties.Engine("sf", "/usr/games/stockfish", List.of(), null, Map.of("Threads", "4"), true);
-		var settings = new Settings(new SettingsProperties(folder.resolve("client.yaml")),
-				new EngineProperties(List.of(four), UCI), LimitsProperties.automatic(), new ServersProperties(List.of()),
-				machine, () -> new Hardware(null, 8, 16_000));
+	void theLimitsAndParallelGamesOfBeforeTheHardLimitsAreIgnored() throws IOException {
+		Path file = folder.resolve("old.yaml");
+		Files.writeString(file, """
+				bestnode:
+				  limits:
+				    loaded: 5
+				    busy: 4
+				  engines:
+				  - name: sf
+				    command: /usr/games/stockfish
+				    parallel: 3
+				    auto-join:
+				      enabled: true
+				      max-tournaments: 2
+				""");
+		Binder binder = binder(file);
 
-		assertThat(settings.current().engines()).containsExactly(four);
+		assertThat(binder.bindOrCreate("bestnode.limits", LimitsProperties.class)).isEqualTo(LimitsProperties.automatic());
+		assertThat(binder.bindOrCreate("bestnode", EngineProperties.class).engines().getFirst().autoJoin().enabled())
+			.isTrue();
 	}
 
 	@Test
-	void anEngineWithParallelGamesOutOfRangeStopsTheStartNamingTheProperty() throws IOException {
-		Path file = folder.resolve("bad.yaml");
-		Files.writeString(file, "bestnode:\n  engines:\n    - name: sf\n      command: /usr/games/stockfish\n      parallel: 0\n");
+	void aFootprintIsStaleOnceTheEngineOrItsFileChanged() {
+		var engine = new EngineProperties.Engine("sf", "/usr/games/stockfish", List.of("--x"), null,
+				Map.of("Threads", "2"), true);
+		var footprint = new FootprintProperties(2, 300, Instant.EPOCH, false, "10 bytes", FootprintProperties.setup(engine));
 
-		assertThatThrownBy(() -> binder(file).bindOrCreate("bestnode", EngineProperties.class))
-			.hasStackTraceContaining("bestnode.engines[0].parallel must be 1 to 64 or empty: 0");
+		assertThat(footprint.currentFor(engine, "10 bytes")).isTrue();
+		// options written in another order are the same setup
+		assertThat(footprint.currentFor(engine.withOptions(Map.of("Threads", "2")), "10 bytes")).isTrue();
+		assertThat(footprint.currentFor(engine.withOptions(Map.of("Threads", "3")), "10 bytes")).isFalse();
+		assertThat(footprint.currentFor(engine, "11 bytes")).isFalse();
+		assertThat(footprint.currentFor(new EngineProperties.Engine("sf", "/usr/games/stockfish", List.of(), null,
+				Map.of("Threads", "2"), true), "10 bytes")).isFalse();
 	}
 
 	@Test
 	void theFileIsTheUsersOnly() throws IOException {
 		Settings settings = settings();
-		settings.update(current -> current.withLimits(new LimitsProperties(null, 2, 1))).block();
+		settings.update(current -> current.withLimits(new LimitsProperties(null, 2, null, null, null))).block();
 		if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
 			assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(settings.file()))).isEqualTo("rw-------");
 		}
@@ -199,8 +217,9 @@ class SettingsFileTests {
 		assertThatThrownBy(() -> settings.update(current -> current.withServer(new ServersProperties.Server("s",
 				URI.create("http://x/ws/client"), "n", null, Duration.ofSeconds(1)))).block())
 			.hasMessageContaining("bestnode.servers[0].url must start with ws:// or wss://");
-		assertThatThrownBy(() -> settings.update(current -> current.withLimits(new LimitsProperties(null, 1, 2))).block())
-			.hasMessageContaining("bestnode.limits.busy must be at least 1 and at most bestnode.limits.loaded");
+		assertThatThrownBy(
+				() -> settings.update(current -> current.withLimits(new LimitsProperties(null, 32, null, null, null))).block())
+			.hasMessageContaining("bestnode.limits.threads must be at most this machine's 16 threads");
 		assertThatThrownBy(() -> settings.update(current -> current.withServer(new ServersProperties.Server("s",
 				URI.create("ws://x/ws/client"), "n", "short", Duration.ofSeconds(1)))).block())
 			.hasMessageContaining("token must have at least 32 characters");
@@ -213,7 +232,8 @@ class SettingsFileTests {
 
 	private Settings settings() {
 		return new Settings(new SettingsProperties(folder.resolve("client.yaml")), new EngineProperties(List.of(), UCI),
-				new LimitsProperties(null, 2, 1), new ServersProperties(List.of()), machine, () -> HARDWARE);
+				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), machine, () -> HARDWARE,
+				new StandardEnvironment());
 	}
 
 	private static Binder binder(Path file) throws IOException {

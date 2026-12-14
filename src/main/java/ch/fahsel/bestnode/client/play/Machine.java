@@ -1,78 +1,72 @@
 package ch.fahsel.bestnode.client.play;
 
 import ch.fahsel.bestnode.protocol.Color;
+import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Limits;
 import java.util.EnumMap;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /**
- * The seats this client holds and what they cost its machine, by the server's rules (ADR 0019 of bestnode-server):
- * each seat one loaded and one busy engine, except that the two seats of one game cost one busy engine without
- * pondering. A seat counts from its {@code assign} to its game's {@code end}. Guards the machine against a server
- * that assigns more than the limits allow. An engine started only to read what it reports (F10) counts as one
- * loaded engine while it runs. One per client, because readings and games of all connections share the machine;
- * every seat and reading is given back when its subscription ends. The limits are asked for at each check, so a
- * change in the web UI applies at once.
+ * The seats this client holds and what they cost its machine, by the server's rule (F22, ADR 0035 of
+ * bestnode-server): a game's memory is the sum of its seats' footprints here; its threads the sum when it ponders,
+ * the larger of the two when it does not, as the seats then take turns. Seats of entries that joined by themselves
+ * also count against the auto-join share. A seat counts from its {@code assign} to its game's {@code end}. Guards the
+ * machine against a server that assigns more than the limits allow. One per client, because the games of all
+ * connections share the machine; every seat is given back when its subscription ends.
  */
 final class Machine {
+
+	private static final Footprint NOTHING = new Footprint(0, 0);
 
 	private final MachineLimits source;
 
 	private final Map<UUID, Game> games = new HashMap<>();
 
-	private final Set<Object> readings = new HashSet<>();
-
 	Machine(MachineLimits source) {
 		this.source = source;
 	}
 
-	/** Takes a loaded slot for reading an engine, if one is free. */
-	synchronized boolean takeReading(Object reading) {
-		if (loaded() + 1 > source.limits().loaded()) {
-			return false;
-		}
-		return readings.add(reading);
-	}
-
-	synchronized void releaseReading(Object reading) {
-		readings.remove(reading);
-	}
-
 	synchronized Load load() {
 		Limits limits = source.limits();
-		return new Load(loaded(), busy(), limits.loaded(), limits.busy());
+		Footprint used = used(false);
+		Footprint auto = used(true);
+		Footprint share = limits.autoJoined();
+		return new Load(used.threads(), used.memoryMb(), auto.threads(), auto.memoryMb(), limits.threads(),
+				limits.memoryMb(), share.threads(), share.memoryMb());
 	}
 
 	/**
-	 * Takes a seat if it fits the limits and the engine's own cap on parallel games (F20).
+	 * Takes a seat if its game still fits the limits, and the auto-join share for a seat of an entry that joined by
+	 * itself.
 	 *
-	 * @param engine the engine that plays the seat
-	 * @param parallel how many games the engine may play at once, {@code null} for no cap of its own
+	 * @param footprint what one process of the engine uses
+	 * @param auto whether the seat's entry joined its tournament by itself
 	 * @return why it does not fit, or {@code null} when it was taken
 	 */
-	synchronized String take(UUID gameId, Color color, boolean ponder, String engine, Integer parallel) {
+	synchronized String take(UUID gameId, Color color, boolean ponder, String engine, Footprint footprint,
+			boolean auto) {
 		Game before = games.get(gameId);
-		Map<Color, String> seats = new EnumMap<>(Color.class);
+		Map<Color, Seat> seats = new EnumMap<>(Color.class);
 		if (before != null) {
 			seats.putAll(before.seats());
 		}
-		if (seats.putIfAbsent(color, engine) != null) {
+		if (seats.putIfAbsent(color, new Seat(engine, footprint, auto)) != null) {
 			return "the seat is already taken";
 		}
-		if (parallel != null && games(engine, gameId) >= parallel) {
-			return "over the engine's parallel games: " + parallel;
-		}
+		Game after = new Game(seats, ponder);
 		Limits limits = source.limits();
-		var after = new Game(seats, ponder);
-		int loaded = loaded() - (before == null ? 0 : before.loaded()) + after.loaded();
-		int busy = busy() - (before == null ? 0 : before.busy()) + after.busy();
-		if (loaded > limits.loaded() || busy > limits.busy()) {
-			return "over the client's limits: " + loaded + " loaded and " + busy + " busy engines, "
-					+ limits.loaded() + " and " + limits.busy() + " allowed";
+		Footprint all = minus(used(false), before, false).plus(after.cost(false));
+		if (all.threads() > limits.threads() || all.memoryMb() > limits.memoryMb()) {
+			return "over the client's limits: " + all.threads() + " threads and " + all.memoryMb() + " MB, "
+					+ limits.threads() + " and " + limits.memoryMb() + " MB allowed";
+		}
+		Footprint share = limits.autoJoined();
+		Footprint joined = minus(used(true), before, true).plus(after.cost(true));
+		if (auto && (joined.threads() > share.threads() || joined.memoryMb() > share.memoryMb())) {
+			return "over the client's auto-join share: " + joined.threads() + " threads and " + joined.memoryMb()
+					+ " MB, " + share.threads() + " and " + share.memoryMb() + " MB allowed";
 		}
 		games.put(gameId, after);
 		return null;
@@ -84,7 +78,7 @@ final class Machine {
 		if (game == null) {
 			return;
 		}
-		Map<Color, String> seats = new EnumMap<>(Color.class);
+		Map<Color, Seat> seats = new EnumMap<>(Color.class);
 		seats.putAll(game.seats());
 		seats.remove(color);
 		if (seats.isEmpty()) {
@@ -97,33 +91,43 @@ final class Machine {
 
 	/** The games the engine plays now, each counted once (F20). */
 	synchronized int games(String engine) {
-		return games(engine, null);
-	}
-
-	private int games(String engine, UUID except) {
-		return (int) games.entrySet()
+		return (int) games.values()
 			.stream()
-			.filter(entry -> !entry.getKey().equals(except) && entry.getValue().seats().containsValue(engine))
+			.filter(game -> game.seats().values().stream().anyMatch(seat -> seat.engine().equals(engine)))
 			.count();
 	}
 
-	synchronized int loaded() {
-		return games.values().stream().mapToInt(Game::loaded).sum() + readings.size();
+	private Footprint used(boolean autoOnly) {
+		return games.values().stream().map(game -> game.cost(autoOnly)).reduce(NOTHING, Footprint::plus);
 	}
 
-	synchronized int busy() {
-		return games.values().stream().mapToInt(Game::busy).sum();
-	}
-
-	/** A game's seats on this machine, by colour, with the engine that plays each. */
-	private record Game(Map<Color, String> seats, boolean ponder) {
-
-		int loaded() {
-			return seats.size();
+	private static Footprint minus(Footprint used, Game before, boolean autoOnly) {
+		if (before == null) {
+			return used;
 		}
+		Footprint cost = before.cost(autoOnly);
+		return new Footprint(used.threads() - cost.threads(), used.memoryMb() - cost.memoryMb());
+	}
 
-		int busy() {
-			return seats.size() == 2 && !ponder ? 1 : seats.size();
+	/** One seat: the engine that plays it, what one process of it uses, and whether its entry joined by itself. */
+	private record Seat(String engine, Footprint footprint, boolean auto) {
+	}
+
+	/** A game's seats on this machine, by colour. */
+	private record Game(Map<Color, Seat> seats, boolean ponder) {
+
+		/** What the game costs this machine, or what its auto-joined seats cost. */
+		Footprint cost(boolean autoOnly) {
+			int threads = 0;
+			long memory = 0;
+			for (Seat seat : seats.values()) {
+				if (autoOnly && !seat.auto()) {
+					continue;
+				}
+				memory += seat.footprint().memoryMb();
+				threads = ponder ? threads + seat.footprint().threads() : Math.max(threads, seat.footprint().threads());
+			}
+			return new Footprint(threads, memory);
 		}
 	}
 }

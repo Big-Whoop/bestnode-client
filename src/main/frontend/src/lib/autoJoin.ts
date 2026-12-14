@@ -10,7 +10,6 @@ export const AUTO_JOIN_OFF: AutoJoin = {
   ponder: null,
   formats: [],
   maxGames: null,
-  maxTournaments: null,
   owners: [],
 };
 
@@ -34,7 +33,6 @@ export interface AutoJoinForm {
   ponder: 'any' | 'on' | 'off';
   formats: string[];
   maxGames: string;
-  maxTournaments: string;
   owners: string;
 }
 
@@ -85,7 +83,6 @@ export function formOf(autoJoin: AutoJoin | undefined): AutoJoinForm {
     ponder: criteria.ponder ?? 'any',
     formats: criteria.formats,
     maxGames: criteria.maxGames === null ? '' : String(criteria.maxGames),
-    maxTournaments: criteria.maxTournaments === null ? '' : String(criteria.maxTournaments),
     owners: criteria.owners.join(', '),
   };
 }
@@ -100,7 +97,6 @@ export function autoJoinOf(form: AutoJoinForm): AutoJoin {
     ponder: form.ponder === 'any' ? null : form.ponder,
     formats: form.formats,
     maxGames: parseCount(form.maxGames),
-    maxTournaments: parseCount(form.maxTournaments),
     owners: form.owners
       .split(',')
       .map((owner) => owner.trim())
@@ -133,9 +129,6 @@ export function problems(form: AutoJoinForm): Partial<Record<keyof AutoJoinForm,
   }
   if (outside(criteria.maxGames, 1, 100_000)) {
     found.maxGames = 'A whole number from 1 to 100000.';
-  }
-  if (outside(criteria.maxTournaments, 1, 16)) {
-    found.maxTournaments = 'A whole number from 1 to 16.';
   }
   if (criteria.owners.length > 32) {
     found.owners = 'At most 32 users.';
@@ -177,10 +170,8 @@ export function summary(autoJoin: AutoJoin | undefined): string {
   if (autoJoin.maxGames !== null) {
     parts.push(`≤ ${autoJoin.maxGames} games`);
   }
-  const atOnce = autoJoin.maxTournaments ?? 1;
-  parts.push(atOnce === 1 ? '1 tournament at once' : `${atOnce} tournaments at once`);
   if (autoJoin.owners.length > 0) {
     parts.push(`by ${autoJoin.owners.join(', ')}`);
   }
-  return `Auto-join: ${parts.join(' · ')}`;
+  return parts.length === 0 ? 'Auto-join: any tournament' : `Auto-join: ${parts.join(' · ')}`;
 }
