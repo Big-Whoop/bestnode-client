@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { active, clock, describe, disconnectAction, heldGames, heldText, heldWarning, reconnecting, timeControl, tokenRefused, tone } from '@/lib/connection';
+import { active, clock, connectTarget, describe, disconnectAction, heldGames, heldText, heldWarning, reconnecting, timeControl, tokenRefused, tone } from '@/lib/connection';
 import type { ConnectionState } from '@/lib/types';
 
 const state = (o: Partial<ConnectionState>): ConnectionState => ({
@@ -33,6 +33,15 @@ group('the connection state', () => {
     expect(tokenRefused(state({ phase: 'REFUSED', code: 4004 }), 'homelab')).toBe(false);
     expect(tokenRefused(state({ phase: 'REFUSED', code: 4001 }), 'other')).toBe(false);
     expect(tokenRefused(null, 'homelab')).toBe(false);
+  });
+
+  it('connects the header switch to the server used last', () => {
+    const servers = [{ id: 'homelab' }, { id: 'public' }, { id: 'third' }];
+    expect(connectTarget(servers, state({ server: 'public', phase: 'OFFLINE' }), 'third', 'homelab')).toBe('public');
+    expect(connectTarget(servers, state({ server: null, phase: 'OFFLINE' }), 'third', 'homelab')).toBe('third');
+    expect(connectTarget(servers, null, 'removed', 'public')).toBe('public');
+    expect(connectTarget(servers, null, null, null)).toBe('homelab');
+    expect(connectTarget([], null, 'homelab', null)).toBeNull();
   });
 
   it('is active while connecting, connected and disconnecting', () => {

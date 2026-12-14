@@ -112,8 +112,11 @@ class UiApplicationTests {
 		change("POST", "/api/servers", "{\"id\": \"lab\", \"url\": \"wss://bestnode.example.org/ws/client\", "
 				+ "\"name\": \"box\", \"connectTimeout\": \"10s\"}").expectStatus().is2xxSuccessful();
 		try {
-			change("PUT", "/api/servers/lab/connect-at-start", "{\"enabled\": true}").expectStatus().isOk();
+			change("PUT", "/api/servers/lab/connect-at-start", "{\"enabled\": true}").expectStatus().isOk()
+				.expectBody().jsonPath("$.connectAtStart").isEqualTo("lab");
 			assertThat(settings.current().connectAtStart()).isEqualTo("lab");
+			// the web UI shows the switch from the settings it is sent
+			get("/api/settings").expectStatus().isOk().expectBody().jsonPath("$.connectAtStart").isEqualTo("lab");
 			change("PUT", "/api/servers/none/connect-at-start", "{\"enabled\": true}").expectStatus().isNotFound();
 			change("PUT", "/api/servers/lab/connect-at-start", "{\"enabled\": false}").expectStatus().isOk();
 			assertThat(settings.current().connectAtStart()).isNull();
@@ -172,10 +175,10 @@ class UiApplicationTests {
 			.isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
 		assertThat(settings.current().limits().threads()).isNull();
 		awaitMeasured();
-		change("PUT", "/api/play", body).expectStatus().isAccepted();
+		change("PUT", "/api/play", body).expectStatus().isOk();
 		assertThat(settings.current().limits().threads()).isEqualTo(1);
 		awaitMeasured();
-		change("PUT", "/api/play", "{}").expectStatus().isAccepted();
+		change("PUT", "/api/play", "{}").expectStatus().isOk();
 		awaitMeasured();
 	}
 
@@ -200,7 +203,7 @@ class UiApplicationTests {
 		change("PUT", "/api/play", "{\"limits\": {\"threads\": 1, \"memoryGb\": 1.5, \"autoJoinPercent\": 25}, "
 				+ "\"autoJoinPick\": \"round-robin\", \"order\": [\"fake\"], \"autoJoin\": {\"fake\": "
 				+ "{\"enabled\": true, \"variants\": [\"standard\"]}}}")
-			.expectStatus().isAccepted().expectBody()
+			.expectStatus().isOk().expectBody()
 			.jsonPath("$.limits.memoryGb").isEqualTo(1.5)
 			.jsonPath("$.machine.threads").isEqualTo(1)
 			.jsonPath("$.machine.autoJoinPick").isEqualTo("round-robin")
@@ -215,7 +218,7 @@ class UiApplicationTests {
 			.jsonPath("$.engines[0].footprint.memoryMb").isNumber()
 			.jsonPath("$.measuring").doesNotExist()
 			.jsonPath("$.locked").isEqualTo(false);
-		change("PUT", "/api/play", "{\"autoJoin\": {\"fake\": {\"enabled\": false}}}").expectStatus().isAccepted();
+		change("PUT", "/api/play", "{\"autoJoin\": {\"fake\": {\"enabled\": false}}}").expectStatus().isOk();
 		awaitMeasured();
 	}
 
@@ -233,12 +236,12 @@ class UiApplicationTests {
 			.isCreated().expectBody(JsonNode.class).returnResult().getResponseBody().get("key").asString();
 		awaitMeasured();
 		String order = "[\"fake\", \"" + third + "\", \"" + broken + "\"]";
-		// saving measures only what changed since its measurement: the fake engines keep their footprints
-		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isAccepted();
+		// saving the Play tab measures nothing: the engines keep the footprints of when they were added
+		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isOk();
 		awaitMeasured();
 		var kept = settings.current().engine(third).orElseThrow().footprint();
 		assertThat(kept).isNotNull();
-		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isAccepted();
+		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isOk();
 		awaitMeasured();
 		assertThat(settings.current().engine(third).orElseThrow().footprint()).isEqualTo(kept);
 
@@ -331,7 +334,7 @@ class UiApplicationTests {
 		awaitMeasured();
 		change("PUT", "/api/play", "{\"autoJoin\": {\"" + second + "\": {\"enabled\": true, \"variants\": "
 				+ "[\"standard\"], \"minSecondsPerSide\": 60, \"maxSecondsPerSide\": 604, \"ponder\": \"off\"}}}")
-			.expectStatus().isAccepted().expectBody()
+			.expectStatus().isOk().expectBody()
 			.jsonPath("$.engines[1].autoJoin.enabled").isEqualTo(true)
 			.jsonPath("$.engines[1].autoJoin.maxSecondsPerSide").isEqualTo(604)
 			.jsonPath("$.engines[0].autoJoin.enabled").isEqualTo(false);

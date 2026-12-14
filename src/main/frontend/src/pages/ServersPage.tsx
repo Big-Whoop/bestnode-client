@@ -5,42 +5,27 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input } from '@/components/ui/field';
 import { api } from '@/lib/api';
-import { active, describe, disconnectAction, heldGames, heldWarning, tokenRefused } from '@/lib/connection';
-import { hashParam } from '@/lib/router';
+import { active, describe, tokenRefused } from '@/lib/connection';
 import { serverEndpoint } from '@/lib/setup';
-import type { Authorization, ConnectionState, GameView, ServerView, Settings } from '@/lib/types';
+import type { Authorization, ConnectionState, ServerView, Settings } from '@/lib/types';
 
 export function ServersPage({
   settings,
   connection,
-  games,
+  onDisconnect,
   onSaved,
 }: {
   settings: Settings;
   connection: ConnectionState | null;
-  games: GameView[];
+  /** Disconnects, after asking when games run. */
+  onDisconnect: () => void;
   onSaved: (settings: Settings) => void;
 }) {
   const [editing, setEditing] = useState<ServerView | 'new' | null>(null);
   const [removing, setRemoving] = useState<ServerView | null>(null);
-  const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = connection !== null && active(connection);
   const holds = (id: string) => busy && connection?.server === id;
-  const disconnect = () => {
-    if (disconnectAction(connection?.phase ?? 'OFFLINE', games.length) === 'now') {
-      api.disconnect('now').catch((e: Error) => setError(e.message));
-    } else {
-      setDisconnecting(true);
-    }
-  };
-  // Disconnect in the tray icon's menu while games run opens this page with the question (F29)
-  useEffect(() => {
-    if (hashParam(window.location.hash, 'ask') === 'disconnect') {
-      window.history.replaceState(null, '', '#/servers');
-      setDisconnecting(true);
-    }
-  }, []);
   return (
     <Card>
       <CardHeader>
@@ -92,7 +77,7 @@ export function ServersPage({
                   )}
                 </div>
                 {holds(server.id) ? (
-                  <Button variant="danger" onClick={disconnect}>
+                  <Button variant="danger" onClick={onDisconnect}>
                     {connection?.phase === 'DISCONNECTING' ? 'Leave now' : connection?.phase === 'AUTHORIZING' ? 'Cancel' : 'Disconnect'}
                   </Button>
                 ) : tokenRefused(connection, server.id) ? (
@@ -142,39 +127,6 @@ export function ServersPage({
             >
               Remove
             </Button>
-          </div>
-        </Dialog>
-      )}
-      {disconnecting && (
-        <Dialog title="Disconnect while games run?" onClose={() => setDisconnecting(false)}>
-          <p className="text-sm">
-            The client plays {games.length} {games.length === 1 ? 'game' : 'games'} now.
-          </p>
-          {heldGames(games).length > 0 && (
-            <p className="mt-2 text-sm text-warning" data-held-warning>
-              {heldWarning(heldGames(games).length)}
-            </p>
-          )}
-          <div className="mt-4 flex flex-col gap-2">
-            <Button
-              onClick={() => {
-                api.disconnect('after-games').catch((e: Error) => setError(e.message));
-                setDisconnecting(false);
-              }}
-            >
-              After the running games
-            </Button>
-            <p className="text-muted-foreground text-xs">New games are refused; the client disconnects when the last one ends.</p>
-            <Button
-              variant="danger"
-              onClick={() => {
-                api.disconnect('now').catch((e: Error) => setError(e.message));
-                setDisconnecting(false);
-              }}
-            >
-              Now
-            </Button>
-            <p className="text-muted-foreground text-xs">The running games are lost by abandonment.</p>
           </div>
         </Dialog>
       )}

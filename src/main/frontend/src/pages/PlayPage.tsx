@@ -119,7 +119,15 @@ function Cell({
  * The Play tab (F22): the hard limits of this client on top, then every engine with its footprint, how many of its
  * games fit, and its auto-join criteria, in one matrix; the order of the rows is the order of the engines.
  */
-export function PlayPage({ settings, server }: { settings: Settings; server: string | null }) {
+export function PlayPage({
+  settings,
+  server,
+  onSaved,
+}: {
+  settings: Settings;
+  server: string | null;
+  onSaved: (settings: Settings) => void;
+}) {
   const { machine, locked } = settings;
   const measuring = settings.measuring;
   const busy = locked || measuring !== null;
@@ -135,6 +143,8 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
   const [draftAll, setDraftAll] = useState<Partial<Record<TextKey, string>>>({});
   const [dragged, setDragged] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** When the tab was saved last, until it is changed again: the feedback of Save. */
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
 
   // engines added or removed on the Engines tab meanwhile: kept in the order, new ones at the end
   const order = [...localOrder.filter((key) => saved[key]), ...savedOrder.filter((key) => !localOrder.includes(key))];
@@ -172,6 +182,8 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
     );
   const column = <K extends Key>(field: K): Row[K] | 'mixed' => {
     const values = engines.map((engine) => rows[engine.key][field]);
+    // without engines the row All engines shows the defaults
+    if (values.length === 0) return formOf(undefined)[field];
     return values.every((value) => same(value, values[0])) ? values[0] : 'mixed';
   };
 
@@ -242,10 +254,12 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
         order,
         autoJoin: Object.fromEntries(order.map((key) => [key, autoJoinOf(rows[key])])),
       })
-      .then(() => {
-        // what was saved is now the saved state; the settings event brings it
+      .then((next) => {
+        // what was saved is now the saved state
+        onSaved(next);
         setEdits({});
         setLocalOrder(order);
+        setSavedAt(new Date());
       })
       .catch((e: Error) => setError(e.message));
   };
@@ -358,9 +372,9 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
         </CardHeader>
         <CardContent className="space-y-2">
           <p className="text-muted-foreground text-sm">
-            <i>Footprint</i> is what one game of the engine uses, measured by the client when the page is saved: it loads each engine whose
-            command, options or file changed since its last measurement, one after another, lets it search briefly and notes its threads and
-            memory. Unchanged engines keep their footprint; <i>Measure all again</i> measures every enabled engine anew. <i>At once</i> is how many of its games fit the limits, all
+            <i>Footprint</i> is what one game of the engine uses. The client measures an engine by itself when it is added and when its
+            command or options change: it loads the engine, lets it search briefly and notes its threads and memory.{' '}
+            <i>Measure all again</i> measures every enabled engine anew. <i>At once</i> is how many of its games fit the limits, all
             and auto-joined. With <i>Auto-join</i> on, the server enters the engine by itself when a tournament with auto-join starts with a
             free slot and fits its row. Empty cells mean any. The row <i>All engines</i> sets a column for every engine.
           </p>
@@ -480,6 +494,18 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
                 ))}
                 {(['maxGames', 'owners'] as const).map((field) => allText(field))}
               </tr>
+              {engines.length === 0 && (
+                <tr data-no-engines>
+                  <td />
+                  <td colSpan={14} className="text-muted-foreground px-1.5 py-3">
+                    No engine yet. Add the UCI engines of this machine on the{' '}
+                    <a href="#/engines" className="text-link hover:underline">
+                      Engines
+                    </a>{' '}
+                    tab; they then appear here.
+                  </td>
+                </tr>
+              )}
               {engines.map((engine, index) => {
                 const row = rows[engine.key];
                 const was = saved[engine.key];
@@ -597,8 +623,8 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
           )}
           <ErrorText error={error} />
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={busy || errorList.length > 0} onClick={save}>
-              Save and measure changed engines
+            <Button disabled={busy || !dirty || errorList.length > 0} onClick={save}>
+              Save
             </Button>
             <Button variant="outline" disabled={busy || !dirty} onClick={discard}>
               Discard changes
@@ -615,11 +641,18 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
               {measuring
                 ? `Measuring the engines one after another: ${measuringName} (${measuring.number} of ${measuring.total})…`
                 : !dirty
-                  ? 'Saved. The client sends limits and footprints to the server when it connects.'
+                  ? savedAt !== null
+                    ? null
+                    : 'No unsaved changes.'
                   : `${changedCells} ${changedCells === 1 ? 'change' : 'changes'}${
                       changedEngines.size > 0 ? ` in ${changedEngines.size} ${changedEngines.size === 1 ? 'engine' : 'engines'}` : ''
                     } not saved`}
             </span>
+            {!measuring && !dirty && savedAt !== null && (
+              <span className="text-success text-sm font-medium" role="status" data-saved>
+                ✓ Saved at {savedAt.toLocaleTimeString()}. The client sends limits and footprints to the server when it connects.
+              </span>
+            )}
           </div>
         </CardContent>
       </Card>

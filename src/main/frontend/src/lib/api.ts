@@ -44,7 +44,7 @@ export interface EngineBody {
   enabled?: boolean;
 }
 
-/** The Play tab as it is saved (F22): all or nothing; the client then measures the engines that changed since they were measured. */
+/** The Play tab as it is saved (F22): all or nothing. */
 export interface PlayBody {
   limits: { threads: number | null; memoryGb: number | null; autoJoinPercent: number | null };
   autoJoinPick: AutoJoinPick;
@@ -79,8 +79,8 @@ export const api = {
   readOptions: (key: string) => call<OptionsView>('POST', `/api/engines/${enc(key)}/options/read`, {}),
   saveOptions: (key: string, options: Record<string, string>) =>
     call<OptionsView>('PUT', `/api/engines/${enc(key)}/options`, { options }),
-  /** Answers 202 at once; the measurement's progress comes as settings events. */
-  savePlay: (body: PlayBody) => call<void>('PUT', '/api/play', body),
+  /** Saves the Play tab; it measures nothing (engines are measured when they are added or changed). */
+  savePlay: (body: PlayBody) => call<Settings>('PUT', '/api/play', body),
   /** Measures every enabled engine again, also unchanged ones; answers 202 at once. */
   measureAgain: () => call<void>('POST', '/api/play/measure', {}),
   addServer: (body: ServerBody) => call<Settings>('POST', '/api/servers', body),

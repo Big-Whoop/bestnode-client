@@ -5,18 +5,21 @@ export function Switch({
   onCheckedChange,
   label,
   disabled = false,
+  title,
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   label: string;
   disabled?: boolean;
+  title?: string;
 }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-sm select-none">
+    <label className="inline-flex cursor-pointer items-center gap-2 text-sm select-none" title={title}>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={label === '' ? title : undefined}
         disabled={disabled}
         onClick={() => onCheckedChange(!checked)}
         className={cn(

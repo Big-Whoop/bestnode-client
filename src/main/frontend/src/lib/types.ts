@@ -234,7 +234,7 @@ export interface Settings {
   limits: Limits;
   servers: ServerView[];
   /** The server the client connects to after start, null for none (F25). */
-  connectAtStart?: string | null;
+  connectAtStart: string | null;
   ui: { port: number; address: string; loopback: boolean };
   machine: MachineView;
   /** The measurement that runs, null while none does (F22). */

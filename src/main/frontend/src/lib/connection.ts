@@ -43,6 +43,20 @@ export function tone(phase: Phase): 'success' | 'warning' | 'danger' | 'muted' {
   }
 }
 
+/**
+ * The server the header's switch connects to: the one used last (in this run, else as this browser remembers it),
+ * else the one connected at start, else the first; null without any server.
+ */
+export function connectTarget(
+  servers: { id: string }[],
+  connection: ConnectionState | null,
+  remembered: string | null,
+  connectAtStart: string | null,
+): string | null {
+  const known = (id: string | null | undefined) => (id != null && servers.some((server) => server.id === id) ? id : null);
+  return known(connection?.server) ?? known(remembered) ?? known(connectAtStart) ?? servers[0]?.id ?? null;
+}
+
 /** Whether the client is on, or on its way to or off, a server; then no other server can be connected. */
 export function active(state: ConnectionState): boolean {
   return (
