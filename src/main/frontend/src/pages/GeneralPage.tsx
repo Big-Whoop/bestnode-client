@@ -5,9 +5,10 @@ import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
 import { machineText, memoryText } from '@/lib/footprint';
 import { featureList, systemText } from '@/lib/setup';
-import type { LoginItem, Settings } from '@/lib/types';
+import type { LoginItem, Settings, UpdateView } from '@/lib/types';
+import { Button } from '@/components/ui/button';
 
-export function GeneralPage({ settings }: { settings: Settings }) {
+export function GeneralPage({ settings, update }: { settings: Settings; update: UpdateView | null }) {
   const { machine } = settings;
   const [loginItem, setLoginItem] = useState<LoginItem | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,6 +90,59 @@ export function GeneralPage({ settings }: { settings: Settings }) {
           <ErrorText error={error} />
         </CardContent>
       </Card>
+      {update && <UpdatesCard update={update} />}
     </div>
+  );
+}
+
+/** General's updates (F25): automatic installation, the versions, the last check, Check now, Use previous version. */
+function UpdatesCard({ update }: { update: UpdateView }) {
+  const [error, setError] = useState<string | null>(null);
+  const run = (action: () => Promise<unknown>) =>
+    action()
+      .then(() => setError(null))
+      .catch((e: Error) => setError(e.message));
+  return (
+    <Card>
+      <CardHeader>
+        <h2 className="font-semibold">Updates</h2>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p>
+          This is BestNode client {update.version}
+          {update.latest ? `; the newest is ${update.latest}` : update.checking === null && update.lastCheck ? ', the newest' : ''}.
+          {update.lastCheck && (
+            <span className="text-muted-foreground"> Last checked {new Date(update.lastCheck).toLocaleString()}.</span>
+          )}
+        </p>
+        {update.checking !== null && <p className="text-muted-foreground">Not checking: {update.checking}.</p>}
+        {!update.installable && (
+          <p className="text-muted-foreground">
+            This client runs without the installation&apos;s launcher (the plain jar), so it only shows new versions; install them by hand.
+          </p>
+        )}
+        <div>
+          <Switch
+            checked={update.automatic}
+            disabled={!update.installable}
+            onCheckedChange={(on) => run(() => api.updateAutomatic(on))}
+            label="Install updates automatically"
+          />
+          <p className="text-muted-foreground mt-1 ml-11">Between games, at most once a day. Otherwise the header offers Update now.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={update.checking !== null || update.state === 'checking'} onClick={() => run(api.checkUpdate)}>
+            Check now
+          </Button>
+          {update.previous && (
+            <Button variant="outline" onClick={() => run(api.previousVersion)}>
+              Use previous version{update.previous === 'bundled' ? '' : ` (${update.previous})`}
+            </Button>
+          )}
+        </div>
+        {update.state === 'failed' && update.failure && <p className="text-danger">{update.failure}</p>}
+        <ErrorText error={error} />
+      </CardContent>
+    </Card>
   );
 }

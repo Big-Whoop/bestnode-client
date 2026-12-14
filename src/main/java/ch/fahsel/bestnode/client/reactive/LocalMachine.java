@@ -443,6 +443,53 @@ public final class LocalMachine implements AutoCloseable {
 		}).subscribeOn(scheduler);
 	}
 
+	/**
+	 * Moves a file over another, creating the target's folders, atomically where the file system can (F25: a verified
+	 * download into its place). Emits the target.
+	 *
+	 * @param executable whether the target is made executable for the user where the file system has POSIX
+	 *        permissions
+	 */
+	public Mono<Path> move(Path from, Path to, boolean executable) {
+		return Mono.fromCallable(() -> {
+			createParent(to);
+			if (executable && Files.getFileStore(from).supportsFileAttributeView("posix")) {
+				Files.setPosixFilePermissions(from, PosixFilePermissions.fromString("rwxr-xr-x"));
+			}
+			try {
+				return Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			}
+			catch (AtomicMoveNotSupportedException ex) {
+				return Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
+			}
+		}).subscribeOn(scheduler);
+	}
+
+	/** Writes a small file, replacing it, with the folders it needs (F25: the update's markers). */
+	public Mono<Path> mark(Path file, String content) {
+		return Mono.fromCallable(() -> {
+			createParent(file);
+			return Files.writeString(file, content);
+		}).subscribeOn(scheduler);
+	}
+
+	/** The time a file was last written, empty if it does not exist. */
+	public Mono<Optional<java.time.Instant>> modified(Path file) {
+		return Mono.fromCallable(() -> Files.exists(file)
+				? Optional.of(Files.getLastModifiedTime(file).toInstant()) : Optional.<java.time.Instant>empty())
+			.subscribeOn(scheduler);
+	}
+
+	/**
+	 * Frees the threads Reactor and Reactor Netty share in this class loader (F25, client ADR 1005): called once the
+	 * application context is closed, before the launcher starts another version of the client in this JVM, so that
+	 * nothing of this version keeps running. Its own scheduler ends with {@link #close()}.
+	 */
+	public void releaseSharedThreads() {
+		reactor.netty.http.HttpResources.disposeLoopsAndConnections();
+		Schedulers.shutdownNow();
+	}
+
 	/** The user's home folder. */
 	public Path home() {
 		return Path.of(System.getProperty("user.home"));

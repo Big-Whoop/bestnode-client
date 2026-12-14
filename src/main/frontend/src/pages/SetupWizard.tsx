@@ -443,6 +443,7 @@ function PlayStep({ live, setup, serverId, onBack }: { live: Live; setup: SetupV
   const [auto, setAuto] = useState(true);
   const [connect, setConnect] = useState(server !== null);
   const [startup, setStartup] = useState(setup.loginItem.enabled);
+  const [updating, setUpdating] = useState(live.update?.automatic ?? true);
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const host = server ? siteOf(server.url).replace(/^https?:\/\//, '') : null;
@@ -467,6 +468,7 @@ function PlayStep({ live, setup, serverId, onBack }: { live: Live; setup: SetupV
         connectAtStart: connect && server ? server.id : null,
         startAtLogin: setup.loginItem.available ? startup : null,
       })
+      .then(() => (live.update?.installable ? api.updateAutomatic(updating).then(() => undefined) : undefined))
       .then(() => (connect && server ? setFinishing(true) : (window.location.hash = '#/status')))
       .catch((e: Error) => setError(e.message));
   };
@@ -523,6 +525,12 @@ function PlayStep({ live, setup, serverId, onBack }: { live: Live; setup: SetupV
               : `Not here: ${setup.loginItem.reason}.`}
           </p>
         </div>
+        {live.update?.installable && (
+          <div>
+            <Switch checked={updating} onCheckedChange={setUpdating} label="Install updates automatically" />
+            <p className="text-muted-foreground mt-1 ml-11 text-sm">Between games, at most once a day, so the client stays compatible with the server.</p>
+          </div>
+        )}
       </div>
       <ErrorText error={error} />
     </Frame>

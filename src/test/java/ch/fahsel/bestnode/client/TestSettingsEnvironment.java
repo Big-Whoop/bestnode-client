@@ -24,7 +24,10 @@ public class TestSettingsEnvironment implements EnvironmentPostProcessor, Ordere
 			var folder = Files.createTempDirectory("bestnode-client-settings");
 			Map<String, Object> defaults = new HashMap<>(Map.of("bestnode.settings-file",
 					folder.resolve("client.yaml").toString(), "bestnode.ui.port", "0", "bestnode.ui.open-browser", "false",
-					"bestnode.catalogue.folder", folder.resolve("engines").toString()));
+					"bestnode.catalogue.folder", folder.resolve("engines").toString(), "bestnode.update.folder",
+					folder.resolve("app").toString()));
+			// no test asks GitHub for a new client (F25); the update tests switch it on against a local page
+			defaults.put("bestnode.update.check", "false");
 			// what a test gives on the command line wins
 			defaults.keySet().removeIf(environment::containsProperty);
 			environment.getPropertySources().addFirst(new MapPropertySource("bestnode-test-settings", defaults));

@@ -3,6 +3,8 @@ import { Logo } from '@/components/Logo';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
+import { updateLine } from '@/lib/update';
+import type { UpdateView } from '@/lib/types';
 import { describe, tone } from '@/lib/connection';
 import { useLive } from '@/lib/live';
 import { usePage, type Page } from '@/lib/router';
@@ -15,6 +17,47 @@ import { SetupWizard } from '@/pages/SetupWizard';
 import { StatusPage } from '@/pages/StatusPage';
 
 const TONES = { success: 'bg-success', warning: 'bg-warning', danger: 'bg-danger', muted: 'bg-muted-foreground' };
+
+/** The line about a new version under the header (F25): "BestNode client 0.9.0 is ready · What's new · Update now". */
+function UpdateBanner({ update }: { update: UpdateView | null }) {
+  const [error, setError] = useState<string | null>(null);
+  const line = updateLine(update);
+  if (update === null || line === null) {
+    return null;
+  }
+  const tone = update.state === 'undone' || update.state === 'failed' ? 'text-danger' : update.state === 'installing' ? 'text-info-foreground' : '';
+  return (
+    <div className="bg-card mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border px-3 py-2 text-sm">
+      <span className={tone}>{line}</span>
+      {update.notes && update.state !== 'undone' && (
+        <>
+          <span className="text-muted-foreground">·</span>
+          <a href={update.notes} target="_blank" rel="noreferrer" className="text-link hover:underline">
+            What&apos;s new
+          </a>
+        </>
+      )}
+      {update.state === 'ready' && update.installable && (
+        <>
+          <span className="text-muted-foreground">·</span>
+          <button type="button" className="text-link hover:underline" onClick={() => api.installUpdate().catch((e: Error) => setError(e.message))}>
+            Update now
+          </button>
+        </>
+      )}
+      {update.state === 'needs-installer' && update.installers && (
+        <>
+          <span className="text-muted-foreground">·</span>
+          <a href={update.installers} target="_blank" rel="noreferrer" className="text-link hover:underline">
+            Download the installer
+          </a>
+        </>
+      )}
+      {update.state === 'undone' && update.undone && <span className="text-muted-foreground">: {update.undone.reason}</span>}
+      {error && <span className="text-danger">{error}</span>}
+    </div>
+  );
+}
 
 export function App() {
   const page = usePage();
@@ -106,6 +149,7 @@ export function App() {
           </Button>
         </div>
       </header>
+      <UpdateBanner update={live.update} />
       <main>
         {settings === null ? (
           <p className="text-muted-foreground">Loading…</p>
@@ -116,7 +160,7 @@ export function App() {
         ) : page === 'servers' ? (
           <ServersPage settings={settings} connection={connection} games={games} onSaved={replaceSettings} />
         ) : page === 'general' ? (
-          <GeneralPage settings={settings} />
+          <GeneralPage settings={settings} update={live.update} />
         ) : (
           <StatusPage live={live} settings={settings} />
         )}
