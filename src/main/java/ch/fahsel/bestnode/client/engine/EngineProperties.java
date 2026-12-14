@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -26,18 +27,22 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	/** The most games one engine may play at once (F20), as the server allows by default. */
 	public static final int MAX_PARALLEL = 64;
 
+	/** The longest name an engine is shown under (F23), as the server accepts it. */
+	public static final int MAX_DISPLAY_NAME = 40;
+
 	public EngineProperties {
 		engines = checked(engines);
 	}
 
 	/**
-	 * The engines, checked: names and commands set, names unique.
+	 * The engines, checked: names and commands set, names unique, display names valid and unique ignoring case.
 	 *
 	 * @throws IllegalArgumentException naming the property that is wrong
 	 */
 	public static List<Engine> checked(List<Engine> engines) {
 		List<Engine> copy = List.copyOf(engines);
 		Set<String> names = new HashSet<>();
+		Set<String> displayNames = new HashSet<>();
 		for (int i = 0; i < copy.size(); i++) {
 			Engine engine = copy.get(i);
 			if (engine.name() == null || engine.name().isBlank()) {
@@ -54,6 +59,16 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 				throw new IllegalArgumentException(
 						"bestnode.engines[" + i + "].name: " + engine.name() + " is configured twice");
 			}
+			if (engine.displayName() != null) {
+				String problem = displayNameProblem(engine.displayName());
+				if (problem != null) {
+					throw new IllegalArgumentException("bestnode.engines[" + i + "].display-name " + problem);
+				}
+				if (!displayNames.add(engine.displayName().toLowerCase(Locale.ROOT))) {
+					throw new IllegalArgumentException("bestnode.engines[" + i + "].display-name: " + engine.displayName()
+							+ " is given to another engine too");
+				}
+			}
 			if (engine.autoJoin() != null) {
 				int index = i;
 				engine.autoJoin().problem().ifPresent(problem -> {
@@ -64,6 +79,23 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 		return copy;
 	}
 
+	/**
+	 * What is wrong with a display name (F23), or {@code null}: at most {@value #MAX_DISPLAY_NAME} characters, none of
+	 * them a control character, not blank.
+	 */
+	public static String displayNameProblem(String displayName) {
+		if (displayName.isBlank()) {
+			return "must not be blank";
+		}
+		if (displayName.length() > MAX_DISPLAY_NAME) {
+			return "must be at most " + MAX_DISPLAY_NAME + " characters: " + displayName;
+		}
+		if (displayName.chars().anyMatch(Character::isISOControl)) {
+			return "must not contain control characters";
+		}
+		return null;
+	}
+
 	/** The engine with this name, if one is configured. */
 	public Optional<Engine> engine(String name) {
 		return engines.stream().filter(engine -> engine.name().equals(name)).findFirst();
@@ -72,7 +104,8 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	/**
 	 * One engine.
 	 *
-	 * @param name unique, used in logs, file names and the PGN
+	 * @param name the engine's key (F23): unique, never changed once the engine was added, used in the protocol, the
+	 *        local API and file names; not shown
 	 * @param command the executable
 	 * @param arguments its arguments
 	 * @param workingDirectory where it runs, {@code null} for the client's own
@@ -81,14 +114,16 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	 * @param enabled whether it plays; a disabled engine is neither announced nor started for a game (F10)
 	 * @param parallel how many games it may play at once, 1 to 64; {@code null} for no cap of its own (F20)
 	 * @param autoJoin which tournaments it joins by itself, or {@code null} for none (F21)
+	 * @param displayName the name its owner gave it, or {@code null} to show it under its UCI name (F23)
 	 */
 	public record Engine(String name, String command, @DefaultValue List<String> arguments, Path workingDirectory,
 			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled, Integer parallel,
-			AutoJoinProperties autoJoin) {
+			AutoJoinProperties autoJoin, String displayName) {
 
 		@ConstructorBinding
 		public Engine {
 			arguments = List.copyOf(arguments);
+			displayName = displayName == null || displayName.isBlank() ? null : displayName.strip();
 			// in the order they were written, so that setoption goes out in that order
 			options = Collections.unmodifiableMap(new LinkedHashMap<>(options));
 		}
@@ -96,25 +131,35 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 		/** An engine without a cap of its own on parallel games that joins no tournament by itself. */
 		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
 				Map<String, String> options, boolean enabled) {
-			this(name, command, arguments, workingDirectory, options, enabled, null, null);
+			this(name, command, arguments, workingDirectory, options, enabled, null, null, null);
 		}
 
 		/** An engine that joins no tournament by itself. */
 		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
 				Map<String, String> options, boolean enabled, Integer parallel) {
-			this(name, command, arguments, workingDirectory, options, enabled, parallel, null);
+			this(name, command, arguments, workingDirectory, options, enabled, parallel, null, null);
+		}
+
+		/** An engine without a display name: it is shown under its UCI name (F23). */
+		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
+				Map<String, String> options, boolean enabled, Integer parallel, AutoJoinProperties autoJoin) {
+			this(name, command, arguments, workingDirectory, options, enabled, parallel, autoJoin, null);
 		}
 
 		public Engine withEnabled(boolean changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, changed, parallel, autoJoin);
+			return new Engine(name, command, arguments, workingDirectory, options, changed, parallel, autoJoin, displayName);
 		}
 
 		public Engine withOptions(Map<String, String> changed) {
-			return new Engine(name, command, arguments, workingDirectory, changed, enabled, parallel, autoJoin);
+			return new Engine(name, command, arguments, workingDirectory, changed, enabled, parallel, autoJoin, displayName);
+		}
+
+		public Engine withDisplayName(String changed) {
+			return new Engine(name, command, arguments, workingDirectory, options, enabled, parallel, autoJoin, changed);
 		}
 
 		public Engine withAutoJoin(AutoJoinProperties changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, enabled, parallel, changed);
+			return new Engine(name, command, arguments, workingDirectory, options, enabled, parallel, changed, displayName);
 		}
 
 		/** The criteria it sends to a server, or {@code null} when it joins nothing by itself (F21). */

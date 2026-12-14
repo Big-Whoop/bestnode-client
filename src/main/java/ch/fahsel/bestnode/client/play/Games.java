@@ -79,6 +79,9 @@ public class Games {
 
 	private final Machine machine;
 
+	/** The UCI {@code id name} each engine reported when it was read last, by key (F23); kept in memory only. */
+	private final Map<String, String> idNames = new ConcurrentHashMap<>();
+
 	public Games(EngineLauncher launcher, EngineCatalog catalog, MachineLimits limits, PlayProperties properties) {
 		this.launcher = launcher;
 		this.catalog = catalog;
@@ -101,6 +104,16 @@ public class Games {
 	 */
 	public Mono<EngineInfo> inspect(String engineName) {
 		return read(engineName, false);
+	}
+
+	/** The UCI {@code id name} the engine reported when it was read last since the client started (F23). */
+	public Optional<String> idName(String engineName) {
+		return Optional.ofNullable(idNames.get(engineName));
+	}
+
+	/** Forgets the engine's UCI name, when it was removed or its executable changed (F23). */
+	public void forget(String engineName) {
+		idNames.remove(engineName);
 	}
 
 	/** How many games the engine plays now (F20). */
@@ -135,7 +148,12 @@ public class Games {
 				.switchIfEmpty(Mono.error(() -> new EngineExitedException(engineName)));
 		}), held -> Mono.fromRunnable(() -> machine.releaseReading(held)))
 			.onErrorMap(error -> !(error instanceof EngineException),
-					error -> new EngineException(engineName + " cannot be started: " + error.getMessage(), error));
+					error -> new EngineException(engineName + " cannot be started: " + error.getMessage(), error))
+			.doOnNext(info -> {
+				if (info.name() != null) {
+					idNames.put(engineName, info.name());
+				}
+			});
 	}
 
 	/**

@@ -1,7 +1,14 @@
 /** The client's API, as `UiApi` and `ConnectionState` on the Java side define it. */
 
 export interface EngineView {
-  name: string;
+  /** Its key in the configuration (F23): generated, in the API's routes, never shown. */
+  key: string;
+  /** The name its owner gave it (F23), or null to follow the engine's UCI name. */
+  displayName: string | null;
+  /** The name it is shown and announced under (F23): the display name, else the UCI name, else the file name. */
+  shownName: string;
+  /** The default name it shares with another engine of this client, if any (F23). */
+  collidesWith: string | null;
   enabled: boolean;
   command: string;
   arguments: string[];

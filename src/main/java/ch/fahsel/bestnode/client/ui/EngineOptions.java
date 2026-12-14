@@ -57,14 +57,6 @@ class EngineOptions {
 		read.remove(name);
 	}
 
-	/** Moves what was read to the engine's new name. */
-	void rename(String from, String to) {
-		EngineInfo info = read.remove(from);
-		if (info != null) {
-			read.put(to, info);
-		}
-	}
-
 	/**
 	 * The values to keep, checked against what the engine reported, without those equal to the engine's default,
 	 * in the engine's order.

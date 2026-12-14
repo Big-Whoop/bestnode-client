@@ -57,7 +57,7 @@ export function AutoJoinForm({ engine, onSaved }: { engine: EngineView; onSaved:
 
   const save = () => {
     api
-      .saveAutoJoin(engine.name, autoJoinOf(form))
+      .saveAutoJoin(engine.key, autoJoinOf(form))
       .then((settings) => {
         setSaved(form);
         setError(null);

@@ -100,7 +100,7 @@ export function budgetWarnings(engines: EngineView[], machine: MachineView): str
   for (const engine of engines.filter((candidate) => candidate.enabled)) {
     if (engine.parallel !== null && engine.parallel > machine.busy) {
       warnings.push(
-        `${engine.name} may play ${engine.parallel} games at once, but the client lets only ${machine.busy} ${machine.busy === 1 ? 'engine search' : 'engines search'} at once (Limits).`,
+        `${engine.shownName} may play ${engine.parallel} games at once, but the client lets only ${machine.busy} ${machine.busy === 1 ? 'engine search' : 'engines search'} at once (Limits).`,
       );
     }
     // an engine that was read and has no such option needs no warning: it counts the usual default
@@ -110,7 +110,7 @@ export function budgetWarnings(engines: EngineView[], machine: MachineView): str
         : [];
     if (unknown.length > 0) {
       warnings.push(
-        `${engine.name} sets no ${unknown.join(' or ')}: it plays with the engine's default, counted here as ${unknown
+        `${engine.shownName} sets no ${unknown.join(' or ')}: it plays with the engine's default, counted here as ${unknown
           .map((option) => (option === 'Threads' ? `${DEFAULT_THREADS} thread` : `${DEFAULT_HASH_MB} MB hash`))
           .join(' and ')} until its options are read.`,
       );
@@ -126,7 +126,7 @@ export function budgetNotes(engines: EngineView[]): string[] {
     .flatMap((engine) =>
       (['Threads', 'Hash'] as const)
         .filter((option) => optionValue(engine, option) === null && effectiveValue(engine, option) !== null)
-        .map((option) => `${engine.name} uses the engine's default ${option} ${effectiveValue(engine, option)}.`),
+        .map((option) => `${engine.shownName} uses the engine's default ${option} ${effectiveValue(engine, option)}.`),
     );
 }
 
@@ -148,7 +148,10 @@ export function parallelProblem(text: string): string | null {
  */
 export function gameEngineText(game: GameView, games: GameView[], engines: EngineView[], busy: number | undefined): string {
   const playing = new Set(games.filter((other) => other.engine === game.engine).map((other) => other.gameId)).size;
-  if (playing < 2) return game.engine;
-  const cap = engines.find((engine) => engine.name === game.engine)?.parallel ?? busy;
-  return cap === undefined ? `${game.engine} · ${playing} games` : `${game.engine} · ${playing} of ${cap} games`;
+  const engine = engines.find((candidate) => candidate.key === game.engine);
+  // the game names the engine by its key (F23); one removed since is shown by it
+  const name = engine?.shownName ?? game.engine;
+  if (playing < 2) return name;
+  const cap = engine?.parallel ?? busy;
+  return cap === undefined ? `${name} · ${playing} games` : `${name} · ${playing} of ${cap} games`;
 }

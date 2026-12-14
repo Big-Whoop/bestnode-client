@@ -13,7 +13,10 @@ import {
 import type { EngineView, GameView, MachineView } from '@/lib/types';
 
 const engine = (name: string, parallel: number | null, options: Record<string, string>, enabled = true): EngineView => ({
-  name,
+  key: name,
+  displayName: null,
+  shownName: name,
+  collidesWith: null,
   enabled,
   command: '/usr/games/stockfish',
   arguments: [],

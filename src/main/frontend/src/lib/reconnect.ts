@@ -8,8 +8,8 @@ export function announcedSnapshot(settings: Settings): string {
   return JSON.stringify({
     engines: settings.engines
       .filter((engine) => engine.enabled)
-      .map(({ name, command, arguments: args, workingDirectory, options, parallel }) => ({
-        name,
+      .map(({ key, command, arguments: args, workingDirectory, options, parallel }) => ({
+        key,
         command,
         args,
         workingDirectory,

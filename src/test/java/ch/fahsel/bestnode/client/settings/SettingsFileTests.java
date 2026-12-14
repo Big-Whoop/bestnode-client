@@ -57,7 +57,7 @@ class SettingsFileTests {
 		options.put("Book", "007");
 		var stockfish = new EngineProperties.Engine("stockfish", "/usr/games/stockfish", List.of("--x", "a b"),
 				Path.of("/opt/sf"), options, true, 6, new AutoJoinProperties(true, List.of("standard"), 60, 604, null,
-						"off", List.of(), null, 2, List.of("peter", "anna")));
+						"off", List.of(), null, 2, List.of("peter", "anna")), "Stockfish (ryzen tuned)");
 		var komodo = new EngineProperties.Engine("komodo", "/opt/komodo", List.of(), null, Map.of(), false);
 		var server = new ServersProperties.Server("homelab", URI.create("wss://bestnode.example.org/ws/client"), "ryzen",
 				TOKEN, Duration.ofMillis(2500));
@@ -74,8 +74,27 @@ class SettingsFileTests {
 		assertThat(servers.servers()).containsExactly(server);
 		assertThat(limits).isEqualTo(new LimitsProperties(3, 4, 2));
 		assertThat(Files.readString(settings.file())).contains("'[Skill Level]': 10").contains("Hash: 256")
-			.contains("auto-join:").contains("max-tournaments: 2");
+			.contains("auto-join:").contains("max-tournaments: 2").contains("display-name: Stockfish (ryzen tuned)");
 		assertThat(engines.engines().get(1).autoJoin()).isNull();
+	}
+
+	@Test
+	void aDisplayNameWrittenByHandIsReadInEitherSpelling() throws IOException {
+		Path file = folder.resolve("names.yaml");
+		Files.writeString(file, """
+				bestnode:
+				  engines:
+				  - name: stockfish
+				    displayName: SF dev
+				    command: /usr/games/stockfish
+				  - name: k7m2q9xd
+				    display-name: Halogen
+				    command: /opt/halogen
+				  - name: old
+				    command: /opt/old
+				""");
+		var engines = binder(file).bindOrCreate("bestnode", EngineProperties.class).engines();
+		assertThat(engines).extracting(EngineProperties.Engine::displayName).containsExactly("SF dev", "Halogen", null);
 	}
 
 	@Test

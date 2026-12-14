@@ -37,12 +37,19 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
         ) : (
           <ul className="divide-y divide-border">
             {settings.engines.map((engine) => (
-              <li key={engine.name} className="flex flex-wrap items-center gap-3 px-3 py-2">
+              <li key={engine.key} className="flex flex-wrap items-center gap-3 px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium">
-                    {engine.name}
-                    {engine.idName && <span className="text-muted-foreground font-normal"> · {engine.idName}</span>}
-                  </div>
+                  <div className="font-medium">{engine.shownName}</div>
+                  {engine.collidesWith && (
+                    <div className="text-warning text-xs">
+                      Another engine of this client is also called {engine.collidesWith}. Give one of them a name.
+                    </div>
+                  )}
+                  {engine.idName === null ? (
+                    <div className="text-muted-foreground text-xs">not read yet</div>
+                  ) : (
+                    engine.displayName && <div className="text-muted-foreground text-xs">UCI: {engine.idName}</div>
+                  )}
                   <div className="text-muted-foreground text-xs" title="Games this engine may play at the same time; each game is its own process">
                     {parallelText(engine.parallel)}
                   </div>
@@ -68,7 +75,7 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
                 <Switch
                   checked={engine.enabled}
                   label={engine.enabled ? 'Enabled' : 'Disabled'}
-                  onCheckedChange={(enabled) => run(api.enableEngine(engine.name, enabled))}
+                  onCheckedChange={(enabled) => run(api.enableEngine(engine.key, enabled))}
                 />
                 <Button variant="outline" onClick={() => setEditing(engine)}>
                   Edit
@@ -91,7 +98,7 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
         />
       )}
       {removing !== null && (
-        <Dialog title={`Remove ${removing.name}?`} onClose={() => setRemoving(null)}>
+        <Dialog title={`Remove ${removing.shownName}?`} onClose={() => setRemoving(null)}>
           <p className="text-sm">
             The engine is removed from the settings. A game it plays now plays to its end; it is not offered for new
             games.
@@ -103,7 +110,7 @@ export function EnginesPage({ settings, onSaved }: { settings: Settings; onSaved
             <Button
               variant="danger"
               onClick={() => {
-                run(api.removeEngine(removing.name));
+                run(api.removeEngine(removing.key));
                 setRemoving(null);
               }}
             >
