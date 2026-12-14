@@ -6,16 +6,19 @@ import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.ShownNames;
 import ch.fahsel.bestnode.client.engine.UciOption;
+import ch.fahsel.bestnode.client.link.ConnectionState;
 import ch.fahsel.bestnode.client.link.Connections;
 import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
 import ch.fahsel.bestnode.client.settings.Hardware;
+import ch.fahsel.bestnode.client.settings.Measurements;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
 import ch.fahsel.bestnode.client.settings.SettingsNotFoundException;
+import ch.fahsel.bestnode.protocol.Limits;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
@@ -85,9 +88,12 @@ class UiApi {
 
 	private final Games games;
 
+	private final Measurements measurements;
+
 	UiApi(Settings settings, EngineOptions options, LocalMachine machine, LogTail log, UiProperties properties,
-			Connections connections, Games games) {
+			Connections connections, Games games, Measurements measurements) {
 		this.games = games;
+		this.measurements = measurements;
 		this.settings = settings;
 		this.options = options;
 		this.machine = machine;
@@ -113,14 +119,13 @@ class UiApi {
 			.GET("/api/engines/{name}/options", this::knownOptions)
 			.POST("/api/engines/{name}/options/read", this::readOptions)
 			.PUT("/api/engines/{name}/options", this::saveOptions)
-			.PUT("/api/engines/{name}/auto-join", this::saveAutoJoin)
 			.POST("/api/servers", this::addServer)
 			.PUT("/api/servers/{id}", this::changeServer)
 			.DELETE("/api/servers/{id}", this::removeServer)
 			.POST("/api/servers/{id}/connect", this::connect)
 			.POST("/api/servers/{id}/authorize", this::authorize)
 			.POST("/api/disconnect", this::disconnect)
-			.PUT("/api/limits", this::changeLimits)
+			.PUT("/api/play", this::savePlay)
 			.GET("/api/files", this::files)
 			.GET("/api/events", request -> ServerResponse.ok()
 				.contentType(MediaType.TEXT_EVENT_STREAM)
@@ -144,12 +149,13 @@ class UiApi {
 	/** Adds an engine under a new key of {@value #KEY_LENGTH} random characters (F23), and answers with the key. */
 	private Mono<ServerResponse> addEngine(ServerRequest request) {
 		var key = new AtomicReference<String>();
-		return request.bodyToMono(EngineBody.class).flatMap(body -> settings.update(current -> {
+		return unlocked().then(request.bodyToMono(EngineBody.class)).flatMap(body -> settings.update(current -> {
 			key.set(newKey(current));
 			EngineProperties.Engine engine = body.engine(key.get(), true, Map.of());
 			checkDisplayName(current, engine);
 			return current.withEngine(engine);
-		})).flatMap(changed -> created(new AddedView(key.get(), view(changed))));
+		})).doOnNext(changed -> measure(changed, key.get()))
+			.flatMap(changed -> created(new AddedView(key.get(), view(changed))));
 	}
 
 	/** A key no engine of this client has: {@value #KEY_LENGTH} characters {@code [a-z0-9]} (F23). */
@@ -188,7 +194,7 @@ class UiApi {
 
 	private Mono<ServerResponse> changeEngine(ServerRequest request) {
 		String name = request.pathVariable("name");
-		return request.bodyToMono(EngineBody.class).flatMap(body -> {
+		return unlocked().then(request.bodyToMono(EngineBody.class)).flatMap(body -> {
 			// read and changed in one step, so that options saved in between are kept
 			var seen = new AtomicReference<EngineProperties.Engine>();
 			var made = new AtomicReference<EngineProperties.Engine>();
@@ -210,13 +216,14 @@ class UiApi {
 					options.forget(name);
 					games.forget(name);
 				}
+				measure(changed, name);
 			});
 		}).flatMap(changed -> ok(view(changed)));
 	}
 
 	private Mono<ServerResponse> removeEngine(ServerRequest request) {
 		String name = request.pathVariable("name");
-		return settings.update(current -> current.withoutEngine(name))
+		return unlocked().then(settings.update(current -> current.withoutEngine(name)))
 			.doOnNext(changed -> {
 				options.forget(name);
 				games.forget(name);
@@ -226,8 +233,9 @@ class UiApi {
 
 	private Mono<ServerResponse> enableEngine(ServerRequest request) {
 		String name = request.pathVariable("name");
-		return request.bodyToMono(EnabledBody.class)
+		return unlocked().then(request.bodyToMono(EnabledBody.class))
 			.flatMap(body -> settings.update(current -> current.withEngine(name, engine -> engine.withEnabled(body.enabled()))))
+			.doOnNext(changed -> measure(changed, name))
 			.flatMap(changed -> ok(view(changed)));
 	}
 
@@ -245,32 +253,77 @@ class UiApi {
 
 	private Mono<ServerResponse> saveOptions(ServerRequest request) {
 		String name = request.pathVariable("name");
-		return request.bodyToMono(OptionsBody.class).flatMap(body -> {
+		return unlocked().then(request.bodyToMono(OptionsBody.class)).flatMap(body -> {
 			EngineInfo info = options.known(name)
 				.orElseThrow(() -> new SettingsConflictException("read the engine's options first"));
 			Map<String, String> keep = EngineOptions.toKeep(info, body.options() == null ? Map.of() : body.options());
 			return settings.update(current -> current.withEngine(name, engine -> engine.withOptions(keep)))
+				.doOnNext(changed -> measure(changed, name))
 				.map(changed -> optionsView(changed.engine(name).orElseThrow(), info));
 		}).flatMap(UiApi::ok);
 	}
 
 	/**
-	 * Saves an engine's auto-join criteria (F21); they reach the connected servers at once. Chess960 is refused for an
-	 * engine whose options were read and lack {@code UCI_Chess960}.
+	 * Saves the Play tab (F22): the limits, the pick, the engines' order and their auto-join criteria, all or nothing,
+	 * then measures every enabled engine one after another. Chess960 is refused for an engine whose options were read
+	 * and lack {@code UCI_Chess960}.
 	 */
-	private Mono<ServerResponse> saveAutoJoin(ServerRequest request) {
-		String name = request.pathVariable("name");
-		return request.bodyToMono(AutoJoinProperties.class).flatMap(body -> {
-			body.problem().ifPresent(problem -> {
-				throw new IllegalArgumentException("auto-join." + problem);
+	private Mono<ServerResponse> savePlay(ServerRequest request) {
+		Mono<Void> idle = Mono.defer(() -> measurements.measuring()
+				? Mono.error(new SettingsConflictException("the engines are being measured; wait until that ends"))
+				: Mono.empty());
+		return unlocked().then(idle).then(request.bodyToMono(PlayBody.class)).flatMap(body -> {
+			Map<String, AutoJoinProperties> criteria = body.autoJoin() == null ? Map.of() : body.autoJoin();
+			criteria.forEach((name, autoJoin) -> {
+				autoJoin.problem().ifPresent(problem -> {
+					throw new IllegalArgumentException(name + ".auto-join." + problem);
+				});
+				boolean chess960 = options.known(name).map(info -> capabilities(info).contains("Chess960")).orElse(true);
+				if (autoJoin.wantsChess960() && !chess960) {
+					throw new IllegalArgumentException(name + ".auto-join.variants: " + name
+							+ " has no option UCI_Chess960, so it cannot play Chess960");
+				}
 			});
-			boolean chess960 = options.known(name).map(info -> capabilities(info).contains("Chess960")).orElse(true);
-			if (body.wantsChess960() && !chess960) {
-				throw new IllegalArgumentException("auto-join.variants: " + name
-						+ " has no option UCI_Chess960, so it cannot play Chess960");
-			}
-			return settings.update(current -> current.withEngine(name, engine -> engine.withAutoJoin(body)));
-		}).flatMap(changed -> ok(view(changed)));
+			return settings.update(current -> {
+				criteria.keySet().forEach(name -> current.engine(name)
+					.orElseThrow(() -> new IllegalArgumentException("auto-join: no engine named " + name)));
+				LimitsBody limits = body.limits() == null ? new LimitsBody(null, null, null) : body.limits();
+				ClientSettings changed = current.withLimits(new LimitsProperties(current.limits().announced(),
+						limits.threads(), limits.memoryGb(), limits.autoJoinPercent(), body.autoJoinPick()));
+				if (body.order() != null) {
+					changed = changed.withOrder(body.order());
+				}
+				for (var entry : criteria.entrySet()) {
+					changed = changed.withEngine(entry.getKey(), engine -> engine.withAutoJoin(entry.getValue()));
+				}
+				return changed;
+			});
+		}).doOnNext(changed -> measurements.measureEnabled())
+			.flatMap(changed -> ServerResponse.accepted().contentType(MediaType.APPLICATION_JSON).bodyValue(view(changed)));
+	}
+
+	/**
+	 * Completes when the configuration may change: not while connected (F22), so that the server always has what the
+	 * client measured and announced.
+	 */
+	private Mono<Void> unlocked() {
+		return Mono.defer(() -> locked()
+				? Mono.error(new SettingsConflictException("Disconnect first: the configuration is locked while connected."))
+				: Mono.empty());
+	}
+
+	/** Whether the client is connected or on its way to or from a server (F22). */
+	private boolean locked() {
+		ConnectionState.Phase phase = connections.state().phase();
+		return phase != ConnectionState.Phase.OFFLINE && phase != ConnectionState.Phase.REFUSED
+				&& phase != ConnectionState.Phase.LOST;
+	}
+
+	/** Measures the engine after it was saved, if it is enabled (F22). */
+	private void measure(ClientSettings changed, String name) {
+		changed.engine(name)
+			.filter(EngineProperties.Engine::enabled)
+			.ifPresent(engine -> measurements.measure(List.of(name)));
 	}
 
 	private Mono<ServerResponse> addServer(ServerRequest request) {
@@ -317,13 +370,6 @@ class UiApi {
 			.then(ServerResponse.accepted().build());
 	}
 
-	private Mono<ServerResponse> changeLimits(ServerRequest request) {
-		return request.bodyToMono(LimitsBody.class)
-			.flatMap(body -> settings.update(current -> current
-				.withLimits(new LimitsProperties(current.limits().announced(), body.loaded(), body.busy()))))
-			.flatMap(changed -> ok(view(changed)));
-	}
-
 	private Mono<ServerResponse> files(ServerRequest request) {
 		Path folder = request.queryParam("path").filter(path -> !path.isBlank()).map(UiApi::path).orElse(machine.home());
 		boolean executables = request.queryParam("executables").map(Boolean::parseBoolean).orElse(false);
@@ -337,7 +383,9 @@ class UiApi {
 	private Flux<ServerSentEvent<Object>> events() {
 		Flux<ServerSentEvent<Object>> current = Flux.just(event("log", log.lines()));
 		Flux<ServerSentEvent<Object>> changes = Flux.merge(
-				settings.changes().map(changed -> event("settings", view(changed))),
+				Flux.merge(settings.changes(), measurements.changes().map(tick -> settings.current()),
+						connections.states().map(state -> settings.current()))
+					.map(changed -> event("settings", view(changed))),
 				connections.states().map(state -> event("connection", state)),
 				connections.games().map(playing -> event("games", playing)),
 				Flux.interval(Duration.ZERO, LOAD_INTERVAL).map(tick -> games.load()).distinctUntilChanged()
@@ -364,21 +412,23 @@ class UiApi {
 					games.idName(engine.name()).orElse(null), engine.enabled(), engine.command(), engine.arguments(),
 					engine.workingDirectory() == null ? null : engine.workingDirectory().toString(), engine.options(),
 					info.map(EngineInfo::author).orElse(null),
-					info.map(UiApi::capabilities).orElse(List.of()), engine.parallel(), games.games(engine.name()),
+					info.map(UiApi::capabilities).orElse(List.of()), games.games(engine.name()),
 					info.map(known -> spinDefault(known, "Threads")).orElse(null),
 					info.map(known -> spinDefault(known, "Hash")).orElse(null),
-					engine.autoJoin() == null ? AutoJoinProperties.off() : engine.autoJoin());
+					engine.autoJoin() == null ? AutoJoinProperties.off() : engine.autoJoin(), measurements.view(engine));
 		}).toList();
 		List<ServerView> servers = current.servers().stream()
 			.map(server -> new ServerView(server.id(), server.url().toString(), server.name(), server.token() != null,
 					format(server.connectTimeout())))
 			.toList();
 		Hardware hardware = settings.hardware();
+		Limits limits = current.limits().limits(hardware.cores(), hardware.memoryMb());
 		var machineView = new MachineView(hardware.physicalCores(), hardware.logicalCpus(), hardware.memoryMb(),
-				current.limits().loaded(hardware.cores()), current.limits().busy(hardware.cores()));
+				limits.threads(), limits.memoryMb(), limits.autoJoinPercent(), limits.pickOrDefault().value(),
+				limits.autoJoined().threads(), limits.autoJoined().memoryMb());
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
-				machineView);
+				machineView, measurements.progress(), locked());
 	}
 
 	/** What a tournament may ask of an engine: MultiPV up to its maximum, Ponder and Chess960 (F14). */
@@ -444,7 +494,7 @@ class UiApi {
 
 	/** An engine as the form sends it; an empty display name shows it under its UCI name (F23). */
 	record EngineBody(String displayName, String command, List<String> arguments, String workingDirectory,
-			Boolean enabled, Integer parallel) {
+			Boolean enabled) {
 
 		EngineProperties.Engine engine(String key, boolean enabledByDefault, Map<String, String> options) {
 			String shown = displayName == null || displayName.isBlank() ? null : displayName.strip();
@@ -456,7 +506,7 @@ class UiApi {
 					: arguments.stream().filter(argument -> !argument.isBlank()).toList();
 			Path directory = workingDirectory == null || workingDirectory.isBlank() ? null : path(workingDirectory.strip());
 			return new EngineProperties.Engine(key, command == null ? null : command.strip(), cleanArguments, directory,
-					options, enabled == null ? enabledByDefault : enabled, parallel, null, shown);
+					options, enabled == null ? enabledByDefault : enabled, null, shown, null);
 		}
 	}
 
@@ -491,33 +541,55 @@ class UiApi {
 		}
 	}
 
-	/** The limits as the form sends them; empty means automatic (F20). */
-	record LimitsBody(Integer loaded, Integer busy) {
+	/** The limits as the Play tab sends them; empty means automatic (F22). */
+	record LimitsBody(Integer threads, Double memoryGb, Integer autoJoinPercent) {
+	}
+
+	/**
+	 * The Play tab as it is saved (F22).
+	 *
+	 * @param limits the hard limits
+	 * @param autoJoinPick {@code first}, {@code round-robin} or {@code random}; empty for {@code first}
+	 * @param order every engine once, in the order they are listed and announced
+	 * @param autoJoin the auto-join criteria by engine; an engine left out keeps its criteria
+	 */
+	record PlayBody(LimitsBody limits, String autoJoinPick, List<String> order,
+			Map<String, AutoJoinProperties> autoJoin) {
 	}
 
 	record DisconnectBody(String when) {
 	}
 
+	/**
+	 * @param limits the limits as set, empty where automatic
+	 * @param measuring the measurement that runs, {@code null} while none does (F22)
+	 * @param locked whether the configuration is locked because the client is connected (F22)
+	 */
 	record SettingsView(String file, List<EngineView> engines, LimitsProperties limits, List<ServerView> servers,
-			UiView ui, MachineView machine) {
+			UiView ui, MachineView machine, Measurements.Progress measuring, boolean locked) {
 	}
 
 	/**
-	 * The machine (F20) and the limits that apply on it, automatic values resolved.
+	 * The machine (F20) and the hard limits that apply on it, automatic values resolved (F22).
 	 *
 	 * @param physicalCores the physical cores, {@code null} when not known
 	 * @param logicalCpus all hardware threads
 	 * @param memoryMb the memory in MB, 0 when not known
-	 * @param loaded the {@code loaded} limit that applies
-	 * @param busy the {@code busy} limit that applies
+	 * @param threads the threads limit that applies
+	 * @param limitMemoryMb the memory limit that applies, in MB
+	 * @param autoJoinPercent the auto-join share that applies
+	 * @param autoJoinPick the pick that applies
+	 * @param shareThreads the auto-join share of the threads
+	 * @param shareMemoryMb the auto-join share of the memory, in MB
 	 */
-	record MachineView(Integer physicalCores, int logicalCpus, long memoryMb, int loaded, int busy) {
+	record MachineView(Integer physicalCores, int logicalCpus, long memoryMb, int threads, long limitMemoryMb,
+			int autoJoinPercent, String autoJoinPick, int shareThreads, long shareMemoryMb) {
 	}
 
 	/**
 	 * A configured engine; {@code capabilities} are what a tournament may ask of it, such as {@code MultiPV 500},
 	 * {@code Ponder} and {@code Chess960}, empty until the engine has been read; {@code autoJoin} its criteria, off
-	 * when it has none (F21).
+	 * when it has none (F21); {@code footprint} where its measurement stands (F22).
 	 *
 	 * @param key its key, never shown (F23)
 	 * @param displayName the name its owner gave it, {@code null} to follow the UCI name
@@ -527,8 +599,9 @@ class UiApi {
 	 */
 	record EngineView(String key, String displayName, String shownName, String collidesWith, String idName,
 			boolean enabled, String command, List<String> arguments, String workingDirectory,
-			Map<String, String> options, String idAuthor, List<String> capabilities, Integer parallel,
-			int games, Long defaultThreads, Long defaultHashMb, AutoJoinProperties autoJoin) {
+			Map<String, String> options, String idAuthor, List<String> capabilities, int games,
+			Long defaultThreads, Long defaultHashMb, AutoJoinProperties autoJoin,
+			Measurements.FootprintView footprint) {
 	}
 
 	/** The engine's default of a spin option such as {@code Threads}, {@code null} when it has none (F20). */

@@ -9,8 +9,8 @@ import java.util.regex.Pattern;
 
 /**
  * {@code bestnode.engines[].auto-join}: which tournaments the engine joins by itself when they start (F21, ADR 0033 of
- * bestnode-server). The server decides; these are the engine owner's wishes. A missing value means "any", except
- * {@code max-tournaments}, which means 1.
+ * bestnode-server). The server decides; these are the engine owner's wishes. A missing value means "any". How many
+ * tournaments it joins at once follows from the client's auto-join share (F22).
  *
  * @param enabled whether the engine joins tournaments by itself at all
  * @param variants {@code standard} and {@code chess960}; empty for every variant the engine can play
@@ -20,12 +20,11 @@ import java.util.regex.Pattern;
  * @param ponder {@code any}, {@code on} or {@code off}
  * @param formats the tournament formats, as the server names them; empty for all
  * @param maxGames the most games in one tournament
- * @param maxTournaments the most running tournaments joined by itself at once, per server
  * @param owners the users whose tournaments it joins; empty for anyone's
  */
 public record AutoJoinProperties(boolean enabled, List<String> variants, Integer minSecondsPerSide,
 		Integer maxSecondsPerSide, Integer maxMultiPv, String ponder, List<String> formats, Integer maxGames,
-		Integer maxTournaments, List<String> owners) {
+		List<String> owners) {
 
 	private static final Pattern FORMAT = Pattern.compile("[a-z][a-z-]{0,39}");
 
@@ -48,12 +47,12 @@ public record AutoJoinProperties(boolean enabled, List<String> variants, Integer
 				variants.isEmpty() ? null : variants.stream().map(variant -> Variant.of(variant).orElse(null)).toList(),
 				minSecondsPerSide, maxSecondsPerSide, maxMultiPv,
 				ponder == null || ponder.isBlank() ? null : AutoJoin.Ponder.of(ponder).orElse(null),
-				formats.isEmpty() ? null : formats, maxGames, maxTournaments, owners.isEmpty() ? null : owners));
+				formats.isEmpty() ? null : formats, maxGames, owners.isEmpty() ? null : owners));
 	}
 
 	/**
 	 * The first value out of range, named by its property below {@code auto-join}, such as
-	 * {@code max-tournaments: between 1 and 16}; checked also while the engine does not join, so that a saved file
+	 * {@code max-games: at least 1}; checked also while the engine does not join, so that a saved file
 	 * stays valid.
 	 */
 	public Optional<String> problem() {
@@ -74,7 +73,7 @@ public record AutoJoinProperties(boolean enabled, List<String> variants, Integer
 		if (format.isPresent()) {
 			return format;
 		}
-		return new AutoJoin(null, minSecondsPerSide, maxSecondsPerSide, maxMultiPv, null, null, maxGames, maxTournaments,
+		return new AutoJoin(null, minSecondsPerSide, maxSecondsPerSide, maxMultiPv, null, null, maxGames,
 				owners.isEmpty() ? null : owners)
 			.problem()
 			.map(problem -> kebab(problem.substring("autoJoin.".length())));
@@ -87,7 +86,7 @@ public record AutoJoinProperties(boolean enabled, List<String> variants, Integer
 
 	/** The criteria of an engine without any: it joins nothing by itself. */
 	public static AutoJoinProperties off() {
-		return new AutoJoinProperties(false, List.of(), null, null, null, null, List.of(), null, null, List.of());
+		return new AutoJoinProperties(false, List.of(), null, null, null, null, List.of(), null, List.of());
 	}
 
 	private static String kebab(String text) {

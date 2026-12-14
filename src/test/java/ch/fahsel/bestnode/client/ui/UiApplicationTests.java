@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import ch.fahsel.bestnode.client.engine.FakeEngines;
 import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
 import ch.fahsel.bestnode.client.selfplay.RecordingExit;
+import ch.fahsel.bestnode.client.settings.Measurements;
 import ch.fahsel.bestnode.client.settings.Settings;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -47,11 +48,19 @@ class UiApplicationTests {
 	@Autowired
 	private RecordingExit exit;
 
+	@Autowired
+	private Measurements measurements;
+
 	private WebTestClient client;
 
 	@DynamicPropertySource
 	static void engine(DynamicPropertyRegistry registry) {
 		FakeEnginesProperties.register(registry, FakeEngines.engine("fake"), "bestnode.engines[0]");
+	}
+
+	/** Waits until the engines measured after a save are measured (F22). */
+	private void awaitMeasured() {
+		await().atMost(Duration.ofSeconds(60)).until(() -> !measurements.measuring());
 	}
 
 	@BeforeEach
@@ -99,46 +108,61 @@ class UiApplicationTests {
 
 	@Test
 	void takesChangesOnlyFromItselfAndAsJson() {
-		String body = "{\"loaded\": 3, \"busy\": 1}";
-		client.put().uri("/api/limits").contentType(MediaType.APPLICATION_JSON)
+		String body = "{\"limits\": {\"threads\": 1}}";
+		client.put().uri("/api/play").contentType(MediaType.APPLICATION_JSON)
 			.bodyValue(body).exchange().expectStatus().isForbidden();
-		client.put().uri("/api/limits").header(HttpHeaders.ORIGIN, "http://evil.example")
+		client.put().uri("/api/play").header(HttpHeaders.ORIGIN, "http://evil.example")
 			.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isForbidden();
-		client.put().uri("/api/limits").header(HttpHeaders.ORIGIN, base())
+		client.put().uri("/api/play").header(HttpHeaders.ORIGIN, base())
 			.contentType(MediaType.TEXT_PLAIN).bodyValue(body).exchange().expectStatus()
 			.isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
-		assertThat(settings.current().limits().loaded()).isEqualTo(2);
-		change("PUT", "/api/limits", body).expectStatus().isOk();
-		assertThat(settings.current().limits().loaded()).isEqualTo(3);
-		change("PUT", "/api/limits", "{\"loaded\": 1, \"busy\": 2}").expectStatus().isBadRequest().expectBody()
-			.jsonPath("$.error").value(error -> assertThat((String) error).contains("bestnode.limits.busy"));
-		change("PUT", "/api/limits", "{\"loaded\": 2, \"busy\": 1}").expectStatus().isOk();
+		assertThat(settings.current().limits().threads()).isNull();
+		awaitMeasured();
+		change("PUT", "/api/play", body).expectStatus().isAccepted();
+		assertThat(settings.current().limits().threads()).isEqualTo(1);
+		awaitMeasured();
+		change("PUT", "/api/play", "{}").expectStatus().isAccepted();
+		awaitMeasured();
 	}
 
 	@Test
-	void refusesParallelGamesOutOfRangeAndMoreSearchThreadsThanTheMachineHas() {
+	void savesThePlayTabAllOrNothingAndMeasuresTheEngines() {
 		int threads = Runtime.getRuntime().availableProcessors();
-		var fake = FakeEngines.engine("wide");
-		String engine = "{\"command\": \"" + json(fake.command()) + "\", \"parallel\": %s}";
-		change("POST", "/api/engines", engine.formatted("65")).expectStatus().isBadRequest().expectBody()
-			.jsonPath("$.error").value(error -> assertThat((String) error).contains("parallel must be 1 to 64"));
-		JsonNode added = change("POST", "/api/engines", engine.formatted("2")).expectStatus().isCreated()
-			.expectBody(JsonNode.class).returnResult().getResponseBody();
-		assertThat(added.get("settings").get("engines").get(1).get("parallel").asInt()).isEqualTo(2);
-		assertThat(added.get("settings").get("machine").get("logicalCpus").asInt()).isEqualTo(threads);
-		String wide = added.get("key").asString();
-		assertThat(settings.current().engine(wide).orElseThrow().parallel()).isEqualTo(2);
+		awaitMeasured();
+		change("PUT", "/api/play", "{\"limits\": {\"threads\": " + (threads + 1) + "}}").expectStatus().isBadRequest()
+			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error)
+				.contains("bestnode.limits.threads must be at most this machine's " + threads + " threads"));
+		change("PUT", "/api/play", "{\"limits\": {\"threads\": 1}, \"autoJoin\": {\"fake\": {\"enabled\": true, "
+				+ "\"maxGames\": 0}}}").expectStatus().isBadRequest().expectBody().jsonPath("$.error")
+			.value(error -> assertThat((String) error).contains("fake.auto-join.max-games"));
+		change("PUT", "/api/play", "{\"autoJoin\": {\"nobody\": {\"enabled\": true}}}").expectStatus().isBadRequest();
+		change("PUT", "/api/play", "{\"order\": []}").expectStatus().isBadRequest().expectBody().jsonPath("$.error")
+			.value(error -> assertThat((String) error).contains("order must name every configured engine"));
+		change("PUT", "/api/play", "{\"autoJoinPick\": \"best\"}").expectStatus().isBadRequest();
+		// nothing of the refused saves was kept
+		assertThat(settings.current().limits().threads()).isNull();
+		assertThat(settings.current().engine("fake").orElseThrow().autoJoin()).isNull();
 
-		// every engine with 1 thread, but more busy engines than the machine has threads
-		String tooMany = "{\"loaded\": " + (threads + 1) + ", \"busy\": " + (threads + 1) + "}";
-		change("PUT", "/api/limits", tooMany).expectStatus().isBadRequest().expectBody()
-			.jsonPath("$.error").value(error -> assertThat((String) error)
-				.contains("search threads, but this machine has " + threads + " threads"));
-		change("PUT", "/api/limits", "{\"loaded\": null, \"busy\": null}").expectStatus().isOk().expectBody()
-			.jsonPath("$.limits.busy").doesNotExist()
-			.jsonPath("$.machine.busy").isNumber();
-		change("DELETE", "/api/engines/" + wide, null).expectStatus().isOk();
-		change("PUT", "/api/limits", "{\"loaded\": 2, \"busy\": 1}").expectStatus().isOk();
+		change("PUT", "/api/play", "{\"limits\": {\"threads\": 1, \"memoryGb\": 1.5, \"autoJoinPercent\": 25}, "
+				+ "\"autoJoinPick\": \"round-robin\", \"order\": [\"fake\"], \"autoJoin\": {\"fake\": "
+				+ "{\"enabled\": true, \"variants\": [\"standard\"]}}}")
+			.expectStatus().isAccepted().expectBody()
+			.jsonPath("$.limits.memoryGb").isEqualTo(1.5)
+			.jsonPath("$.machine.threads").isEqualTo(1)
+			.jsonPath("$.machine.autoJoinPick").isEqualTo("round-robin")
+			.jsonPath("$.engines[0].autoJoin.enabled").isEqualTo(true);
+		awaitMeasured();
+
+		var fake = settings.current().engine("fake").orElseThrow();
+		assertThat(settings.measured(fake)).isTrue();
+		assertThat(fake.footprint().threads()).as("the fake engine's Threads").isEqualTo(1);
+		client.get().uri("/api/settings").exchange().expectStatus().isOk().expectBody()
+			.jsonPath("$.engines[0].footprint.state").isEqualTo("measured")
+			.jsonPath("$.engines[0].footprint.memoryMb").isNumber()
+			.jsonPath("$.measuring").doesNotExist()
+			.jsonPath("$.locked").isEqualTo(false);
+		change("PUT", "/api/play", "{\"autoJoin\": {\"fake\": {\"enabled\": false}}}").expectStatus().isAccepted();
+		awaitMeasured();
 	}
 
 	@Test
@@ -202,19 +226,16 @@ class UiApplicationTests {
 			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("set by the tournament"));
 		change("PUT", "/api/engines/" + second + "/options", "{\"options\": {\"Nonsense\": \"3\"}}").expectStatus().isBadRequest();
 
-		// F21: auto-join criteria, checked like the settings file
-		change("PUT", "/api/engines/" + second + "/auto-join", "{\"enabled\": true, \"variants\": [\"standard\"], "
-				+ "\"minSecondsPerSide\": 60, \"maxSecondsPerSide\": 604, \"ponder\": \"off\", \"maxTournaments\": 2}")
-			.expectStatus().isOk().expectBody()
+		// F21, F22: auto-join criteria on the Play tab, checked like the settings file
+		awaitMeasured();
+		change("PUT", "/api/play", "{\"autoJoin\": {\"" + second + "\": {\"enabled\": true, \"variants\": "
+				+ "[\"standard\"], \"minSecondsPerSide\": 60, \"maxSecondsPerSide\": 604, \"ponder\": \"off\"}}}")
+			.expectStatus().isAccepted().expectBody()
 			.jsonPath("$.engines[1].autoJoin.enabled").isEqualTo(true)
-			.jsonPath("$.engines[1].autoJoin.maxTournaments").isEqualTo(2)
+			.jsonPath("$.engines[1].autoJoin.maxSecondsPerSide").isEqualTo(604)
 			.jsonPath("$.engines[0].autoJoin.enabled").isEqualTo(false);
 		assertThat(settings.current().engine(second).orElseThrow().criteria()).isNotNull();
-		change("PUT", "/api/engines/" + second + "/auto-join", "{\"enabled\": true, \"maxTournaments\": 17}").expectStatus()
-			.isBadRequest().expectBody().jsonPath("$.error")
-			.value(error -> assertThat((String) error).contains("max-tournaments"));
-		change("PUT", "/api/engines/nobody/auto-join", "{\"enabled\": true}").expectStatus().isNotFound();
-		assertThat(settings.current().engine(second).orElseThrow().autoJoin().maxTournaments()).isEqualTo(2);
+		awaitMeasured();
 
 		change("POST", "/api/engines/" + second + "/enabled", "{\"enabled\": false}").expectStatus().isOk();
 		assertThat(settings.current().engine(second).orElseThrow().enabled()).isFalse();
@@ -275,7 +296,7 @@ class UiApplicationTests {
 			.take(Duration.ofSeconds(2))
 			.collectList()
 			.block();
-		assertThat(String.join("\n", events)).contains("\"phase\":\"OFFLINE\"", "\"engines\":[", "\"maxLoaded\":2");
+		assertThat(String.join("\n", events)).contains("\"phase\":\"OFFLINE\"", "\"engines\":[", "\"maxThreads\":");
 	}
 
 	private WebTestClient.ResponseSpec get(String uri) {

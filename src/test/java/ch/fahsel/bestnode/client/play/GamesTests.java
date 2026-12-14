@@ -1,17 +1,21 @@
 package ch.fahsel.bestnode.client.play;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineLauncher;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.FakeEngines;
 import ch.fahsel.bestnode.client.process.reactive.ReactiveProcessRunner;
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.protocol.Assign;
 import ch.fahsel.bestnode.protocol.BestMove;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
+import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Limits;
@@ -26,10 +30,12 @@ import ch.fahsel.bestnode.protocol.UciOption;
 import ch.fahsel.bestnode.protocol.Variant;
 import com.github.bhlangonijr.chesslib.Board;
 import com.github.bhlangonijr.chesslib.move.Move;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -51,7 +57,12 @@ class GamesTests {
 
 	private static final UUID OTHER = UUID.fromString("00000000-0000-0000-0000-000000000012");
 
+	/** What every fake engine costs, as if measured. */
+	private static final Footprint FOOTPRINT = new Footprint(1, 100);
+
 	private final ReactiveProcessRunner runner = new ReactiveProcessRunner();
+
+	private final LocalMachine local = new LocalMachine();
 
 	private final Sinks.Many<SeatMessage> server = Sinks.many().unicast().onBackpressureBuffer();
 
@@ -72,6 +83,7 @@ class GamesTests {
 			playing.dispose();
 		}
 		runner.close();
+		local.close();
 	}
 
 	@Test
@@ -87,25 +99,42 @@ class GamesTests {
 	}
 
 	@Test
-	void describesItsParallelGamesAndTheThreadsAndHashItPlaysWith() {
+	void describesTheThreadsAndHashItPlaysWithAndItsFootprint() {
 		EngineProperties.Engine fake = FakeEngines.engine("fake", Map.of("Hash", "32"));
-		Games games = games(new EngineProperties.Engine(fake.name(), fake.command(), fake.arguments(), null,
-				fake.options(), true, 6));
 
-		EngineDescription description = games.describe("fake").block(WAIT);
+		EngineDescription description = games(fake).describe("fake").block(WAIT);
 
-		assertThat(description.parallel()).isEqualTo(6);
 		assertThat(description.hashMb()).as("configured").isEqualTo(32);
 		assertThat(description.threads()).as("the engine's default").isEqualTo(1);
-		assertThat(games(fake).describe("fake").block(WAIT).parallel()).isNull();
+		assertThat(description.footprint()).isEqualTo(FOOTPRINT);
 	}
 
 	@Test
-	void playsSixGamesOfOneEngineInSixProcessesAndRefusesASeventh() {
+	void measuresTheThreadsAndPeakMemoryOfOneSearch() {
+		Path log = directory.resolve("received");
+		Games games = games(FakeEngines.engine("fake", Map.of("Threads", "3", "Hash", "32"), "--log", log.toString()));
+
+		Games.Measured measured = games.measure("fake").block(WAIT);
+
+		// the fake engine answers at once, too soon to tell its threads from its CPU time: its Threads count
+		assertThat(measured.threads()).isEqualTo(3);
+		assertThat(measured.memoryMb()).isPositive().isEqualTo(measured.memoryMb() / 10 * 10);
+		assertThat(measured.estimated()).isEqualTo(!Files.isDirectory(Path.of("/proc/self")));
+		assertThat(FakeEngines.received(log)).contains("position startpos", "go movetime 3000", "quit");
+	}
+
+	@Test
+	void anEngineThatCannotStartFailsItsMeasurement() {
+		Games games = games(new EngineProperties.Engine("gone", directory.resolve("missing").toString(), List.of(), null,
+				Map.of(), true));
+
+		assertThatThrownBy(() -> games.measure("gone").block(WAIT)).isInstanceOf(EngineException.class);
+	}
+
+	@Test
+	void playsSixGamesOfOneEngineInSixProcessesAndRefusesASeventhBeyondTheLimits() {
 		Path pids = directory.resolve("pids");
-		EngineProperties.Engine fake = FakeEngines.engine("fake", "--pid-file", pids.toString());
-		play(new Limits(8, 8), new EngineProperties.Engine(fake.name(), fake.command(), fake.arguments(), null,
-				fake.options(), true, 6));
+		play(limits(8, 6), FakeEngines.engine("fake", "--pid-file", pids.toString()));
 
 		for (int i = 0; i < 6; i++) {
 			server.tryEmitNext(new Assign(new UUID(0, 100 + i), Color.WHITE, "fake", Notation.START_FEN,
@@ -115,8 +144,25 @@ class GamesTests {
 		server.tryEmitNext(new Assign(new UUID(0, 200), Color.WHITE, "fake", Notation.START_FEN,
 				new TimeControl(60_000, 0), "x"));
 
-		assertThat(next(End.class).reason()).isEqualTo("over the engine's parallel games: 6");
+		assertThat(next(End.class).reason()).startsWith("over the client's limits: 7 threads");
 		assertThat(FakeEngines.pids(pids)).hasSize(6).doesNotHaveDuplicates();
+	}
+
+	@Test
+	void gamesOfEntriesThatJoinedByThemselvesStayWithinTheAutoJoinShare() {
+		// 4 threads, of them 2 for auto-joined games
+		play(new Limits(4, 800, 50), FakeEngines.engine("fake"));
+		for (int i = 0; i < 2; i++) {
+			server.tryEmitNext(autoAssign(new UUID(0, 300 + i)));
+			next(Ready.class);
+		}
+
+		server.tryEmitNext(autoAssign(new UUID(0, 302)));
+		assertThat(next(End.class).reason()).startsWith("over the client's auto-join share");
+		// an entry made by hand uses what the share leaves
+		server.tryEmitNext(new Assign(new UUID(0, 303), Color.WHITE, "fake", Notation.START_FEN,
+				new TimeControl(60_000, 0), "x"));
+		next(Ready.class);
 	}
 
 	@Test
@@ -201,7 +247,7 @@ class GamesTests {
 	@Test
 	void playsTwoEnginesOfTheClientAgainstEachOther() {
 		Path pids = directory.resolve("pids");
-		play(new Limits(2, 1), FakeEngines.engine("fake", "--pid-file", pids.toString()),
+		play(limits(2, 1), FakeEngines.engine("fake", "--pid-file", pids.toString()),
 				FakeEngines.engine("other", "--pid-file", pids.toString()));
 
 		server.tryEmitNext(new Assign(GAME, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
@@ -219,7 +265,7 @@ class GamesTests {
 	@Test
 	void answersAnAssignBeyondTheLimitsOrForAnEngineItDoesNotAnnounceWithEnd() {
 		UUID third = UUID.fromString("00000000-0000-0000-0000-000000000013");
-		play(new Limits(2, 1), FakeEngines.engine("fake"), FakeEngines.engine("other"));
+		play(limits(2, 1), FakeEngines.engine("fake"), FakeEngines.engine("other"));
 
 		server.tryEmitNext(new Assign(GAME, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
 		next(Ready.class);
@@ -390,7 +436,7 @@ class GamesTests {
 	void setsMultiPvAndPonderFromTheAssign() {
 		Path log = directory.resolve("received");
 		// two games at once, which the default limits would not allow
-		play(new Limits(2, 2), FakeEngines.engine("fake", Map.of("multipv", "2", "Hash", "32"), "--log", log.toString()));
+		play(limits(2, 2), FakeEngines.engine("fake", Map.of("multipv", "2", "Hash", "32"), "--log", log.toString()));
 
 		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 3, true));
 		next(Ready.class);
@@ -428,7 +474,7 @@ class GamesTests {
 
 	@Test
 	void acceptsChess960CastlingRightsOnlyInAChess960Game() {
-		play(new Limits(2, 2), FakeEngines.engine("fake"));
+		play(limits(2, 2), FakeEngines.engine("fake"));
 		String shredder = "qnrbbnkr/pppppppp/8/8/8/8/PPPPPPPP/QNRBBNKR w HChc - 0 1";
 
 		server.tryEmitNext(new Assign(GAME, Color.WHITE, "fake", shredder, new TimeControl(60_000, 1_000), "x"));
@@ -625,7 +671,12 @@ class GamesTests {
 	}
 
 	private void play(EngineProperties.Engine engine) {
-		play(new Limits(2, 1), engine);
+		play(limits(2, 1), engine);
+	}
+
+	/** Limits as F09's loaded and busy engines were, for engines of {@link #FOOTPRINT}. */
+	private static Limits limits(int loaded, int busy) {
+		return new Limits(busy, loaded * FOOTPRINT.memoryMb(), 100);
 	}
 
 	private void play(Limits limits, EngineProperties.Engine... engines) {
@@ -637,13 +688,25 @@ class GamesTests {
 	}
 
 	private Games games(EngineProperties.Engine... configured) {
-		return games(new Limits(2, 1), configured);
+		return games(limits(2, 1), configured);
 	}
 
 	private Games games(Limits limits, EngineProperties.Engine... configured) {
 		var engines = new EngineProperties(List.of(configured), FakeEngines.LIMITS);
-		return new Games(new EngineLauncher(runner, () -> engines), () -> engines, () -> limits,
-				new PlayProperties(Duration.ofMillis(100), Duration.ofSeconds(2)));
+		MachineLimits machineLimits = new MachineLimits() {
+
+			@Override
+			public Limits limits() {
+				return limits;
+			}
+
+			@Override
+			public Optional<Footprint> footprint(String engine) {
+				return Optional.of(FOOTPRINT);
+			}
+		};
+		return new Games(new EngineLauncher(runner, () -> engines), () -> engines, machineLimits,
+				new PlayProperties(Duration.ofMillis(100), Duration.ofSeconds(2)), local);
 	}
 
 	private static Assign assign(Color color, String fen) {
@@ -653,6 +716,11 @@ class GamesTests {
 	private static Assign tournamentAssign(UUID game, Color color, int multiPv, boolean ponder) {
 		return new Assign(game, color, "fake", Notation.START_FEN, new TimeControl(60_000, 1_000), "other (box)",
 				multiPv, ponder, "Test cup", "1.1.1");
+	}
+
+	private static Assign autoAssign(UUID game) {
+		return new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x", 1, false,
+				"Auto cup", "1.1", null, null, null, true);
 	}
 
 	private static Assign chess960Assign(UUID game, String fen) {

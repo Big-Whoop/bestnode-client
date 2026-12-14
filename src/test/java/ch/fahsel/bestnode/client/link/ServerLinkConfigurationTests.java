@@ -36,23 +36,18 @@ class ServerLinkConfigurationTests {
 		contexts.run(context -> {
 			LimitsProperties limits = context.getBean(LimitsProperties.class);
 			assertThat(limits).isEqualTo(LimitsProperties.automatic());
-			assertThat(limits.limits(2)).isEqualTo(new Limits(2, 1, 2));
-			assertThat(limits.limits(4)).isEqualTo(new Limits(3, 2, 4));
-			assertThat(limits.limits(16)).isEqualTo(new Limits(5, 4, 16));
+			assertThat(limits.limits(8, 32 * 1024)).isEqualTo(new Limits(8, 24 * 1024, 50, Limits.AutoJoinPick.FIRST));
 		});
-		contexts.withPropertyValues("bestnode.limits.loaded=3", "bestnode.limits.busy=1")
-			.run(context -> assertThat(context.getBean(LimitsProperties.class).limits(16)).isEqualTo(new Limits(3, 1, 16)));
-		contexts.withPropertyValues("bestnode.limits.loaded=2")
-			.run(context -> assertThat(context.getBean(LimitsProperties.class).limits(16)).isEqualTo(new Limits(2, 2, 16)));
-		contexts.withPropertyValues("bestnode.limits.loaded=0")
-			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("bestnode.limits.loaded must be at least 1"));
-		contexts.withPropertyValues("bestnode.limits.loaded=2", "bestnode.limits.busy=3")
+		contexts.withPropertyValues("bestnode.limits.threads=3", "bestnode.limits.memory-gb=2.5",
+				"bestnode.limits.auto-join-percent=0", "bestnode.limits.auto-join-pick=random")
+			.run(context -> assertThat(context.getBean(LimitsProperties.class).limits(16, 64 * 1024))
+				.isEqualTo(new Limits(3, 2560, 0, Limits.AutoJoinPick.RANDOM)));
+		contexts.withPropertyValues("bestnode.limits.threads=0")
+			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("bestnode.limits.threads must be at least 1"));
+		contexts.withPropertyValues("bestnode.limits.auto-join-percent=101")
 			.run(context -> assertThat(context).getFailure()
-				.hasStackTraceContaining("bestnode.limits.busy must be at least 1 and at most bestnode.limits.loaded"));
-		contexts.withPropertyValues("bestnode.limits.announced=0")
-			.run(context -> assertThat(context).getFailure().hasStackTraceContaining("bestnode.limits.announced must be at least 1"));
+				.hasStackTraceContaining("bestnode.limits.auto-join-percent must be 0 to 100"));
 	}
-
 	@Test
 	void onlyWebSocketUrlsAreAccepted() {
 		contexts.withPropertyValues("bestnode.server.url=http://localhost:8080/ws/client")

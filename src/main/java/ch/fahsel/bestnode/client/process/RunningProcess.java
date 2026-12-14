@@ -19,6 +19,9 @@ public interface RunningProcess {
 	/** Closes stdin, for processes that read until the end of their input. */
 	void closeInput();
 
+	/** The process's id, once it has started (F22: its footprint is measured by it). */
+	Mono<Long> pid();
+
 	/** The exit code and the output tail, once the process has exited. */
 	Mono<ProcessResult> exit();
 }
