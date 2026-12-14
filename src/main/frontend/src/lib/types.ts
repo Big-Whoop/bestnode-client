@@ -98,6 +98,23 @@ export type UpdateState =
   | 'undone'
   | 'failed';
 
+/** What a server told of its scheduled update (F27); the client keeps it until reconnectAt. */
+export interface MaintenanceNotice {
+  /** The id of the server that sent it. */
+  server: string;
+  phase: 'scheduled' | 'free' | 'update';
+  /** T, when the server updates. */
+  at: string;
+  /** The client version the server needs from T, or null. */
+  client: string | null;
+  /** T + 2 min: the client connects to that server again from then on. */
+  reconnectAt: string;
+}
+
+export interface MaintenanceView {
+  notice: MaintenanceNotice | null;
+}
+
 export interface UpdateView {
   version: string;
   /** Whether this client can install updates: started by the installation's launcher. */

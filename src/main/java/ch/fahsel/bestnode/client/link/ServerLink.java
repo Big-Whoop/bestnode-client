@@ -15,6 +15,7 @@ import ch.fahsel.bestnode.protocol.Engines;
 import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hold;
+import ch.fahsel.bestnode.protocol.Maintenance;
 import ch.fahsel.bestnode.protocol.Hello;
 import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Message;
@@ -147,7 +148,11 @@ public class ServerLink {
 				}));
 			Mono<Void> closed = session.closeStatus()
 				.doOnNext(status -> {
-					if (!table.draining()) {
+					if (status.getCode() == CloseStatus.GOING_AWAY.getCode()) {
+						// a scheduled update (F27) or a server going down: the client connects again by itself
+						LOG.info("The server went away: {} {}", status.getCode(), status.getReason());
+					}
+					else if (!table.draining()) {
 						LOG.error("The server closed the connection: {} {}", status.getCode(), status.getReason());
 					}
 					events.accept(new Event.Closed(status));
@@ -187,6 +192,11 @@ public class ServerLink {
 				table.signedIn();
 			}
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
+			case Maintenance maintenance -> {
+				LOG.info("{} says: update {} at {}, client {}, reconnect from {}", server.id(), maintenance.phase(),
+						maintenance.at(), maintenance.client(), maintenance.reconnectAt());
+				events.accept(new Event.Notice(maintenance));
+			}
 			case SeatMessage seat -> {
 				if (!table.admit(seat, outbound)) {
 					LOG.info("Refusing game {}: the client is disconnecting", seat.gameId());
@@ -490,6 +500,10 @@ public class ServerLink {
 
 		/** The server closed the connection, or it was closed. */
 		record Closed(CloseStatus status) implements Event {
+		}
+
+		/** The server told of its scheduled update (F27). */
+		record Notice(Maintenance message) implements Event {
 		}
 	}
 

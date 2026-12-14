@@ -5,10 +5,11 @@ import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
 import { machineText, memoryText } from '@/lib/footprint';
 import { featureList, systemText } from '@/lib/setup';
-import type { LoginItem, Settings, UpdateView } from '@/lib/types';
+import { needsNewer } from '@/lib/maintenance';
+import type { LoginItem, MaintenanceNotice, Settings, UpdateView } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 
-export function GeneralPage({ settings, update }: { settings: Settings; update: UpdateView | null }) {
+export function GeneralPage({ settings, update, maintenance }: { settings: Settings; update: UpdateView | null; maintenance: MaintenanceNotice | null }) {
   const { machine } = settings;
   const [loginItem, setLoginItem] = useState<LoginItem | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -90,13 +91,13 @@ export function GeneralPage({ settings, update }: { settings: Settings; update: 
           <ErrorText error={error} />
         </CardContent>
       </Card>
-      {update && <UpdatesCard update={update} />}
+      {update && <UpdatesCard update={update} maintenance={maintenance} />}
     </div>
   );
 }
 
 /** General's updates (F25): automatic installation, the versions, the last check, Check now, Use previous version. */
-function UpdatesCard({ update }: { update: UpdateView }) {
+function UpdatesCard({ update, maintenance }: { update: UpdateView; maintenance: MaintenanceNotice | null }) {
   const [error, setError] = useState<string | null>(null);
   const run = (action: () => Promise<unknown>) =>
     action()
@@ -115,6 +116,11 @@ function UpdatesCard({ update }: { update: UpdateView }) {
             <span className="text-muted-foreground"> Last checked {new Date(update.lastCheck).toLocaleString()}.</span>
           )}
         </p>
+        {maintenance && needsNewer(maintenance, update.version) && new Date(maintenance.reconnectAt).getTime() > Date.now() && (
+          <p className="text-warning" data-maintenance-needs>
+            Server {maintenance.server} needs {maintenance.client} from {new Date(maintenance.at).toLocaleString()}.
+          </p>
+        )}
         {update.checking !== null && <p className="text-muted-foreground">Not checking: {update.checking}.</p>}
         {!update.installable && (
           <p className="text-muted-foreground">

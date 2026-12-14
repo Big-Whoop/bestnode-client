@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
-import type { CatalogueView, ConnectionState, GameView, Load, LogLine, Settings, UpdateView } from '@/lib/types';
+import type { CatalogueView, ConnectionState, GameView, Load, LogLine, MaintenanceNotice, MaintenanceView, Settings, UpdateView } from '@/lib/types';
 
 export interface Live {
   settings: Settings | null;
@@ -12,6 +12,8 @@ export interface Live {
   catalogue: CatalogueView[] | null;
   /** The self-update, null until read (F25). */
   update: UpdateView | null;
+  /** A server's scheduled update, null when none is known (F27). */
+  maintenance: MaintenanceNotice | null;
   /** false while the event stream is down; true once it delivers. */
   online: boolean;
   /** true when the client answered 401: this browser has not been let in. */
@@ -30,6 +32,7 @@ export function useLive(): [Live, (settings: Settings) => void] {
     log: [],
     catalogue: null,
     update: null,
+    maintenance: null,
     online: false,
     locked: false,
   });
@@ -47,6 +50,7 @@ export function useLive(): [Live, (settings: Settings) => void] {
     on<LogLine[]>('log', (current, log) => ({ ...current, log }));
     on<CatalogueView[]>('catalogue', (current, catalogue) => ({ ...current, catalogue }));
     on<UpdateView>('update', (current, update) => ({ ...current, update }));
+    on<MaintenanceView>('maintenance', (current, view) => ({ ...current, maintenance: view.notice }));
     api
       .update()
       .then((update) => setLive((current) => (current.update === null ? { ...current, update } : current)))
