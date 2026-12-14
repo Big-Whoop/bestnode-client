@@ -37,7 +37,7 @@ export function App() {
     <div className={cn('mx-auto p-3 sm:p-4', page === 'play' ? 'max-w-[96rem]' : 'max-w-6xl')}>
       <header className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
         <a href="#/status" className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
-          <Logo className="-my-1 h-10 w-10" />
+          <Logo className="-my-2 h-15 w-15" />
           <span>
             Best<span className="text-brand">Node</span> client
           </span>
