@@ -17,7 +17,7 @@ public final class FakeEnginesProperties {
 		registerUnmeasured(registry, engine, prefix);
 		String binary;
 		try (var machine = new LocalMachine()) {
-			binary = machine.stamp(engine.command()).block(Duration.ofSeconds(10));
+			binary = machine.stamp(engine.command(), engine.workingDirectory()).block(Duration.ofSeconds(10));
 		}
 		registry.add(prefix + ".footprint.threads", () -> "1");
 		registry.add(prefix + ".footprint.memory-mb", () -> "100");

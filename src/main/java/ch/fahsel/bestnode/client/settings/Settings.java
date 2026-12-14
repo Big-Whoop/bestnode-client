@@ -47,7 +47,7 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	private final Sinks.Many<ClientSettings> changes = Sinks.many().replay().latest();
 
-	/** The stamps of the engines' command files, by command, as last checked (F22). */
+	/** The stamps of the engines' command files, by engine, as last checked (F22). */
 	private final Map<String, String> binaries = new ConcurrentHashMap<>();
 
 	/**
@@ -99,24 +99,23 @@ public class Settings implements EngineCatalog, MachineLimits {
 	public boolean measured(EngineProperties.Engine engine) {
 		FootprintProperties footprint = engine.footprint();
 		return footprint != null
-				&& footprint.currentFor(engine, binaries.getOrDefault(engine.command(), footprint.binary()));
+				&& footprint.currentFor(engine, binaries.getOrDefault(engine.name(), footprint.binary()));
 	}
 
 	/** The stamp of the engine's command file as last checked, {@code null} before. */
 	public String binary(EngineProperties.Engine engine) {
-		return binaries.get(engine.command());
+		return binaries.get(engine.name());
 	}
 
 	/** Checks the command files of all engines again; completes once their stamps are known (F22). */
 	public Mono<Void> checkBinaries() {
-		return Flux.fromStream(() -> current().engines().stream().map(EngineProperties.Engine::command).distinct())
-			.concatMap(command -> machine.stamp(command).doOnNext(stamp -> binaries.put(command, stamp)))
-			.then();
+		return Flux.fromStream(() -> current().engines().stream()).concatMap(this::checkBinary).then();
 	}
 
-	/** The stamp of a command's file now; remembered. */
-	public Mono<String> checkBinary(String command) {
-		return machine.stamp(command).doOnNext(stamp -> binaries.put(command, stamp));
+	/** The stamp of the engine's command file now; remembered. */
+	public Mono<String> checkBinary(EngineProperties.Engine engine) {
+		return machine.stamp(engine.command(), engine.workingDirectory())
+			.doOnNext(stamp -> binaries.put(engine.name(), stamp));
 	}
 
 	/** The machine's cores, threads and memory (F20). */

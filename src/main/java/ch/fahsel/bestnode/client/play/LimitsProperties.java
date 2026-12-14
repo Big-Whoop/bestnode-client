@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.client.play;
 
+import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Limits;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -30,6 +31,9 @@ public record LimitsProperties(Integer announced, Integer threads, Double memory
 
 	private static final long MB_PER_GB = 1024;
 
+	/** The most memory a server accepts as a limit, 16 TB. */
+	private static final long MAX_MEMORY_GB = Footprint.MAX_MEMORY_MB / MB_PER_GB;
+
 	public LimitsProperties {
 		if (announced != null && announced < 1) {
 			throw new IllegalArgumentException("bestnode.limits.announced must be at least 1 or empty: " + announced);
@@ -37,8 +41,9 @@ public record LimitsProperties(Integer announced, Integer threads, Double memory
 		if (threads != null && threads < 1) {
 			throw new IllegalArgumentException("bestnode.limits.threads must be at least 1 or empty: " + threads);
 		}
-		if (memoryGb != null && !(memoryGb >= 1)) {
-			throw new IllegalArgumentException("bestnode.limits.memory-gb must be at least 1 or empty: " + memoryGb);
+		if (memoryGb != null && !(memoryGb >= 1 && memoryGb <= MAX_MEMORY_GB)) {
+			throw new IllegalArgumentException(
+					"bestnode.limits.memory-gb must be 1 to " + MAX_MEMORY_GB + " or empty: " + memoryGb);
 		}
 		if (autoJoinPercent != null && (autoJoinPercent < 0 || autoJoinPercent > 100)) {
 			throw new IllegalArgumentException(

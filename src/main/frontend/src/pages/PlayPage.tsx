@@ -161,6 +161,10 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
       Object.fromEntries(
         order.map((key) => {
           const row = rows[key];
+          // an engine without UCI_Chess960 keeps Chess960 off (F14)
+          if (on && value === 'chess960' && noChess960(engines.find((engine) => engine.key === key) as EngineView)) {
+            return [key, row];
+          }
           const list = on ? [...new Set([...row[field], value])] : row[field].filter((each) => each !== value);
           return [key, { ...row, [field]: list }];
         }),
@@ -171,6 +175,9 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
     return values.every((value) => same(value, values[0])) ? values[0] : 'mixed';
   };
 
+  // a limit typed as 16.0 or 016 is the saved 16
+  const limitChanged = (field: keyof LimitsForm) =>
+    !same(limitsBody(limits)[field], limitsBody(savedLimits)[field]) && limits[field].trim() !== savedLimits[field];
   const errors = Object.fromEntries(engines.map((engine) => [engine.key, problems(rows[engine.key])]));
   const errorList = [
     ...Object.entries(limitErrors).map(([field, message]) => `Limits · ${field === 'memoryGb' ? 'Memory' : field === 'threads' ? 'Threads' : 'Auto-join share'}: ${message}`),
@@ -180,7 +187,7 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
   ];
 
   let changedCells =
-    (Object.keys(limits) as (keyof LimitsForm)[]).filter((field) => limits[field] !== savedLimits[field]).length +
+    (Object.keys(limits) as (keyof LimitsForm)[]).filter((field) => limitChanged(field)).length +
     (pick !== savedPick ? 1 : 0) +
     (same(order, savedOrder) ? 0 : 1);
   const changedEngines = new Set<string>();
@@ -274,7 +281,7 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
   };
 
   const limitField = (field: keyof LimitsForm, label: string, unit: string, placeholder: string, hint: string) => (
-    <label className={cn('block space-y-1', limits[field] !== savedLimits[field] && 'ring-primary rounded-md p-1 ring-2 ring-inset')}>
+    <label className={cn('block space-y-1', limitChanged(field) && 'ring-primary rounded-md p-1 ring-2 ring-inset')}>
       <span className="text-sm font-medium">{label}</span>
       <span className="flex items-center gap-1.5">
         <Input

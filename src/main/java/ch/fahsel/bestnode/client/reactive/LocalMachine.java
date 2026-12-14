@@ -35,6 +35,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
@@ -180,10 +181,11 @@ public final class LocalMachine implements AutoCloseable {
 
 	/**
 	 * The size and modification time of the file a command runs, {@code unknown} where it is not a file; a bare name
-	 * is looked up on {@code PATH} (F22: a footprint is stale once the engine's file changed).
+	 * is looked up on {@code PATH}, a relative path in the folder the engine runs in (F22: a footprint is stale once
+	 * the engine's file changed).
 	 */
-	public Mono<String> stamp(String command) {
-		return Mono.fromCallable(() -> commandFile(command).map(file -> {
+	public Mono<String> stamp(String command, Path workingDirectory) {
+		return Mono.fromCallable(() -> commandFile(command, workingDirectory).map(file -> {
 			try {
 				return Files.size(file) + " bytes, modified " + Files.getLastModifiedTime(file).toInstant();
 			}
@@ -226,7 +228,7 @@ public final class LocalMachine implements AutoCloseable {
 			.orElse(null);
 	}
 
-	private static Optional<Path> commandFile(String command) {
+	private static Optional<Path> commandFile(String command, Path workingDirectory) {
 		if (command == null || command.isBlank()) {
 			return Optional.empty();
 		}
@@ -237,8 +239,11 @@ public final class LocalMachine implements AutoCloseable {
 		catch (InvalidPathException ex) {
 			return Optional.empty();
 		}
-		if (path.getParent() != null || path.isAbsolute()) {
+		if (path.isAbsolute()) {
 			return Optional.of(path).filter(Files::isRegularFile);
+		}
+		if (path.getParent() != null) {
+			return Optional.of(workingDirectory == null ? path : workingDirectory.resolve(path)).filter(Files::isRegularFile);
 		}
 		String searched = System.getenv("PATH");
 		if (searched == null) {
@@ -246,7 +251,15 @@ public final class LocalMachine implements AutoCloseable {
 		}
 		return Arrays.stream(searched.split(File.pathSeparator))
 			.filter(folder -> !folder.isBlank())
-			.map(folder -> Path.of(folder).resolve(command))
+			.flatMap(folder -> {
+				try {
+					return Stream.of(Path.of(folder).resolve(command));
+				}
+				catch (InvalidPathException ex) {
+					// e.g. a quoted entry on Windows
+					return Stream.empty();
+				}
+			})
 			.filter(Files::isRegularFile)
 			.findFirst();
 	}

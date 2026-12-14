@@ -74,6 +74,8 @@ class ConnectionsApplicationTests {
 				"120000", "--infos", "1200"), "bestnode.engines[0]");
 		FakeEnginesProperties.register(registry, FakeEngines.engine("off"), "bestnode.engines[1]");
 		registry.add("bestnode.engines[1].enabled", () -> "false");
+		// a seat left without its assign after a reconnect ends well within WAIT
+		registry.add("bestnode.reassign-timeout", () -> "5s");
 		registry.add("bestnode.servers[0].id", () -> "one");
 		registry.add("bestnode.servers[0].name", () -> "box-3");
 		registry.add("bestnode.servers[0].url", () -> SERVER.url().toString());

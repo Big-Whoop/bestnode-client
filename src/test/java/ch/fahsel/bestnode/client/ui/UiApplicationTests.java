@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -163,6 +164,41 @@ class UiApplicationTests {
 			.jsonPath("$.locked").isEqualTo(false);
 		change("PUT", "/api/play", "{\"autoJoin\": {\"fake\": {\"enabled\": false}}}").expectStatus().isAccepted();
 		awaitMeasured();
+	}
+
+	@Test
+	void measuresTheEnginesOneAfterAnotherAndMarksOneThatFails() {
+		awaitMeasured();
+		var fake = FakeEngines.engine("third");
+		String body = "{\"command\": \"" + json(fake.command()) + "\", \"arguments\": ["
+				+ String.join(", ", fake.arguments().stream().map(argument -> "\"" + json(argument) + "\"").toList())
+				+ "]}";
+		String third = change("POST", "/api/engines", body).expectStatus().isCreated().expectBody(JsonNode.class)
+			.returnResult().getResponseBody().get("key").asString();
+		awaitMeasured();
+		String broken = change("POST", "/api/engines", "{\"command\": \"/nonexistent/engine\"}").expectStatus()
+			.isCreated().expectBody(JsonNode.class).returnResult().getResponseBody().get("key").asString();
+		awaitMeasured();
+		Instant saved = Instant.now();
+		String order = "[\"fake\", \"" + third + "\", \"" + broken + "\"]";
+		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isAccepted();
+		// no connection while the engines are measured: a server would see engines without footprints
+		change("POST", "/api/servers/none/connect", "{}").expectStatus().isEqualTo(HttpStatus.CONFLICT)
+			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("measur"));
+		awaitMeasured();
+
+		var first = settings.current().engine("fake").orElseThrow().footprint();
+		var second = settings.current().engine(third).orElseThrow().footprint();
+		// one after another, in the Play tab's order
+		assertThat(first.measuredAt()).isAfter(saved);
+		assertThat(second.measuredAt()).isAfter(first.measuredAt());
+		assertThat(settings.current().engine(broken).orElseThrow().footprint()).isNull();
+		get("/api/settings").expectStatus().isOk().expectBody()
+			.jsonPath("$.engines[1].footprint.state").isEqualTo("measured")
+			.jsonPath("$.engines[2].footprint.state").isEqualTo("failed")
+			.jsonPath("$.engines[2].footprint.failure").isNotEmpty();
+		change("DELETE", "/api/engines/" + broken, null).expectStatus().isOk();
+		change("DELETE", "/api/engines/" + third, null).expectStatus().isOk();
 	}
 
 	@Test

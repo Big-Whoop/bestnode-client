@@ -119,7 +119,12 @@ public class Measurements implements SmartLifecycle {
 	public void start() {
 		Flux<Void> measuring = requests.asFlux().concatMap(this::measureAll);
 		Flux<Void> checking = settings.changes()
-			.concatMap(ignored -> settings.checkBinaries().doOnSuccess(done -> changed()));
+			.concatMap(ignored -> settings.checkBinaries()
+				.doOnSuccess(done -> changed())
+				.onErrorResume(error -> {
+					LOG.warn("The engines' files could not be checked: {}", error.toString());
+					return Mono.empty();
+				}));
 		running = Flux.merge(measuring, checking)
 			.subscribe(ignored -> {
 			}, error -> LOG.error("Measuring the engines failed: {}", error.getMessage(), error));
@@ -148,11 +153,16 @@ public class Measurements implements SmartLifecycle {
 	private Mono<Void> measureAll(List<String> engines) {
 		return Flux.range(0, engines.size())
 			.concatMap(index -> measureOne(engines.get(index), index + 1, engines.size()))
-			.then(Mono.fromRunnable(() -> {
+			.onErrorResume(error -> {
+				LOG.error("Measuring the engines failed: {}", error.getMessage(), error);
+				return Mono.empty();
+			})
+			.then()
+			.doFinally(signal -> {
 				progress.set(null);
 				pending.decrementAndGet();
 				changed();
-			}));
+			});
 	}
 
 	private Mono<Void> measureOne(String name, int number, int total) {
@@ -166,7 +176,7 @@ public class Measurements implements SmartLifecycle {
 			failures.remove(name);
 			changed();
 			LOG.info("Measuring {} ({} of {})", name, number, total);
-			return settings.checkBinary(engine.command())
+			return settings.checkBinary(engine)
 				.flatMap(binary -> games.measure(name).flatMap(measured -> {
 					LOG.info("{} uses {} threads and {} MB{}", name, measured.threads(), measured.memoryMb(),
 							measured.estimated() ? " (memory estimated)" : "");

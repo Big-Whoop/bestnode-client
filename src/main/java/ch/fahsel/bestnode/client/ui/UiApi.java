@@ -203,7 +203,9 @@ class UiApi {
 					.orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 				EngineProperties.Engine changed = body
 					.engine(name, body.enabled() == null ? was.enabled() : body.enabled(), was.options())
-					.withAutoJoin(was.autoJoin());
+					.withAutoJoin(was.autoJoin())
+					// stale by its digest if the command, arguments or folder changed (F22)
+					.withFootprint(was.footprint());
 				checkDisplayName(current, changed);
 				seen.set(was);
 				made.set(changed);
@@ -269,12 +271,12 @@ class UiApi {
 	 * and lack {@code UCI_Chess960}.
 	 */
 	private Mono<ServerResponse> savePlay(ServerRequest request) {
-		Mono<Void> idle = Mono.defer(() -> measurements.measuring()
-				? Mono.error(new SettingsConflictException("the engines are being measured; wait until that ends"))
-				: Mono.empty());
-		return unlocked().then(idle).then(request.bodyToMono(PlayBody.class)).flatMap(body -> {
+		return unlocked().then(idle()).then(request.bodyToMono(PlayBody.class)).flatMap(body -> {
 			Map<String, AutoJoinProperties> criteria = body.autoJoin() == null ? Map.of() : body.autoJoin();
 			criteria.forEach((name, autoJoin) -> {
+				if (autoJoin == null) {
+					throw new IllegalArgumentException(name + ".auto-join must not be empty");
+				}
 				autoJoin.problem().ifPresent(problem -> {
 					throw new IllegalArgumentException(name + ".auto-join." + problem);
 				});
@@ -309,6 +311,16 @@ class UiApi {
 	private Mono<Void> unlocked() {
 		return Mono.defer(() -> locked()
 				? Mono.error(new SettingsConflictException("Disconnect first: the configuration is locked while connected."))
+				: Mono.empty());
+	}
+
+	/**
+	 * Completes while no measurement runs (F22): the Play tab is not saved again, and the client does not connect,
+	 * before the engines are measured.
+	 */
+	private Mono<Void> idle() {
+		return Mono.defer(() -> measurements.measuring()
+				? Mono.error(new SettingsConflictException("the engines are being measured; wait until that ends"))
 				: Mono.empty());
 	}
 
@@ -354,13 +366,13 @@ class UiApi {
 
 	private Mono<ServerResponse> connect(ServerRequest request) {
 		String id = request.pathVariable("id");
-		return Mono.fromRunnable(() -> connections.connect(id)).then(ServerResponse.accepted().build());
+		return idle().then(Mono.fromRunnable(() -> connections.connect(id))).then(ServerResponse.accepted().build());
 	}
 
 	/** Asks the server for a new token, approved in the browser, and connects with it (F05). */
 	private Mono<ServerResponse> authorize(ServerRequest request) {
 		String id = request.pathVariable("id");
-		return Mono.fromRunnable(() -> connections.authorize(id)).then(ServerResponse.accepted().build());
+		return idle().then(Mono.fromRunnable(() -> connections.authorize(id))).then(ServerResponse.accepted().build());
 	}
 
 	private Mono<ServerResponse> disconnect(ServerRequest request) {

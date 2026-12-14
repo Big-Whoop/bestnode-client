@@ -6,6 +6,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Objects;
 import java.util.TreeMap;
 
 /**
@@ -29,9 +30,13 @@ public record FootprintProperties(int threads, long memoryMb, Instant measuredAt
 		return new Footprint(threads, memoryMb);
 	}
 
-	/** Whether it was measured for the engine as configured now, with the command's file as it is now. */
+	/**
+	 * Whether it was measured for the engine as configured now, with the command's file as it is now, and is in the
+	 * range a server accepts (a file edited by hand may hold anything).
+	 */
 	public boolean currentFor(EngineProperties.Engine engine, String binaryNow) {
-		return setup(engine).equals(setup) && binaryNow.equals(binary);
+		return setup(engine).equals(setup) && Objects.equals(binaryNow, binary) && threads >= 1
+				&& threads <= Footprint.MAX_THREADS && memoryMb >= 1 && memoryMb <= Footprint.MAX_MEMORY_MB;
 	}
 
 	/** A digest of what the measurement depends on, besides the command's file: command, arguments, folder, options. */
