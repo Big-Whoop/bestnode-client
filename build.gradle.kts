@@ -84,6 +84,9 @@ tasks.register<Test>("catalogueCheck") {
     useJUnitPlatform {
         includeTags("catalogue-release")
     }
+    // it checks the upstream downloads, not our code: never up to date, never from the build cache
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
 }
 
 // The release version comes from the tag (-Pbestnode.version=0.9.0); the launcher reads it from the jar's manifest,

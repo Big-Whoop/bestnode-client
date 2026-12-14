@@ -22,19 +22,35 @@ jobs:
     timeout-minutes: 40
     outputs:
       version: ${{ steps.version.outputs.version }}
+      protocol: ${{ steps.version.outputs.protocol }}
     steps:
       - uses: actions/checkout@v5
       - id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        name: Version from the tag
+        run: |
+          # a release is MAJOR.MINOR.PATCH and nothing else: installed clients take releases/latest as an update,
+          # so a pre-release tag must not become one, and jpackage refuses suffixes on Windows
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; then
+            echo "the tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH"; exit 1
+          fi
+          protocol=$(sed -n 's/^bestnode-protocol = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
+          [ -n "$protocol" ] || { echo "no bestnode-protocol version in gradle/libs.versions.toml"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "protocol=$protocol" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - run: ./gradlew build catalogueCheck -Pbestnode.version=${{ steps.version.outputs.version }}
-      - run: |
+      - env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./gradlew build catalogueCheck "-Pbestnode.version=$VERSION"
+      - env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
           mkdir -p dist
-          cp build/libs/bestnode-client-${{ steps.version.outputs.version }}.jar dist/bestnode-client.jar
+          cp "build/libs/bestnode-client-$VERSION.jar" dist/bestnode-client.jar
           cp build/libs/bestnode-launcher.jar dist/
       - uses: actions/upload-artifact@v4
         with:
@@ -61,6 +77,16 @@ jobs:
       VERSION: ${{ needs.jar.outputs.version }}
     steps:
       - uses: actions/checkout@v5
+      - name: Package version
+        run: |
+          # macOS refuses a bundle version whose first number is 0 (CFBundleVersion), so its packages count the
+          # major version from 1 (0.9.0 -> 1.9.0, 1.0.0 -> 2.0.0: still rising); file names keep the real version
+          if [ "${{ matrix.system }}" = macos ]; then
+            IFS=. read -r major minor patch <<< "$VERSION"
+            echo "PACKAGE_VERSION=$((major + 1)).$minor.$patch" >> "$GITHUB_ENV"
+          else
+            echo "PACKAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: jars
@@ -87,12 +113,23 @@ jobs:
             macos) icon=bestnode.icns ;;
             *) icon=branding/png/bestnode-app-icon-256.png ;;
           esac
-          jpackage --type app-image --name "$APP" --app-version "$VERSION" --vendor BestNode \
-            --input input --main-jar bestnode-launcher.jar --main-class ch.fahsel.bestnode.launcher.Launcher \
+          # only the launcher goes through --input: jpackage puts every input jar on the class path, and the client
+          # must load in the launcher's own class loader (client ADR 1005), so its jar is copied in afterwards
+          mkdir launcher-only
+          cp input/bestnode-launcher.jar launcher-only/
+          jpackage --type app-image --name "$APP" --app-version "$PACKAGE_VERSION" --vendor BestNode \
+            --input launcher-only --main-jar bestnode-launcher.jar --main-class ch.fahsel.bestnode.launcher.Launcher \
             --runtime-image runtime --icon "$icon" \
             --java-options '-Dbestnode.launcher.bundled=$APPDIR/bestnode-client.jar' \
             --java-options '--enable-native-access=ALL-UNNAMED' \
             --dest image
+          case "${{ matrix.system }}" in
+            windows) appdir="image/$APP/app" ;;
+            macos) appdir="image/$APP.app/Contents/app" ;;
+            *) appdir="image/$APP/lib/app" ;;
+          esac
+          cp input/bestnode-client.jar "$appdir/"
+          if grep -q '^app.classpath=.*bestnode-client.jar' "$appdir/$APP.cfg"; then echo "the client jar is on the class path"; exit 1; fi
       - name: Starts headless without a Java installation
         run: |
           case "${{ matrix.system }}" in
@@ -115,23 +152,26 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           wix extension add -g WixToolset.Util.wixext/5.0.2 WixToolset.UI.wixext/5.0.2
-          jpackage --type msi --app-image "image/$APP" --name "$APP" --app-version "$VERSION" --vendor BestNode \
-            --win-per-user-install --win-menu --win-menu-group BestNode --win-shortcut-prompt \
+          jpackage --type msi --app-image "image/$APP" --name "$APP" --app-version "$PACKAGE_VERSION" --vendor BestNode \
+            --win-per-user-install --win-menu --win-menu-group BestNode --win-shortcut --win-shortcut-prompt \
             --win-upgrade-uuid 6f1c5e2a-3b7d-4c51-9a0e-25b0c1e7f025 --dest out
           mkdir -p dist
           mv out/*.msi "dist/BestNode-Client-$VERSION.msi"
       - name: macOS disk image
         if: matrix.system == 'macos'
         run: |
-          jpackage --type dmg --app-image "image/$APP.app" --name "$APP" --app-version "$VERSION" --dest out
+          jpackage --type dmg --app-image "image/$APP.app" --name "$APP" --app-version "$PACKAGE_VERSION" --dest out
           mkdir -p dist
           mv out/*.dmg "dist/BestNode-Client-$VERSION-${{ matrix.arch }}.dmg"
       - name: Linux AppImage and portable archive
         if: matrix.system == 'linux'
         env:
-          # appimagetool 1.9.1 with the static type-2 runtime (no libfuse2), pinned by SHA-256
+          # appimagetool 1.9.1 and the static type-2 runtime 20251108 (no libfuse2), both pinned by SHA-256;
+          # without --runtime-file appimagetool would fetch the runtime's moving "continuous" release
           TOOL_x86_64: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
           TOOL_aarch64: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+          RUNTIME_x86_64: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          RUNTIME_aarch64: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
         run: |
           arch=${{ matrix.arch }}
           mkdir -p dist
@@ -140,6 +180,9 @@ jobs:
           expected_var="TOOL_$arch"
           echo "${!expected_var}  appimagetool" | sha256sum -c -
           chmod +x appimagetool
+          curl -fsSL -o runtime-file "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$arch"
+          expected_var="RUNTIME_$arch"
+          echo "${!expected_var}  runtime-file" | sha256sum -c -
           appdir="BestNode.AppDir"
           cp -r "image/$APP" "$appdir"
           cp branding/png/bestnode-app-icon-256.png "$appdir/bestnode.png"
@@ -149,7 +192,7 @@ jobs:
           printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' \
             'exec "$HERE/bin/BestNode Client" "$@"' > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
-          ARCH=$arch ./appimagetool --appimage-extract-and-run "$appdir" "dist/BestNode-Client-$VERSION-$arch.AppImage"
+          ARCH=$arch ./appimagetool --appimage-extract-and-run --runtime-file runtime-file "$appdir" "dist/BestNode-Client-$VERSION-$arch.AppImage"
           # the AppImage itself starts and answers too
           "dist/BestNode-Client-$VERSION-$arch.AppImage" --appimage-extract-and-run \
             --bestnode.ui.open-browser=false --bestnode.ui.port=8358 --bestnode.update.check=false > appimage.log 2>&1 &
@@ -172,6 +215,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.jar.outputs.version }}
+      PROTOCOL: ${{ needs.jar.outputs.protocol }}
       REPOSITORY: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v4
@@ -189,6 +233,7 @@ jobs:
         run: |
           [ -n "$UPDATE_KEY" ] || { echo "the secret BESTNODE_UPDATE_KEY is missing"; exit 1; }
           umask 077
+          trap 'rm -f key.pem' EXIT
           printf '%s\n' "$UPDATE_KEY" > key.pem
           python3 - <<'PY'
           import hashlib, json, os, pathlib, datetime
@@ -201,7 +246,7 @@ jobs:
               "version": version,
               "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "runtime": 25,
-              "protocol": "",
+              "protocol": os.environ["PROTOCOL"],
               "jar": file(f"bestnode-client-{version}.jar"),
               "appimage": {arch: file(f"BestNode-Client-{version}-{arch}.AppImage") for arch in ("x86_64", "aarch64")},
               "notes": f"https://github.com/{os.environ['REPOSITORY']}/releases/tag/v{version}",
@@ -211,7 +256,7 @@ jobs:
           pathlib.Path("manifest.json").write_text(json.dumps(manifest))
           PY
           openssl pkeyutl -sign -inkey key.pem -rawin -in canonical.json -out signature.bin
-          rm key.pem
+          rm -f key.pem
           python3 - <<'PY'
           import base64, json, pathlib
           manifest = json.loads(pathlib.Path("manifest.json").read_text())

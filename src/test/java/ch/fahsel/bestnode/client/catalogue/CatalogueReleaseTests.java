@@ -4,10 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.Processor;
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -67,26 +65,27 @@ class CatalogueReleaseTests {
 	}
 
 	private static String idName(Path program) throws IOException, InterruptedException {
-		Process process = new ProcessBuilder(program.toString()).redirectErrorStream(true).start();
-		try (OutputStream in = process.getOutputStream();
-				var out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+		// the output goes to a file, so a build that never answers is ended by the time limit instead of a read
+		Path output = Files.createTempFile(program.getParent(), "uci", ".txt");
+		Process process = new ProcessBuilder(program.toString()).redirectErrorStream(true)
+			.redirectOutput(output.toFile())
+			.start();
+		try (OutputStream in = process.getOutputStream()) {
 			in.write("uci\nquit\n".getBytes(StandardCharsets.UTF_8));
-			in.flush();
-			String name = "";
-			for (String line = out.readLine(); line != null; line = out.readLine()) {
-				if (line.startsWith("id name ")) {
-					name = line.substring("id name ".length());
-				}
-				if (line.equals("uciok")) {
-					break;
-				}
-			}
-			return name;
 		}
-		finally {
-			if (!process.waitFor(10, TimeUnit.SECONDS)) {
-				process.destroyForcibly();
+		if (!process.waitFor(30, TimeUnit.SECONDS)) {
+			process.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+		}
+		String name = "";
+		for (String line : Files.readAllLines(output, StandardCharsets.UTF_8)) {
+			if (line.startsWith("id name ")) {
+				name = line.substring("id name ".length());
+			}
+			if (line.equals("uciok")) {
+				break;
 			}
 		}
+		Files.delete(output);
+		return name;
 	}
 }
