@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-14
 - **Decided by:** Claude, fixing a bug Peter reported (AppImage v0.9.3 on Linux)
+- **Amended by:** [1008](1008-tray-icon.md): `DesktopPortal` speaks through dbus-java, which the tray icon brought
 
 ## Context
 

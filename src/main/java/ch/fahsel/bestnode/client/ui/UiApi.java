@@ -149,6 +149,7 @@ class UiApi {
 			.PUT("/api/setup/share", this::saveShare)
 			.PUT("/api/setup/play", this::savePlaySetup)
 			.PUT("/api/login-item", this::saveLoginItem)
+			.PUT("/api/tray", this::saveTray)
 			.PUT("/api/servers/{id}/connect-at-start", this::saveConnectAtStart)
 			.POST("/api/quit", request -> Mono.fromRunnable(quit::ask).then(ServerResponse.accepted().build()))
 			.GET("/api/update", request -> ok(updates.view()))
@@ -322,6 +323,13 @@ class UiApi {
 	/** Starts the client at login, or no longer (F25). */
 	private Mono<ServerResponse> saveLoginItem(ServerRequest request) {
 		return request.bodyToMono(EnabledBody.class).flatMap(body -> machine.loginItem(body.enabled())).flatMap(UiApi::ok);
+	}
+
+	/** Shows the tray icon, or no longer (F29); not locked while connected, since it changes nothing of the play. */
+	private Mono<ServerResponse> saveTray(ServerRequest request) {
+		return request.bodyToMono(EnabledBody.class)
+			.flatMap(body -> settings.update(current -> current.withTray(body.enabled())))
+			.flatMap(changed -> ok(view(changed)));
 	}
 
 	/** Connects to this server after start, or to none (F25); one server at most. */
@@ -608,7 +616,7 @@ class UiApi {
 				processor.arch().label(), List.copyOf(processor.features()));
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
-				machineView, measurements.progress(), locked());
+				machineView, measurements.progress(), locked(), current.tray());
 	}
 
 	/** What a tournament may ask of an engine: MultiPV up to its maximum, Ponder and Chess960 (F14). */
@@ -752,9 +760,10 @@ class UiApi {
 	 * @param limits the limits as set, empty where automatic
 	 * @param measuring the measurement that runs, {@code null} while none does (F22)
 	 * @param locked whether the configuration is locked because the client is connected (F22)
+	 * @param tray whether the client shows its icon in the tray or menu bar (F29)
 	 */
 	record SettingsView(String file, List<EngineView> engines, LimitsProperties limits, List<ServerView> servers,
-			UiView ui, MachineView machine, Measurements.Progress measuring, boolean locked) {
+			UiView ui, MachineView machine, Measurements.Progress measuring, boolean locked, boolean tray) {
 	}
 
 	/**

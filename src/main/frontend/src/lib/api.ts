@@ -106,6 +106,8 @@ export const api = {
   savePlaySetup: (body: { autoJoin: string[]; connectAtStart: string | null; startAtLogin: boolean | null }) =>
     call<Settings>('PUT', '/api/setup/play', body),
   loginItem: (enabled: boolean) => call<LoginItem>('PUT', '/api/login-item', { enabled }),
+  /** Shows the tray icon, or no longer (F29). */
+  tray: (enabled: boolean) => call<Settings>('PUT', '/api/tray', { enabled }),
   connectAtStart: (id: string, enabled: boolean) =>
     call<Settings>('PUT', `/api/servers/${enc(id)}/connect-at-start`, { enabled }),
   quit: () => call<void>('POST', '/api/quit', {}),

@@ -53,6 +53,21 @@ wizard**:
 client: start it again to get the tab back (a second start opens the running client and exits), and stop it with
 *Quit client* in the header, which asks first while games are running.
 
+### The tray icon
+
+While the client runs, the BestNode icon sits in the notification area (Windows), the menu bar (macOS; the client
+has no Dock icon) or the panel (Linux). Its tooltip and the first line of its menu show the connection and the
+running games; the menu has **Open BestNode** (also a left click on Windows), **Connect** or **Disconnect**,
+**Install update** when one is ready, and **Quit BestNode**. While games run, Disconnect and Quit open the web UI's
+dialog that asks first (F29).
+
+- **Windows** may put a new icon into the overflow behind the arrow at first; drag it next to the clock to keep it
+  in view.
+- **Linux** shows it through StatusNotifierItem over the session D-Bus, without GTK: KDE, Ubuntu, Cinnamon, XFCE and
+  the bars of Sway and Hyprland (e.g. Waybar's tray) show it. Vanilla GNOME (e.g. Fedora) needs the AppIndicator
+  extension; without a panel that shows such icons the client runs as before, and the icon appears once one does.
+- **Off.** *General → Show the BestNode icon* switches it off, `bestnode.tray.enabled: false` from the start.
+
 ### Where it keeps its files
 
 Everything is in `.bestnode` in your home folder (`%USERPROFILE%\.bestnode` on Windows):
@@ -107,7 +122,7 @@ How a release is made and signed: [`docs/releasing.md`](docs/releasing.md).
   the engine. Saving measures every engine whose footprint is missing or out of date (a 3 s search); an engine is
   announced to a server only once measured.
 - **Servers**: add the servers you play for, sign in, choose the one to connect to at start, and connect.
-- **General**: updates, *Run setup again* and start at login.
+- **General**: updates, *Run setup again*, start at login and the tray icon.
 
 While the client is connected, the engines and limits are locked; disconnect to change them. Disconnecting while
 games run asks whether to wait for them (new games are refused) or to leave now (the games are lost).
@@ -218,6 +233,7 @@ Further settings, all with defaults that need no change:
 | `bestnode.ui.allowed-hosts` | none | further host names beyond loopback |
 | `bestnode.catalogue.allowed-hosts` | GitHub's release hosts | where catalogue and update downloads may go |
 | `bestnode.update.check` | `true` | `false`: never look for updates |
+| `bestnode.tray.enabled` | `true` | `false`: no tray icon (the General tab switches it too) |
 | `bestnode.reassign-timeout` | `30s` | how long an engine waits for its seat after a lost connection |
 
 `src/main/resources/application.yml` holds the technical settings (UCI timeouts, the process environment); they

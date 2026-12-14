@@ -18,8 +18,9 @@ permissions:
   contents: read
 
 env:
-  # what the client needs from the JDK (jdeps --print-module-deps, plus java.logging for the launcher)
-  MODULES: java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs
+  # what the client needs from the JDK (jdeps --print-module-deps, plus java.logging for the launcher, and jdk.net,
+  # which dbus-java reads the session bus's peer credentials with: F29's tray icon on Linux)
+  MODULES: java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,jdk.jfr,jdk.management,jdk.net,jdk.unsupported,jdk.zipfs
   APP: BestNode Client
 
 jobs:
@@ -133,11 +134,15 @@ jobs:
           # must load in the launcher's own class loader (client ADR 1005), so its jar is copied in afterwards
           mkdir launcher-only
           cp input/bestnode-launcher.jar launcher-only/
+          # on macOS BestNode lives in the menu bar only: no Dock icon, whose Quit would bypass the client's shutdown
+          # (F29, client ADR 1008)
+          menu_bar_only=()
+          if [ "${{ matrix.system }}" = macos ]; then menu_bar_only=(--java-options '-Dapple.awt.UIElement=true'); fi
           jpackage --type app-image --name "$APP" --app-version "$PACKAGE_VERSION" --vendor BestNode \
             --input launcher-only --main-jar bestnode-launcher.jar --main-class ch.fahsel.bestnode.launcher.Launcher \
             --runtime-image runtime --icon "$icon" \
             --java-options '-Dbestnode.launcher.bundled=$APPDIR/bestnode-client.jar' \
-            --java-options '--enable-native-access=ALL-UNNAMED' \
+            --java-options '--enable-native-access=ALL-UNNAMED' "${menu_bar_only[@]}" \
             --dest image
           case "${{ matrix.system }}" in
             windows) appdir="image/$APP/app" ;;

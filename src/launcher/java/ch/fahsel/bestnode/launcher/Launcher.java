@@ -1,5 +1,7 @@
 package ch.fahsel.bestnode.launcher;
 
+import java.awt.EventQueue;
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
@@ -16,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -111,7 +114,28 @@ public final class Launcher {
 				close.run();
 			}
 		}, "bestnode-launcher-shutdown"));
+		prepareDesktop();
 		new Launcher(app, bundled, versionOf(bundled).orElse("0"), Runtime.version().feature()).run(args);
+	}
+
+	/**
+	 * On Windows and macOS the tray icon (F29, client ADR 1008) uses AWT, whose app context and event thread outlive
+	 * the client versions and keep the context class loader of the thread that first touched AWT. Touched here first,
+	 * they keep the launcher's own loader and not a client version's, which would then never be released. Linux is
+	 * left alone: the client uses no AWT there (ADR 1007).
+	 */
+	static void prepareDesktop() {
+		String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+		if (!(os.startsWith("windows") || os.startsWith("mac")) || GraphicsEnvironment.isHeadless()) {
+			return;
+		}
+		try {
+			// creates AWT's app context and event queue on this thread, whose context class loader is the launcher's
+			EventQueue.isDispatchThread();
+		}
+		catch (RuntimeException | LinkageError ex) {
+			LOG.log(Level.FINE, "AWT could not be prepared; the client shows no tray icon then", ex);
+		}
 	}
 
 	/**

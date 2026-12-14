@@ -14,3 +14,4 @@ so they never collide with the server's.
 | [1005](1005-launcher-is-its-own-program.md) | The update launcher is a small program of its own | accepted |
 | [1006](1006-system-resolver-for-host-names.md) | Host names are resolved by the operating system, through `LocalMachine` | accepted |
 | [1007](1007-desktop-portal-opens-the-browser.md) | On Linux the browser is opened through the XDG desktop portal | accepted |
+| [1008](1008-tray-icon.md) | The tray icon: AWT on Windows and macOS, a StatusNotifierItem over D-Bus on Linux | accepted |

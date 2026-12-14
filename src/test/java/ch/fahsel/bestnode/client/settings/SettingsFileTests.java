@@ -93,6 +93,19 @@ class SettingsFileTests {
 	}
 
 	@Test
+	void theTrayIconIsWrittenOnlyWhenSwitchedOff() throws IOException {
+		Settings settings = settings();
+		settings.update(current -> current.withLimits(current.limits())).block();
+		assertThat(Files.readString(settings.file())).doesNotContain("tray");
+		assertThat(binder(settings.file()).bindOrCreate("bestnode.tray", TrayProperties.class).enabled()).isTrue();
+
+		settings.update(current -> current.withTray(false)).block();
+		assertThat(Files.readString(settings.file())).contains("tray:").contains("enabled: false");
+		assertThat(binder(settings.file()).bindOrCreate("bestnode.tray", TrayProperties.class).enabled()).isFalse();
+		assertThat(settings.current().tray()).isFalse();
+	}
+
+	@Test
 	void connectAtStartMustNameAServer() {
 		assertThatThrownBy(() -> settings().current().withConnectAtStart("nowhere"))
 			.isInstanceOf(IllegalArgumentException.class)
@@ -176,7 +189,7 @@ class SettingsFileTests {
 	void theClientDoesNotStartWithLimitsBeyondTheMachine() {
 		assertThatThrownBy(() -> new Settings(new SettingsProperties(folder.resolve("client.yaml")),
 				new EngineProperties(List.of(), UCI), new LimitsProperties(null, null, 40.0, null, null),
-				new ServersProperties(List.of()), new StartProperties(null), machine, () -> HARDWARE, new StandardEnvironment()))
+				new ServersProperties(List.of()), new StartProperties(null), new TrayProperties(true), machine, () -> HARDWARE, new StandardEnvironment()))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageStartingWith("bestnode.limits.memory-gb must be at most this machine's 31.3 GB");
 	}
@@ -256,7 +269,7 @@ class SettingsFileTests {
 
 	private Settings settings() {
 		return new Settings(new SettingsProperties(folder.resolve("client.yaml")), new EngineProperties(List.of(), UCI),
-				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null), machine, () -> HARDWARE,
+				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null), new TrayProperties(true), machine, () -> HARDWARE,
 				new StandardEnvironment());
 	}
 

@@ -4,10 +4,13 @@ archunit = "1.5.1"
 chesslib = "1.3.7"
 bestnode-protocol = "0.15.0"
 node-gradle = "7.1.0"
+dbus-java = "5.2.2"
 
 [libraries]
 bestnode-protocol = { module = "ch.fahsel.bestnode:bestnode-protocol", version.ref = "bestnode-protocol" }
 chesslib = { module = "com.github.bhlangonijr:chesslib", version.ref = "chesslib" }
+dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbus-java" }
+dbus-java-transport = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbus-java" }
 archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
 
 [plugins]

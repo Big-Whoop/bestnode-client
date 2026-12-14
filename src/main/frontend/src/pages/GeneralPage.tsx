@@ -88,6 +88,22 @@ export function GeneralPage({ settings, update, maintenance }: { settings: Setti
               </p>
             </div>
           )}
+          <div>
+            <Switch
+              checked={settings.tray ?? true}
+              onCheckedChange={(enabled) =>
+                api
+                  .tray(enabled)
+                  .then(() => setError(null))
+                  .catch((e: Error) => setError(e.message))
+              }
+              label="Show the BestNode icon in the tray or menu bar"
+            />
+            <p className="text-muted-foreground mt-1 ml-11">
+              Its menu opens this page, connects, disconnects and quits the client. On Linux the panel must show status
+              icons; GNOME needs the AppIndicator extension for it.
+            </p>
+          </div>
           <ErrorText error={error} />
         </CardContent>
       </Card>
