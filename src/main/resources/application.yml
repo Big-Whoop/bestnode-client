@@ -26,6 +26,15 @@ bestnode:
     folder: ${user.home}/.bestnode/engines
     allowed-hosts: [github.com, objects.githubusercontent.com, release-assets.githubusercontent.com]
     timeout: 5m
+  # The client keeps itself current (F25, server ADR 0041): the signed manifest of the latest release, checked at
+  # start, every interval and when a server refuses this client's protocol. Its downloads go only to the catalogue's
+  # allowed hosts. Only a manifest signed with BestNode's update key, compiled into the client, counts.
+  update:
+    check: true
+    url: https://github.com/Big-Whoop/bestnode-client/releases/latest/download/update.json
+    installers: https://github.com/Big-Whoop/bestnode-client/releases/latest
+    interval: 24h
+    start-timeout: 2m
   process:
     # Inherited environment variables an engine process does not get. The client's own
     # configuration, the server token among it, stays in the client.

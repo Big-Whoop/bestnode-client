@@ -1,4 +1,4 @@
-import type { AutoJoin, AutoJoinPick, CatalogueView, FilesView, LoginItem, OptionsView, Settings, SetupView, Share } from '@/lib/types';
+import type { AutoJoin, AutoJoinPick, CatalogueView, FilesView, LoginItem, OptionsView, Settings, SetupView, Share, UpdateView } from '@/lib/types';
 
 /** An error the client answered, with its message. */
 export class ApiError extends Error {
@@ -109,6 +109,11 @@ export const api = {
   connectAtStart: (id: string, enabled: boolean) =>
     call<Settings>('PUT', `/api/servers/${enc(id)}/connect-at-start`, { enabled }),
   quit: () => call<void>('POST', '/api/quit', {}),
+  update: () => call<UpdateView>('GET', '/api/update'),
+  checkUpdate: () => call<void>('POST', '/api/update/check', {}),
+  installUpdate: () => call<void>('POST', '/api/update/install', {}),
+  previousVersion: () => call<void>('POST', '/api/update/previous', {}),
+  updateAutomatic: (enabled: boolean) => call<UpdateView>('PUT', '/api/update/automatic', { enabled }),
   files: (path: string | null, executables: boolean) =>
     call<FilesView>(
       'GET',

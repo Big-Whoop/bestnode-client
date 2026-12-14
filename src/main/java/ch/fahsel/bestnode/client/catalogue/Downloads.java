@@ -60,8 +60,17 @@ public class Downloads {
 	 * @param progress gets the bytes written so far, after each write
 	 */
 	public Mono<Path> download(CatalogueEngine.Build build, Path file, LongConsumer progress) {
+		return download(build.url(), build.sha256(), build.size(), file, progress);
+	}
+
+	/**
+	 * Downloads a file pinned by its SHA-256 and size into the file, replacing it, and emits the file once both match;
+	 * also the client's own updates (F25, server ADR 0041), whose manifest is signed.
+	 *
+	 * @param progress gets the bytes written so far, after each write
+	 */
+	public Mono<Path> download(URI url, String expectedSha256, long size, Path file, LongConsumer progress) {
 		return Mono.defer(() -> {
-			URI url = build.url();
 			if (!allowed(url)) {
 				return Mono.error(new CatalogueException(url + " is not on an allowed host ("
 						+ String.join(", ", properties.allowedHosts()) + ")"));
@@ -70,7 +79,7 @@ public class Downloads {
 			AtomicLong received = new AtomicLong();
 			AtomicLong written = new AtomicLong();
 			AtomicLong gathered = new AtomicLong();
-			long cap = build.size() + SLACK_BYTES;
+			long cap = size + SLACK_BYTES;
 			Flux<byte[]> chunks = http.get()
 				.uri(url)
 				.response((response, body) -> response.status().code() == 200 ? body.asByteArray()
@@ -78,7 +87,7 @@ public class Downloads {
 			Mono<Path> downloaded = chunks.doOnNext(chunk -> {
 				digest.update(chunk);
 				if (received.addAndGet(chunk.length) > cap) {
-					throw new CatalogueException(url + " sends more than the catalogue's " + build.size() + " bytes");
+					throw new CatalogueException(url + " sends more than the expected " + size + " bytes");
 				}
 			}).bufferUntil(chunk -> {
 				if (gathered.addAndGet(chunk.length) >= WRITE_BYTES) {
@@ -89,12 +98,12 @@ public class Downloads {
 			}).concatMap(batch -> machine.append(file, batch).doOnSuccess(done -> {
 				progress.accept(written.addAndGet(bytes(batch)));
 			})).then(Mono.fromCallable(() -> {
-				if (received.get() != build.size()) {
-					throw new CatalogueException(url + " sent " + received.get() + " bytes, the catalogue says "
-							+ build.size() + "; nothing was kept");
+				if (received.get() != size) {
+					throw new CatalogueException(url + " sent " + received.get() + " bytes instead of " + size
+							+ "; nothing was kept");
 				}
 				String sha256 = HexFormat.of().formatHex(digest.digest());
-				if (!sha256.equals(build.sha256())) {
+				if (!sha256.equals(expectedSha256)) {
 					throw new CatalogueException(url + " did not match its checksum; nothing was kept");
 				}
 				return file;
@@ -104,6 +113,35 @@ public class Downloads {
 				.timeout(properties.timeout(),
 						Mono.error(() -> new CatalogueException(url + " took longer than " + properties.timeout())))
 				.onErrorResume(error -> machine.deleteTree(file).onErrorComplete().then(Mono.error(error)));
+		});
+	}
+
+	/**
+	 * The body of a small file, such as the client's signed update manifest (F25): from an allowed host, at most
+	 * {@code maxBytes}.
+	 */
+	public Mono<byte[]> fetch(URI url, int maxBytes) {
+		return Mono.defer(() -> {
+			if (!allowed(url)) {
+				return Mono.error(new CatalogueException(url + " is not on an allowed host ("
+						+ String.join(", ", properties.allowedHosts()) + ")"));
+			}
+			AtomicLong received = new AtomicLong();
+			return http.get()
+				.uri(url)
+				.response((response, body) -> response.status().code() == 200 ? body.asByteArray()
+						: Flux.error(refused(url, response)))
+				.doOnNext(chunk -> {
+					if (received.addAndGet(chunk.length) > maxBytes) {
+						throw new CatalogueException(url + " sends more than " + maxBytes + " bytes");
+					}
+				})
+				.reduceWith(java.io.ByteArrayOutputStream::new, (out, chunk) -> {
+					out.writeBytes(chunk);
+					return out;
+				})
+				.map(java.io.ByteArrayOutputStream::toByteArray)
+				.timeout(CONNECT, Mono.error(() -> new CatalogueException(url + " took longer than " + CONNECT)));
 		});
 	}
 

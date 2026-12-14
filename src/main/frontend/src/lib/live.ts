@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { CatalogueView, ConnectionState, GameView, Load, LogLine, Settings } from '@/lib/types';
+import { api } from '@/lib/api';
+import type { CatalogueView, ConnectionState, GameView, Load, LogLine, Settings, UpdateView } from '@/lib/types';
 
 export interface Live {
   settings: Settings | null;
@@ -9,6 +10,8 @@ export interface Live {
   log: LogLine[];
   /** The catalogue as last sent, null until a job was asked for (F25). */
   catalogue: CatalogueView[] | null;
+  /** The self-update, null until read (F25). */
+  update: UpdateView | null;
   /** false while the event stream is down; true once it delivers. */
   online: boolean;
   /** true when the client answered 401: this browser has not been let in. */
@@ -26,6 +29,7 @@ export function useLive(): [Live, (settings: Settings) => void] {
     load: null,
     log: [],
     catalogue: null,
+    update: null,
     online: false,
     locked: false,
   });
@@ -42,6 +46,11 @@ export function useLive(): [Live, (settings: Settings) => void] {
     on<Load>('load', (current, load) => ({ ...current, load }));
     on<LogLine[]>('log', (current, log) => ({ ...current, log }));
     on<CatalogueView[]>('catalogue', (current, catalogue) => ({ ...current, catalogue }));
+    on<UpdateView>('update', (current, update) => ({ ...current, update }));
+    api
+      .update()
+      .then((update) => setLive((current) => (current.update === null ? { ...current, update } : current)))
+      .catch(() => undefined);
     on<LogLine>('logline', (current, line) => ({ ...current, log: [...current.log, line].slice(-MAX_LOG) }));
     source.onerror = () => {
       setLive((current) => ({ ...current, online: false }));

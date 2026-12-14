@@ -85,6 +85,44 @@ export interface LoginItem {
   location: string | null;
 }
 
+/** Where the client's self-update stands (F25, server ADR 0041). */
+export type UpdateState =
+  | 'current'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'installing'
+  | 'needs-installer'
+  | 'next-start'
+  | 'undone'
+  | 'failed';
+
+export interface UpdateView {
+  version: string;
+  /** Whether this client can install updates: started by the installation's launcher. */
+  installable: boolean;
+  /** Why it does not check, null when it does. */
+  checking: string | null;
+  lastCheck: string | null;
+  /** The newest version, when newer than this one. */
+  latest: string | null;
+  notes: string | null;
+  state: UpdateState;
+  failure: string | null;
+  /** The running games an install waits for. */
+  runningGames: number;
+  automatic: boolean;
+  /** The version "Use previous version" returns to; "bundled" for the installation's own. */
+  previous: string | null;
+  undone: { version: string; reason: string } | null;
+  /** When this version started after an update. */
+  updatedAt: string | null;
+  installers: string | null;
+  bytes: number;
+  total: number;
+}
+
 /** What the setup wizard starts from (F25). */
 export interface SetupView {
   hostName: string;

@@ -6,6 +6,7 @@ import { clock, describe, heldText, reconnecting, timeControl } from '@/lib/conn
 import { footprintText, gameEngineText, memoryText } from '@/lib/footprint';
 import type { Live } from '@/lib/live';
 import type { Settings } from '@/lib/types';
+import { updatedText } from '@/lib/update';
 import { cn } from '@/lib/utils';
 
 export function StatusPage({ live, settings }: { live: Live; settings: Settings }) {
@@ -25,6 +26,7 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
           ) : (
             <>
               <p className="font-medium">{describe(connection)}</p>
+              {updatedText(live.update) && <p className="text-muted-foreground">{updatedText(live.update)}</p>}
               {connection.software && (
                 <p className="text-muted-foreground">
                   {connection.software}, protocol {connection.protocol}

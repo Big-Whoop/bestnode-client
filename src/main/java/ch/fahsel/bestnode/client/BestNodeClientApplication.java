@@ -13,6 +13,9 @@ public class BestNodeClientApplication {
 		SpringApplication application = new SpringApplication(BestNodeClientApplication.class);
 		// so that the web UI can open the default browser (F10); without a desktop it only logs its address
 		application.setHeadless(false);
+		// under the installation's launcher the launcher's one shutdown hook closes the running version, so that no
+		// hook keeps a closed version's class loader (F25, ADR 1005)
+		application.setRegisterShutdownHook(System.getProperty("bestnode.launcher.version") == null);
 		application.run(args);
 	}
 }

@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.ui;
 
 import ch.fahsel.bestnode.client.catalogue.Installs;
+import ch.fahsel.bestnode.client.update.Updates;
 import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.CatalogueEntry;
 import ch.fahsel.bestnode.client.engine.EngineException;
@@ -103,9 +104,12 @@ class UiApi {
 
 	private final Quit quit;
 
+	private final Updates updates;
+
 	UiApi(Settings settings, EngineOptions options, LocalMachine machine, LogTail log, UiProperties properties,
 			Connections connections, Games games, Measurements measurements, Installs installs, SetupProperties setup,
-			Quit quit) {
+			Quit quit, Updates updates) {
+		this.updates = updates;
 		this.installs = installs;
 		this.setup = setup;
 		this.quit = quit;
@@ -147,6 +151,16 @@ class UiApi {
 			.PUT("/api/login-item", this::saveLoginItem)
 			.PUT("/api/servers/{id}/connect-at-start", this::saveConnectAtStart)
 			.POST("/api/quit", request -> Mono.fromRunnable(quit::ask).then(ServerResponse.accepted().build()))
+			.GET("/api/update", request -> ok(updates.view()))
+			.POST("/api/update/check", request -> Mono.fromRunnable(updates::checkNow)
+				.then(ServerResponse.accepted().build()))
+			.POST("/api/update/install", request -> Mono.fromRunnable(updates::install)
+				.then(ServerResponse.accepted().build()))
+			.POST("/api/update/previous", request -> Mono.fromRunnable(updates::stepBack)
+				.then(ServerResponse.accepted().build()))
+			.PUT("/api/update/automatic", request -> request.bodyToMono(EnabledBody.class)
+				.flatMap(body -> updates.automatic(body.enabled()))
+				.flatMap(UiApi::ok))
 			.GET("/api/engines/{name}/options", this::knownOptions)
 			.POST("/api/engines/{name}/options/read", this::readOptions)
 			.PUT("/api/engines/{name}/options", this::saveOptions)
@@ -548,6 +562,7 @@ class UiApi {
 				Flux.interval(Duration.ZERO, LOAD_INTERVAL).map(tick -> games.load()).distinctUntilChanged()
 					.map(load -> event("load", load)),
 				log.added().map(line -> event("logline", line)),
+				updates.changes().sample(CATALOGUE_INTERVAL).map(update -> event("update", update)),
 				installs.changes()
 					.sample(CATALOGUE_INTERVAL)
 					.concatMap(tick -> installs.view())

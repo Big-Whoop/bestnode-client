@@ -110,6 +110,20 @@ taken from the Java system properties `https.proxyHost` and `https.proxyPort`.
   WantedBy=default.target
   ```
 
+## Updates
+
+The installed client keeps itself current (F25, server ADR 0041).
+
+- **When it checks.** It fetches the signed `update.json` of the latest release (`bestnode.update.url`) at start, every 24 hours, and when a server refuses its protocol as too old.
+- **What it accepts.** It only counts a manifest whose Ed25519 signature verifies with BestNode's update key, which is compiled into the client.
+- **How it installs.** It downloads the newer jar to `~/.bestnode/app/<version>/` and checks it against the manifest's SHA-256. It then installs it once no game runs: it disconnects after the running games, and the installation's launcher starts the new version in the same JVM (client ADR 1005).
+- **The safety net.** A new version that does not start, or does not sign in again within 2 minutes, is undone, and the previous one runs again.
+- **Settings.** **Install updates automatically** on the General tab is on by default; with it off, the header offers **Update now**. `bestnode.update.check: false` switches checking off.
+- **A new Java runtime.** A release that needs a newer runtime is not installed by itself; the client links the new installer. An AppImage replaces its own file instead, and the new version runs from the next start.
+- **The plain jar.** It runs without the launcher, so it only shows new versions.
+
+The release workflow signs `update.json` with the private half of the key (the secret `BESTNODE_UPDATE_KEY`) over its canonical form: `json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` without `signature`.
+
 ## Configuration
 
 `src/main/resources/application.yml` holds the technical settings (UCI timeouts, the process environment,

@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "ch.fahsel.bestnode"
-version = "0.1.0-SNAPSHOT"
+version = providers.gradleProperty("bestnode.version").getOrElse("0.1.0-SNAPSHOT")
 description = "Runs a UCI chess engine on the user's machine and connects it to a BestNode server"
 
 java {
@@ -49,6 +49,10 @@ repositories {
     }
 }
 
+// The installed client's launcher (F25, client ADR 1005): a small program of its own, plain Java, outside the
+// client application and its rules; it starts the newest verified client jar in this JVM.
+val launcher: SourceSet = sourceSets.create("launcher")
+
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
     implementation("org.springframework.boot:spring-boot-starter-webflux")
@@ -60,11 +64,37 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("io.projectreactor:reactor-test")
     testImplementation(libs.archunit.junit5)
+    testImplementation(launcher.output)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 tasks.test {
     useJUnitPlatform()
+}
+
+// The release version comes from the tag (-Pbestnode.version=0.9.0); the launcher reads it from the jar's manifest,
+// the client from its build info, to compare it with the signed update manifest (F25).
+springBoot {
+    buildInfo()
+}
+
+tasks.bootJar {
+    manifest {
+        attributes("Implementation-Version" to project.version)
+    }
+}
+
+val launcherJar = tasks.register<Jar>("launcherJar") {
+    description = "Packs the installed client's launcher (F25)."
+    archiveFileName = "bestnode-launcher.jar"
+    from(launcher.output)
+    manifest {
+        attributes("Main-Class" to "ch.fahsel.bestnode.launcher.Launcher", "Implementation-Version" to project.version)
+    }
+}
+
+tasks.assemble {
+    dependsOn(launcherJar)
 }
 
 // The web UI (F10, ADR 1003): built with the Node version below, tested with Vitest in `check`, and served
