@@ -46,13 +46,20 @@ class CatalogueTests {
 
 	@Test
 	void everyBuildIsPinnedOnTheProjectsOwnReleasePage() {
+		try (LocalMachine machine = new LocalMachine()) {
+			Downloads downloads = new Downloads(machine, PROPERTIES);
+			everyBuildIsPinnedOnTheProjectsOwnReleasePage(downloads);
+		}
+	}
+
+	private void everyBuildIsPinnedOnTheProjectsOwnReleasePage(Downloads downloads) {
 		for (CatalogueEngine engine : engines) {
 			assertThat(engine.licence()).as(engine.id()).isIn("GPL-3.0-only", "AGPL-3.0-only", "MIT");
 			assertThat(engine.options()).as(engine.id()).containsKeys("Threads", "Hash");
 			String release = engine.source().getPath().replaceFirst("/tree/.*", "/releases/download/");
 			for (CatalogueEngine.Build build : engine.builds()) {
 				assertThat(build.url().getScheme()).isEqualTo("https");
-				assertThat(new Downloads(new LocalMachine(), PROPERTIES).allowed(build.url())).as(build.url().toString()).isTrue();
+				assertThat(downloads.allowed(build.url())).as(build.url().toString()).isTrue();
 				assertThat(build.url().getPath()).as(engine.id()).startsWith(release).doesNotContain("latest");
 				assertThat(build.sha256()).hasSize(64);
 				assertThat(build.size()).isGreaterThan(1_000_000);

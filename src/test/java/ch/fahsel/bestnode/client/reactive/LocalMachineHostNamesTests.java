@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 class LocalMachineHostNamesTests {
 
 	@Test
-	void resolvesAsTheSystemDoesOffTheEventLoop() {
+	void resolvesAsTheSystemDoes() {
 		DefaultEventLoop loop = new DefaultEventLoop();
 		try (LocalMachine machine = new LocalMachine()) {
 			AddressResolver<InetSocketAddress> resolver = machine.hostNames().getResolver(loop);

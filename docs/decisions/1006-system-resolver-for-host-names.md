@@ -23,8 +23,10 @@ use, but it blocks the calling thread, and the working rules let nothing wait on
 - `LocalMachine` (ADR 1002) answers each lookup with `InetAddress` on its scheduler of virtual threads and
   completes Netty's promise from there; the event loop never waits.
 - Netty's resolver API needs two small classes, a resolver group and a name resolver. They are nested in
-  `LocalMachine` and carry `@SchedulerWrapper` too, because they hand Netty's `EventExecutor` to the resolver
-  base class. They do nothing but call back into `LocalMachine`.
+  `LocalMachine` and carry `@SchedulerWrapper` too, because they depend on Netty's `EventExecutor`, an
+  `Executor`. They do nothing but call back into `LocalMachine`.
+- `Downloads` goes through a proxy when the JVM's proxy properties (`http.proxyHost`, `https.proxyHost`,
+  `socksProxyHost`) name one. Then the proxy resolves the names, as before, and the client resolves none.
 
 ## Consequences
 

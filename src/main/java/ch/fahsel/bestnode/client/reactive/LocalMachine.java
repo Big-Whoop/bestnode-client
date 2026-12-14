@@ -1,5 +1,10 @@
 package ch.fahsel.bestnode.client.reactive;
 
+import io.netty.resolver.AddressResolver;
+import io.netty.resolver.AddressResolverGroup;
+import io.netty.resolver.InetNameResolver;
+import io.netty.util.concurrent.EventExecutor;
+import io.netty.util.concurrent.Promise;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
@@ -38,11 +43,6 @@ import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
-import io.netty.resolver.AddressResolver;
-import io.netty.resolver.AddressResolverGroup;
-import io.netty.resolver.InetNameResolver;
-import io.netty.util.concurrent.EventExecutor;
-import io.netty.util.concurrent.Promise;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
@@ -622,7 +622,8 @@ public final class LocalMachine implements AutoCloseable {
 			try {
 				promise.trySuccess(InetAddress.getByName(host));
 			}
-			catch (UnknownHostException ex) {
+			// Anything else would leave the promise open, and the connect timeout starts only after the lookup.
+			catch (UnknownHostException | RuntimeException ex) {
 				promise.tryFailure(ex);
 			}
 		});
@@ -633,7 +634,7 @@ public final class LocalMachine implements AutoCloseable {
 			try {
 				promise.trySuccess(Arrays.asList(InetAddress.getAllByName(host)));
 			}
-			catch (UnknownHostException ex) {
+			catch (UnknownHostException | RuntimeException ex) {
 				promise.tryFailure(ex);
 			}
 		});
