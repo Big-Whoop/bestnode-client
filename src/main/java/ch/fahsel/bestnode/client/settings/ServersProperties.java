@@ -92,7 +92,7 @@ public record ServersProperties(@DefaultValue List<Server> servers) {
 
 		/** The URL with the server's client endpoint when it names only the site. */
 		static URI withEndpoint(URI url) {
-			if (url == null || url.isOpaque() || url.getRawPath() != null && !url.getRawPath().isEmpty()
+			if (url == null || url.isOpaque() || url.getRawAuthority() == null || url.getRawPath() != null && !url.getRawPath().isEmpty()
 					&& !"/".equals(url.getRawPath())) {
 				return url;
 			}

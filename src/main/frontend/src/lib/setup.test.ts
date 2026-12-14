@@ -53,6 +53,8 @@ describe('the server step', () => {
     expect(serverEndpoint('ws://ryzen:8080/ws/client')).toBe('ws://ryzen:8080/ws/client');
     expect(serverEndpoint('wss://x.org/bestnode/ws/client')).toBe('wss://x.org/bestnode/ws/client');
     expect(() => serverEndpoint('ftp://x.org')).toThrow('https://');
+    expect(() => serverEndpoint('wss:/x.org')).toThrow('address');
+    expect(serverEndpoint('ryzen:8080')).toBe('wss://ryzen:8080/ws/client');
   });
 });
 

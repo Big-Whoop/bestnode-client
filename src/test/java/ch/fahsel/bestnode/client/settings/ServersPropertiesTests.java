@@ -25,4 +25,9 @@ class ServersPropertiesTests {
 		assertThat(url("wss://play.bestnode.org/ws/client")).hasToString("wss://play.bestnode.org/ws/client");
 		assertThat(url("wss://x.org/bestnode/ws/client")).hasToString("wss://x.org/bestnode/ws/client");
 	}
+
+	@Test
+	void aUrlWithoutHostIsLeftForTheCheck() {
+		assertThat(url("wss:///")).hasToString("wss:///");
+	}
 }

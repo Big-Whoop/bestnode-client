@@ -34,6 +34,9 @@ export function serverAddress(site: string): ServerAddress {
  */
 export function serverEndpoint(text: string): string {
   const trimmed = text.trim();
+  if (/^[a-z][a-z0-9+.-]*:(?!\/\/)/i.test(trimmed) && !/^[^/]+:\d+(\/|$)/.test(trimmed)) {
+    throw new Error('Enter the address of the server, e.g. https://bestnode.example.org');
+  }
   const path = /^wss?:\/\/[^/]+(\/.*)?$/i.exec(trimmed)?.[1];
   return path !== undefined && path !== '/' ? trimmed : serverAddress(trimmed).url;
 }

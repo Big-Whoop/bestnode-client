@@ -219,7 +219,7 @@ function ServerDialog({
         <Field label="Id" hint={connected ? 'Connected: disconnect to rename it.' : 'Your name for this server.'}>
           <Input value={id} disabled={connected} onChange={(event) => setId(event.target.value)} placeholder="homelab" />
         </Field>
-        <Field label="URL" hint="The server's address, e.g. https://play.bestnode.org; /ws/client is added when it is missing.">
+        <Field label="URL" hint="The server's address, e.g. https://play.bestnode.org; /ws/client is added when it is missing. Behind a path prefix: wss://host/prefix/ws/client.">
           <Input value={url} onChange={(event) => setUrl(event.target.value)} className="font-mono" />
         </Field>
         <Field label="Client name" hint="This client's name on the server: the proposal when you approve it, and enough on a server in yolo mode.">
