@@ -598,7 +598,7 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
           <ErrorText error={error} />
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={busy || errorList.length > 0} onClick={save}>
-              Save and measure engines
+              Save and measure changed engines
             </Button>
             <Button variant="outline" disabled={busy || !dirty} onClick={discard}>
               Discard changes
