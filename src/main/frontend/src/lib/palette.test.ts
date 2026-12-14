@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-// Every colour the UI uses is a named colour of the palette at the top of index.css (see its comment). A colour
-// outside the palette needs a reason in its pull request and an entry there, not a literal somewhere else.
+// Every colour the UI uses is a named colour of the palette at the top of index.css (see its comment), never a
+// literal somewhere else; the palette itself changes only as the comment on APPROVED below says.
 const sources = import.meta.glob<string>(['/src/**/*.{ts,tsx,css}', '!/src/**/*.test.ts'], {
   query: '?raw',
   import: 'default',
