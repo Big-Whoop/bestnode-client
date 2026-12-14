@@ -40,6 +40,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.GroupedFlux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
@@ -180,7 +181,7 @@ public class Games {
 					machine.release(end.gameId(), end.color());
 				}
 			})
-				.groupBy(message -> new Seat(message.gameId(), message.color()))
+				.transform(Games::bySeat)
 				.flatMap(seat -> seat.switchOnFirst((first, messages) -> {
 					if (first.get() instanceof Assign assign) {
 						if (assign.gameId() == null || assign.color() == null) {
@@ -218,6 +219,16 @@ public class Games {
 					return Flux.<SeatMessage>empty();
 				}), Integer.MAX_VALUE);
 		});
+	}
+
+	/**
+	 * The server's messages, one group per seat. Without a bound on what is requested: each seat ends by cancelling
+	 * its group, and with several seats at once Reactor's {@code groupBy} loses part of its prefetch with each such
+	 * cancel; with the default prefetch of 256 it stopped requesting after a few hundred games, and the client then
+	 * read no message of the server any more, silently (2026-12-14). The messages are buffered before anyway.
+	 */
+	static <M extends SeatMessage> Flux<GroupedFlux<Seat, M>> bySeat(Flux<M> messages) {
+		return messages.groupBy(message -> new Seat(message.gameId(), message.color()), Integer.MAX_VALUE);
 	}
 
 	private Flux<SeatMessage> seat(String engineName, Assign assign, Flux<SeatMessage> messages, Flux<?> signIns) {
@@ -556,7 +567,7 @@ public class Games {
 		return clean.length() > 20 ? clean.substring(0, 20) + "..." : clean;
 	}
 
-	private record Seat(UUID gameId, Color color) {
+	record Seat(UUID gameId, Color color) {
 	}
 
 	/** The last position the engine answered, as the server's moves, and its {@code bestmove}. */
