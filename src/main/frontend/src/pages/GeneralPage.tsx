@@ -116,7 +116,7 @@ function UpdatesCard({ update, maintenance }: { update: UpdateView; maintenance:
             <span className="text-muted-foreground"> Last checked {new Date(update.lastCheck).toLocaleString()}.</span>
           )}
         </p>
-        {maintenance && needsNewer(maintenance, update.version) && (
+        {maintenance && needsNewer(maintenance, update.version) && new Date(maintenance.reconnectAt).getTime() > Date.now() && (
           <p className="text-warning" data-maintenance-needs>
             Server {maintenance.server} needs {maintenance.client} from {new Date(maintenance.at).toLocaleString()}.
           </p>

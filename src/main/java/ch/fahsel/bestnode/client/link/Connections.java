@@ -278,8 +278,7 @@ public class Connections implements SmartLifecycle {
 		}
 		tries.patient();
 		String id = server.id();
-		MaintenanceNotice waiting = notice.get().orElseThrow();
-		LOG.info("{} updates; connecting from {} on", id, waiting.reconnectAt());
+		LOG.info("{} updates; connecting from {} on", id, clock.instant().plus(hold));
 		update(id, current -> new ConnectionState(id, ConnectionState.Phase.RECONNECTING, clock.instant(), null, null,
 				null, "the server updates", 1, clock.instant().plus(hold)));
 		return Mono.delay(hold).flatMap(tick -> reconnecting(id, true) ? Mono.just(server) : Mono.empty());
@@ -298,6 +297,35 @@ public class Connections implements SmartLifecycle {
 	/** A server's {@code maintenance}: kept, stored and shown; a cancelled update forgets it. */
 	private synchronized void notice(String id, Maintenance message) {
 		Optional<MaintenanceNotice> changed = MaintenanceNotice.of(id, message);
+		if (changed.isEmpty() && notice.get().filter(known -> !known.server().equals(id)).isPresent()) {
+			return; // another server's cancel does not touch what this one was told
+		}
+		keep(changed);
+	}
+
+	/**
+	 * Forgets what this server told before, once it signed the client in again: a 0.15 server tells a scheduled
+	 * update again after the sign-in, and says nothing when there is none (cancelled while the client was away, or
+	 * done).
+	 */
+	private synchronized void signedIn(String id, String protocol) {
+		if (notice.get().filter(known -> known.server().equals(id)).isPresent() && knowsMaintenance(protocol)) {
+			keep(Optional.empty());
+		}
+	}
+
+	private static boolean knowsMaintenance(String protocol) {
+		String[] parts = protocol == null ? new String[0] : protocol.split("\\.");
+		try {
+			return parts.length == 2 && (Integer.parseInt(parts[0]) > 0
+					|| Integer.parseInt(parts[1]) >= Maintenance.SINCE_MINOR);
+		}
+		catch (NumberFormatException ex) {
+			return false;
+		}
+	}
+
+	private void keep(Optional<MaintenanceNotice> changed) {
 		notice.set(changed);
 		notices.tryEmitNext(new MaintenanceNotice.View(changed.orElse(null)));
 		saves.tryEmitNext(changed);
@@ -379,13 +407,19 @@ public class Connections implements SmartLifecycle {
 			switch (event) {
 				case ServerLink.Event.SignedIn signedIn -> {
 					tries.signedIn();
+					if (!tries.told()) {
+						signedIn(server.id(), signedIn.protocol());
+					}
 					update(server.id(), current -> new ConnectionState(server.id(),
 							current.phase() == ConnectionState.Phase.DISCONNECTING ? current.phase()
 									: ConnectionState.Phase.CONNECTED,
 							clock.instant(), signedIn.software(), signedIn.protocol(), null, null)
 						.withAccount(signedIn.account()));
 				}
-				case ServerLink.Event.Notice told -> notice(server.id(), told.message());
+				case ServerLink.Event.Notice told -> {
+					tries.tell();
+					notice(server.id(), told.message());
+				}
 				case ServerLink.Event.Closed closed -> {
 					tries.closed(closed.status());
 					if (REFUSALS.contains(closed.status().getCode())) {
@@ -530,12 +564,24 @@ public class Connections implements SmartLifecycle {
 
 		private boolean patient;
 
+		private boolean told;
+
 		private int attempt;
 
 		private CloseStatus status;
 
 		synchronized void begin() {
 			status = null;
+			told = false;
+		}
+
+		/** This connection was told of a scheduled update (F27), also before its sign-in. */
+		synchronized void tell() {
+			told = true;
+		}
+
+		synchronized boolean told() {
+			return told;
 		}
 
 		synchronized void signedIn() {

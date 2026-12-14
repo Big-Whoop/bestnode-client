@@ -60,7 +60,7 @@ class ConnectionsMaintenanceApplicationTests {
 	}
 
 	@Test
-	void waitsForTheServersUpdateBeforeConnectingAgainAndForgetsACancelledOne() throws Exception {
+	void waitsForTheServersUpdateBeforeConnectingAgainAndForgetsItOnceTheServerIsBackOrCancelsIt() throws Exception {
 		connections.connect("play");
 		signIn();
 		Instant at = Instant.now().minusSeconds(1);
@@ -83,6 +83,8 @@ class ConnectionsMaintenanceApplicationTests {
 		signIn();
 		assertThat(Instant.now()).isAfterOrEqualTo(reconnectAt);
 		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.CONNECTED);
+		// the server back after its update says nothing: the update is over, and so is the notice
+		await().atMost(WAIT).until(() -> connections.notice().isEmpty() && !Files.exists(stored));
 
 		// a connect by hand inside the window waits too
 		Instant again = Instant.now().plus(HOLD);

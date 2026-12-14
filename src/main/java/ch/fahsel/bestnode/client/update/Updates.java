@@ -213,12 +213,18 @@ public class Updates implements SmartLifecycle {
 		Flux<Void> checking = view.get().checking() != null ? Flux.empty()
 				: Flux.merge(Flux.interval(Duration.ZERO, properties.interval()).map(tick -> false),
 						connections.states()
+							.doOnNext(state -> {
+								if (state.phase() == ConnectionState.Phase.CONNECTED) {
+									// the server accepts this version: nothing is needed any more (F27)
+									needed.set(Optional.empty());
+								}
+							})
 							.filter(Updates::refusedProtocol)
 							.doOnNext(state -> needed.set(Optional.of(ANY)))
 							.map(state -> true),
 						connections.notices().filter(this::needsNewer).map(notice -> true),
 						Flux.interval(NEEDED_EVERY, NEEDED_EVERY)
-							.filter(tick -> needed.get().isPresent() && view.get().state() != State.READY)
+							.filter(tick -> needed.get().isPresent() && !neededNow(view.get().latest()))
 							.map(tick -> true),
 						checks.asFlux())
 					.onBackpressureLatest()
@@ -363,7 +369,8 @@ public class Updates implements SmartLifecycle {
 						LOG.warn("Connecting again after the switch failed: {}", error.getMessage());
 						return Mono.empty();
 					})
-					: again.timeout(properties.startTimeout())
+					: again.timeout(startTimeout())
+						.onErrorResume(java.util.concurrent.TimeoutException.class, timeout -> notBack(timeout))
 						.then(machine.mark(at.resolve("started"), clock.instant().toString()))
 						.then(Mono.defer(() -> {
 							LOG.info("BestNode client {} started after the update", version);
@@ -393,23 +400,37 @@ public class Updates implements SmartLifecycle {
 		return measured.then(connect)
 			.then(connections.states()
 				.filter(state -> id.equals(state.server()))
-				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED || !state.active()
-						|| waitsForUpdate(id))
+				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED || !state.active())
 				.next()
-				.flatMap(state -> state.phase() == ConnectionState.Phase.CONNECTED || waitsForUpdate(id)
-						? Mono.<Void>empty()
+				.flatMap(state -> state.phase() == ConnectionState.Phase.CONNECTED ? Mono.<Void>empty()
 						: Mono.error(new UpdateException("it could not connect to " + id + " again: " + state.reason()))));
 	}
 
 	/**
-	 * Whether the client waits for this server's update (F27) to connect: the new version runs and does as told, so
-	 * its start counts as confirmed; the server is not there to sign in to before {@code reconnectAt}.
+	 * How long a new version has to sign in again: the start timeout, after the wait for a server's update (F27) when
+	 * the server told one, since the server is not there to sign in to before {@code reconnectAt}.
 	 */
-	private boolean waitsForUpdate(String id) {
+	private Duration startTimeout() {
 		Instant now = clock.instant();
 		return connections.notice()
-			.filter(notice -> notice.server().equals(id) && now.isBefore(notice.reconnectAt()))
-			.isPresent() && connections.state().phase() == ConnectionState.Phase.RECONNECTING;
+			.map(notice -> notice.reconnectAt())
+			.filter(now::isBefore)
+			.map(reconnectAt -> Duration.between(now, reconnectAt).plus(properties.startTimeout()))
+			.orElse(properties.startTimeout());
+	}
+
+	/**
+	 * The start timeout passed while the client still tries to reach the server: the server is not back (an update
+	 * that takes longer, a server down), which is no fault of this version, so its start counts; a refusal or an
+	 * incompatible server ends the connection instead and undoes it.
+	 */
+	private Mono<Void> notBack(java.util.concurrent.TimeoutException timeout) {
+		if (connections.state().phase() == ConnectionState.Phase.RECONNECTING) {
+			LOG.info("The server is not back yet; the start of BestNode client {} counts, it keeps reconnecting",
+					version);
+			return Mono.empty();
+		}
+		return Mono.error(timeout);
 	}
 
 	private Mono<Void> undo(Path at, String server, Throwable error) {
