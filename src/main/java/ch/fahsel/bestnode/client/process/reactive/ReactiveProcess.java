@@ -8,6 +8,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -42,6 +43,12 @@ public final class ReactiveProcess implements RunningProcess {
 	private static final Logger LOG = LoggerFactory.getLogger(ReactiveProcess.class);
 
 	private static final int TAIL_LINES = 50;
+
+	/** The out-of-memory score of the processes the client starts: Linux's highest, they go first (F31). */
+	private static final String OOM_SCORE_FIRST = "1000";
+
+	/** The exit code of a process ended by SIGKILL on Linux and macOS (128 + 9). */
+	private static final int KILLED = 137;
 
 	/** How often the descendants of a process are looked for and ended before the process itself, see {@link #endTree}. */
 	private static final int END_ROUNDS = 5;
@@ -141,12 +148,32 @@ public final class ReactiveProcess implements RunningProcess {
 		LOG.info("Starting {}", request);
 		try {
 			Process started = builder.start();
+			firstToGoWhenMemoryRunsOut(started);
 			pid.tryEmitValue(started.pid());
 			return started;
 		}
 		catch (IOException ex) {
 			outcome.tryEmitError(ex);
 			throw ex;
+		}
+	}
+
+	/**
+	 * Tells Linux to end this process before the client when memory runs out (F31, ADR 1009): in a container the
+	 * engines and the client share one memory limit, and an engine with too large a hash table must not take the
+	 * client, and with it every other game, along. Raising the score needs no privilege; where the file is not
+	 * there (no Linux) or cannot be written, nothing changes.
+	 */
+	private void firstToGoWhenMemoryRunsOut(Process started) {
+		Path score = Path.of("/proc", Long.toString(started.pid()), "oom_score_adj");
+		if (!Files.isWritable(score)) {
+			return;
+		}
+		try {
+			Files.writeString(score, OOM_SCORE_FIRST);
+		}
+		catch (IOException | RuntimeException ex) {
+			LOG.debug("The out-of-memory score of {} could not be raised", request, ex);
 		}
 	}
 
@@ -213,6 +240,11 @@ public final class ReactiveProcess implements RunningProcess {
 		int exitCode = process.exitValue();
 		ProcessResult result = new ProcessResult(exitCode, tail());
 		LOG.info("{} exited with {}", request, exitCode);
+		if (exitCode == KILLED && Files.exists(Path.of("/proc/self/oom_score_adj"))) {
+			// nobody here ended it: an end by the client goes through end(), which tells the outcome first
+			LOG.warn("{} was killed from outside (SIGKILL), most likely by the system because memory ran out: lower the "
+					+ "engine's Hash, the client's memory limit, or give the container more memory", request);
+		}
 		outcome.tryEmitValue(result);
 		return Mono.empty();
 	}

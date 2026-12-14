@@ -43,6 +43,8 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	private final HardwareSource hardware;
 
+	private final boolean container;
+
 	private final AtomicReference<ClientSettings> current;
 
 	private final Sinks.Many<ClientSettings> changes = Sinks.many().replay().latest();
@@ -64,7 +66,8 @@ public class Settings implements EngineCatalog, MachineLimits {
 		warnAboutLegacy(environment, engines.engines().size());
 		ClientSettings initial = new ClientSettings(engines.engines(), limits, servers.servers(), start.connectAtStart(),
 				tray.enabled());
-		checkLimits(initial, hardware.hardware());
+		this.container = start.container();
+		checkLimits(initial, hardware.hardware(), container);
 		this.current = new AtomicReference<>(initial);
 		changes.tryEmitNext(initial);
 	}
@@ -120,6 +123,11 @@ public class Settings implements EngineCatalog, MachineLimits {
 			.doOnNext(stamp -> binaries.put(engine.name(), stamp));
 	}
 
+	/** Whether the client runs in a container (F31). */
+	public boolean container() {
+		return container;
+	}
+
 	/** The machine's cores, threads and memory (F20). */
 	public Hardware hardware() {
 		return hardware.hardware();
@@ -132,20 +140,28 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	/**
 	 * Refuses limits beyond the machine (F22): more threads than its logical CPUs, more memory than it has (where
-	 * that is known).
+	 * that is known). In a container the machine is what the container may use (F31).
 	 *
 	 * @throws IllegalArgumentException naming the property
 	 */
-	static void checkLimits(ClientSettings settings, Hardware machine) {
+	static void checkLimits(ClientSettings settings, Hardware machine, boolean container) {
 		LimitsProperties limits = settings.limits();
-		if (limits.threads() != null && limits.threads() > machine.logicalCpus()) {
+		String memory = String.format(Locale.ROOT, "%.1f", machine.memoryMb() / 1024.0);
+		boolean threads = limits.threads() != null && limits.threads() > machine.logicalCpus();
+		boolean memoryGb = limits.memoryGb() != null && machine.memoryMb() > 0
+				&& Math.round(limits.memoryGb() * 1024) > machine.memoryMb();
+		if (container && (threads || memoryGb)) {
+			throw new IllegalArgumentException("The container allows " + machine.logicalCpus() + " CPUs"
+					+ (machine.memoryMb() > 0 ? " and " + memory + " GB" : "") + "; bestnode.limits."
+					+ (threads ? "threads: " + limits.threads() : "memory-gb: " + limits.memoryGb()));
+		}
+		if (threads) {
 			throw new IllegalArgumentException("bestnode.limits.threads must be at most this machine's "
 					+ machine.logicalCpus() + " threads: " + limits.threads());
 		}
-		if (limits.memoryGb() != null && machine.memoryMb() > 0
-				&& Math.round(limits.memoryGb() * 1024) > machine.memoryMb()) {
-			throw new IllegalArgumentException("bestnode.limits.memory-gb must be at most this machine's "
-					+ String.format(Locale.ROOT, "%.1f", machine.memoryMb() / 1024.0) + " GB: " + limits.memoryGb());
+		if (memoryGb) {
+			throw new IllegalArgumentException("bestnode.limits.memory-gb must be at most this machine's " + memory
+					+ " GB: " + limits.memoryGb());
 		}
 	}
 
@@ -189,7 +205,7 @@ public class Settings implements EngineCatalog, MachineLimits {
 			synchronized (this) {
 				before = current.get();
 				changed = change.apply(before);
-				checkLimits(changed, hardware.hardware());
+				checkLimits(changed, hardware.hardware(), container);
 				current.set(changed);
 				changes.tryEmitNext(changed);
 			}

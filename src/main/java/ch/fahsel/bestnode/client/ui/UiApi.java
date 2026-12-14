@@ -65,6 +65,10 @@ import reactor.core.publisher.Mono;
 @Component
 class UiApi {
 
+	/** The login item of a client in a container (F31): there is none. */
+	private static final LocalMachine.LoginItem IN_A_CONTAINER = new LocalMachine.LoginItem(false, false,
+			"the container's restart policy starts the client", null);
+
 	private static final Logger LOG = LoggerFactory.getLogger(UiApi.class);
 
 	private static final RequestPredicate READ = RequestPredicates.method(HttpMethod.GET)
@@ -278,9 +282,18 @@ class UiApi {
 			.flatMap(changed -> ok(view(changed)));
 	}
 
+	/** Whether the client starts at login; never in a container, whose restart policy starts it (F31). */
+	private Mono<LocalMachine.LoginItem> loginItem() {
+		return settings.container() ? Mono.just(IN_A_CONTAINER) : machine.loginItem();
+	}
+
+	private Mono<LocalMachine.LoginItem> loginItem(boolean on) {
+		return settings.container() ? Mono.just(IN_A_CONTAINER) : machine.loginItem(on);
+	}
+
 	/** What the setup wizard starts from (F25). */
 	private Mono<ServerResponse> setupView(ServerRequest request) {
-		return Mono.zip(machine.hostName(), machine.loginItem()).flatMap(found -> {
+		return Mono.zip(machine.hostName(), loginItem()).flatMap(found -> {
 			ClientSettings current = settings.current();
 			return ok(new SetupView(found.getT1(),
 					setup.defaultServer() == null ? null : setup.defaultServer().toString(),
@@ -316,13 +329,13 @@ class UiApi {
 			}
 			return changed.withConnectAtStart(body.connectAtStart());
 		}).flatMap(changed -> body.startAtLogin() == null ? Mono.just(changed)
-				: machine.loginItem(body.startAtLogin()).thenReturn(changed)))
+				: loginItem(body.startAtLogin()).thenReturn(changed)))
 			.flatMap(changed -> ok(view(changed)));
 	}
 
 	/** Starts the client at login, or no longer (F25). */
 	private Mono<ServerResponse> saveLoginItem(ServerRequest request) {
-		return request.bodyToMono(EnabledBody.class).flatMap(body -> machine.loginItem(body.enabled())).flatMap(UiApi::ok);
+		return request.bodyToMono(EnabledBody.class).flatMap(body -> loginItem(body.enabled())).flatMap(UiApi::ok);
 	}
 
 	/** Shows the tray icon, or no longer (F29); not locked while connected, since it changes nothing of the play. */
@@ -613,7 +626,7 @@ class UiApi {
 		var machineView = new MachineView(hardware.physicalCores(), hardware.logicalCpus(), hardware.memoryMb(),
 				limits.threads(), limits.memoryMb(), limits.autoJoinPercent(), limits.pickOrDefault().value(),
 				limits.autoJoined().threads(), limits.autoJoined().memoryMb(), processor.name(), processor.os().label(),
-				processor.arch().label(), List.copyOf(processor.features()));
+				processor.arch().label(), List.copyOf(processor.features()), settings.container());
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
 				machineView, measurements.progress(), locked(), current.tray());
@@ -782,10 +795,11 @@ class UiApi {
 	 * @param os the operating system, {@code linux}, {@code windows}, {@code macos} or {@code other}
 	 * @param arch the architecture, {@code x86-64}, {@code arm64} or {@code other}
 	 * @param features the instruction set levels and features (F25)
+	 * @param container whether this machine is a container: its CPUs and memory are what the container may use (F31)
 	 */
 	record MachineView(Integer physicalCores, int logicalCpus, long memoryMb, int threads, long limitMemoryMb,
 			int autoJoinPercent, String autoJoinPick, int shareThreads, long shareMemoryMb, String processor, String os,
-			String arch, List<String> features) {
+			String arch, List<String> features, boolean container) {
 	}
 
 	/**

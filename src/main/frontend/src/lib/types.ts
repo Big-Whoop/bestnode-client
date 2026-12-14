@@ -219,6 +219,8 @@ export interface MachineView {
   arch?: 'x86-64' | 'arm64' | 'other';
   /** Instruction set levels and features: x86-64-v3, avx512-vnni, arm64-dotprod … (F25). */
   features?: string[];
+  /** Whether the client runs in a container: CPUs and memory are then what the container may use (F31). */
+  container?: boolean;
 }
 
 /** The measurement that runs (F22). */

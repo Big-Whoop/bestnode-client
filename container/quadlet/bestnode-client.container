@@ -1,0 +1,32 @@
+[Unit]
+Description=BestNode client
+
+[Container]
+ContainerName=bestnode-client
+Image=ghcr.io/big-whoop/bestnode-client:latest
+AutoUpdate=registry
+Volume=bestnode-client.volume:/home/bestnode/.bestnode
+# engines of your own, Linux builds, readable by others: /engines/<file> on the Engines tab
+#Volume=%h/engines:/engines:ro,z
+# only this machine reaches the web UI; for another port change both numbers and add
+# Environment=BESTNODE_UI_PORT=<port> (the UI answers only to the port the browser uses)
+PublishPort=127.0.0.1:8357:8357
+# the image is exactly what runs: no self-update into the volume, only `podman auto-update`
+#Environment=BESTNODE_UPDATE_CHECK=false
+# how much of the machine the engines may use; the client's hard limits stay within it
+#PodmanArgs=--cpus=8 --memory=16g
+ReadOnly=true
+Tmpfs=/tmp:size=256m,mode=1777
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=4096
+HealthCmd=bash -c "exec 3<>/dev/tcp/127.0.0.1/8357"
+HealthInterval=30s
+HealthStartPeriod=1m
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

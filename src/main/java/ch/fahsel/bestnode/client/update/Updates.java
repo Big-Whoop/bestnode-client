@@ -139,7 +139,9 @@ public class Updates implements SmartLifecycle {
 				: key == null ? "no update key is configured" : properties.url() == null ? "no update URL is configured"
 						: null;
 		this.view = new AtomicReference<>(new UpdateView(version, launcher.present(), checking, null, null, null,
-				State.CURRENT, null, 0, true, null, null, null, properties.installers()));
+				State.CURRENT, null, 0, true, null, null, null,
+				// in a container a new image replaces the installation (F31): there is no installer to link
+				settings.container() ? null : properties.installers()));
 	}
 
 	/** Where the update stands. */
@@ -725,7 +727,7 @@ public class Updates implements SmartLifecycle {
 	 * @param previous the version "Use previous version" returns to, {@code bundled} for the installation's own
 	 * @param undone the newest version that was undone
 	 * @param updatedAt when this version started after an update
-	 * @param installers where new installations are
+	 * @param installers where new installations are, {@code null} in a container, where a new image is pulled (F31)
 	 * @param bytes the bytes downloaded
 	 * @param total the bytes of the download
 	 */

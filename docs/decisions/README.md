@@ -15,3 +15,4 @@ so they never collide with the server's.
 | [1006](1006-system-resolver-for-host-names.md) | Host names are resolved by the operating system, through `LocalMachine` | accepted |
 | [1007](1007-desktop-portal-opens-the-browser.md) | On Linux the browser is opened through the XDG desktop portal | accepted |
 | [1008](1008-tray-icon.md) | The tray icon: AWT on Windows and macOS, a StatusNotifierItem over D-Bus on Linux | accepted |
+| [1009](1009-container-mode.md) | In a container the client knows it, and the container is the machine | accepted |

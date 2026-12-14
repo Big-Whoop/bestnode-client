@@ -17,7 +17,10 @@ export function updateLine(update: UpdateView | null): string | null {
     case 'available':
       return `BestNode client ${update.latest} is available`;
     case 'needs-installer':
-      return `${update.latest} needs a new installation`;
+      // no installers in a container (F31): the new image brings the newer Java
+      return update.installers === null
+        ? `${update.latest} needs the new image: pull it and start the container again`
+        : `${update.latest} needs a new installation`;
     case 'next-start':
       return `BestNode client ${update.latest} runs from the next start`;
     case 'undone':

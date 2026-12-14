@@ -1,0 +1,55 @@
+# The BestNode client's image (F31, server ADR 0049, client ADR 1009): the released client jar and its launcher on a
+# Java runtime, and the libraries the catalogue's engines need. The engines themselves are not in the image: the
+# client downloads them into its volume, or they come from a folder mounted read-only. Build it from the folder that
+# holds the two jars (bestnode-client.jar, bestnode-launcher.jar):
+#
+#   docker build -f container/Containerfile --build-arg VERSION=0.11.0 <folder>
+#   podman build -f container/Containerfile --build-arg VERSION=0.11.0 <folder>
+#
+# Ubuntu and glibc, because the engines' Linux builds are glibc builds; pinned by digest, which Dependabot moves.
+FROM docker.io/library/eclipse-temurin:25-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd
+
+ARG VERSION
+ARG REVISION=unknown
+
+LABEL org.opencontainers.image.title="BestNode client" \
+      org.opencontainers.image.description="Runs UCI chess engines and plays the games a BestNode server assigns" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.source="https://github.com/Big-Whoop/bestnode-client" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+# libnuma and libgomp: what engines of the catalogue link (F25). A user without privileges, a login shell or a
+# password, who owns the volume, so that a new named volume is its too (Docker and Podman copy the owner).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libnuma1 libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 bestnode \
+    && useradd --uid 10001 --gid 10001 --home-dir /home/bestnode --no-create-home --shell /usr/sbin/nologin bestnode \
+    && install -d -o 10001 -g 10001 -m 0750 /home/bestnode /home/bestnode/.bestnode \
+    && install -d -m 0755 /opt/bestnode /engines
+
+COPY --chmod=0644 bestnode-client.jar /opt/bestnode/bestnode-client.jar
+COPY --chmod=0644 bestnode-launcher.jar /opt/bestnode/bestnode-launcher.jar
+
+# Container mode (ADR 1009): the machine is what the container may use, no tray, no browser, no login item. The web UI
+# listens on every address of the container, so it asks for the key of this start (ADR 1003); publish its port on
+# 127.0.0.1 only. BESTNODE_UPDATE_CHECK=false switches the self-update off: the image is then exactly what runs.
+ENV BESTNODE_CONTAINER=true \
+    BESTNODE_UI_ADDRESS=0.0.0.0 \
+    BESTNODE_UI_OPEN_BROWSER=false \
+    BESTNODE_TRAY_ENABLED=false \
+    HOME=/home/bestnode
+
+USER 10001:10001
+WORKDIR /home/bestnode
+VOLUME /home/bestnode/.bestnode
+EXPOSE 8357
+
+# the port answers; the UI itself needs the key
+HEALTHCHECK --interval=30s --timeout=5s --start-period=1m --retries=3 \
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${BESTNODE_UI_PORT:-8357}"]
+
+# The launcher starts the newest verified client jar of the volume's app folder if it is newer than the image's, else
+# the image's (F25): a newer image always wins. A fixed, small heap: the memory is for the engines.
+ENTRYPOINT ["java", "-Xmx512m", "-Djava.awt.headless=true", "-Dbestnode.launcher.bundled=/opt/bestnode/bestnode-client.jar", "--enable-native-access=ALL-UNNAMED", "-jar", "/opt/bestnode/bestnode-launcher.jar"]
