@@ -30,6 +30,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -580,6 +581,47 @@ class GamesTests {
 		assertThat(move.ponder()).isNull();
 		assertThat(poll(Duration.ofMillis(500))).isNull();
 		assertThat(FakeEngines.received(log)).noneMatch(line -> line.startsWith("go ponder"));
+	}
+
+	@Test
+	void keepsReadingTheServerAcrossManySeatsThatEndWhileOthersPlay() {
+		// 15 seats at a time, each ending with its end as the seats of Games do: before the fix, groupBy stopped
+		// requesting after a few hundred seats, and the client read no message of the server any more (2026-12-14)
+		Sinks.Many<SeatMessage> messages = Sinks.many().unicast().onBackpressureBuffer();
+		List<SeatMessage> read = new CopyOnWriteArrayList<>();
+		Disposable reading = Games.bySeat(messages.asFlux()
+			.doOnNext(read::add))
+			.flatMap(seat -> seat.switchOnFirst((first, rest) -> rest.skip(1).takeUntil(End.class::isInstance)),
+					Integer.MAX_VALUE)
+			.subscribe();
+		try {
+			Random random = new Random(1);
+			UUID[] games = new UUID[15];
+			int[] moves = new int[games.length];
+			int next = 0;
+			for (int i = 0; i < games.length; i++) {
+				games[i] = new UUID(1, next++);
+			}
+			int written = 0;
+			while (next < 3_000) {
+				int s = random.nextInt(games.length);
+				UUID game = games[s];
+				SeatMessage message = moves[s] == 0
+						? new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x")
+						: moves[s] < 40 ? new Go(game, Color.WHITE, List.of(), 60_000, 60_000, 0, 0)
+								: new End(game, Color.WHITE, Result.DRAW, Termination.NORMAL, "stalemate");
+				messages.tryEmitNext(message);
+				written++;
+				if (++moves[s] > 40) {
+					games[s] = new UUID(1, next++);
+					moves[s] = 0;
+				}
+			}
+			assertThat(read.size()).as("messages read").isEqualTo(written);
+		}
+		finally {
+			reading.dispose();
+		}
 	}
 
 	private void play(EngineProperties.Engine engine) {
