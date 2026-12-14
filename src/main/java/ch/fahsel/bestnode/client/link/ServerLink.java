@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client.link;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.ShownNames;
 import ch.fahsel.bestnode.client.play.Games;
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.protocol.Assign;
@@ -75,9 +76,12 @@ public class ServerLink {
 
 	private final JsonMapper json;
 
+	private final LocalMachine machine;
+
 	private final Sinks.Many<List<GameView>> playing = Sinks.many().replay().latest();
 
-	public ServerLink(Settings settings, Games games, JsonMapper json) {
+	public ServerLink(Settings settings, Games games, JsonMapper json, LocalMachine machine) {
+		this.machine = machine;
 		this.settings = settings;
 		this.games = games;
 		this.json = json;
@@ -115,6 +119,7 @@ public class ServerLink {
 				server.url(), descriptions.size(), logged(descriptions), limits.threads(), limits.memoryMb(),
 				limits.autoJoinPercent(), limits.pickOrDefault().value());
 		var http = HttpClient.create()
+			.resolver(machine.hostNames())
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
 		return new ReactorNettyWebSocketClient(http).execute(server.url(),
 				session -> session(session, server, descriptions, limits, table, events));

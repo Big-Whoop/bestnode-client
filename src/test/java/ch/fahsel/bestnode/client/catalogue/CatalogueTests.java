@@ -3,6 +3,7 @@ package ch.fahsel.bestnode.client.catalogue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.Processor;
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,13 +46,20 @@ class CatalogueTests {
 
 	@Test
 	void everyBuildIsPinnedOnTheProjectsOwnReleasePage() {
+		try (LocalMachine machine = new LocalMachine()) {
+			Downloads downloads = new Downloads(machine, PROPERTIES);
+			everyBuildIsPinnedOnTheProjectsOwnReleasePage(downloads);
+		}
+	}
+
+	private void everyBuildIsPinnedOnTheProjectsOwnReleasePage(Downloads downloads) {
 		for (CatalogueEngine engine : engines) {
 			assertThat(engine.licence()).as(engine.id()).isIn("GPL-3.0-only", "AGPL-3.0-only", "MIT");
 			assertThat(engine.options()).as(engine.id()).containsKeys("Threads", "Hash");
 			String release = engine.source().getPath().replaceFirst("/tree/.*", "/releases/download/");
 			for (CatalogueEngine.Build build : engine.builds()) {
 				assertThat(build.url().getScheme()).isEqualTo("https");
-				assertThat(new Downloads(null, PROPERTIES).allowed(build.url())).as(build.url().toString()).isTrue();
+				assertThat(downloads.allowed(build.url())).as(build.url().toString()).isTrue();
 				assertThat(build.url().getPath()).as(engine.id()).startsWith(release).doesNotContain("latest");
 				assertThat(build.sha256()).hasSize(64);
 				assertThat(build.size()).isGreaterThan(1_000_000);

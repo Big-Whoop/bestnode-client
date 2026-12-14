@@ -1,10 +1,16 @@
 package ch.fahsel.bestnode.client.reactive;
 
+import io.netty.resolver.AddressResolver;
+import io.netty.resolver.AddressResolverGroup;
+import io.netty.resolver.InetNameResolver;
+import io.netty.util.concurrent.EventExecutor;
+import io.netty.util.concurrent.Promise;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.net.URI;
@@ -46,7 +52,8 @@ import reactor.core.scheduler.Schedulers;
 
 /**
  * The blocking calls on this machine other than the processes' pipes: files, folders, the host name, the
- * network addresses and the default browser. They run on virtual threads (ADR 1002, ADR 1003). Closing it, as
+ * network addresses, the names of other hosts and the default browser. They run on virtual threads (ADR 1002,
+ * ADR 1003, ADR 1006). Closing it, as
  * Spring does with the context, disposes them and releases the locks it holds.
  */
 @SchedulerWrapper
@@ -57,6 +64,8 @@ public final class LocalMachine implements AutoCloseable {
 
 	private final Scheduler scheduler = Schedulers.fromExecutorService(Executors.newVirtualThreadPerTaskExecutor(),
 			"bestnode-local");
+
+	private final AddressResolverGroup<InetSocketAddress> hostNames = new SystemResolverGroup(this);
 
 	/** The stamp of a command that is not a file. */
 	public static final String UNKNOWN = "unknown";
@@ -528,6 +537,16 @@ public final class LocalMachine implements AutoCloseable {
 		return Mono.fromCallable(LocalMachine::lookUpHostName).subscribeOn(scheduler);
 	}
 
+	/**
+	 * Resolves host names for Reactor Netty's clients the way the operating system does, as the browser does, on
+	 * this class's virtual threads (ADR 1006). Netty's own DNS resolver reads the name servers itself and asks
+	 * them directly, which fails on some machines (Windows with a VPN or with only IPv6 name servers, for example)
+	 * where the system's resolver works.
+	 */
+	public AddressResolverGroup<InetSocketAddress> hostNames() {
+		return hostNames;
+	}
+
 	/** The addresses of the network interfaces that are up, without loopback, as text without zone. */
 	public Mono<List<String>> addresses() {
 		return Mono.fromCallable(() -> {
@@ -575,6 +594,7 @@ public final class LocalMachine implements AutoCloseable {
 			}
 			locks.clear();
 		}
+		hostNames.close();
 		scheduler.dispose();
 	}
 
@@ -597,12 +617,73 @@ public final class LocalMachine implements AutoCloseable {
 		return windows ? name.endsWith(".exe") || name.endsWith(".bat") || name.endsWith(".cmd") : Files.isExecutable(path);
 	}
 
+	private void lookUp(String host, Promise<InetAddress> promise) {
+		scheduler.schedule(() -> {
+			try {
+				promise.trySuccess(InetAddress.getByName(host));
+			}
+			// Anything else would leave the promise open, and the connect timeout starts only after the lookup.
+			catch (UnknownHostException | RuntimeException ex) {
+				promise.tryFailure(ex);
+			}
+		});
+	}
+
+	private void lookUpAll(String host, Promise<List<InetAddress>> promise) {
+		scheduler.schedule(() -> {
+			try {
+				promise.trySuccess(Arrays.asList(InetAddress.getAllByName(host)));
+			}
+			catch (UnknownHostException | RuntimeException ex) {
+				promise.tryFailure(ex);
+			}
+		});
+	}
+
 	private static String lookUpHostName() {
 		try {
 			return InetAddress.getLocalHost().getHostName();
 		}
 		catch (UnknownHostException ex) {
 			return "?";
+		}
+	}
+
+	/** The resolvers of {@link #hostNames()}, one for each of Netty's event loops (ADR 1006). */
+	@SchedulerWrapper
+	private static final class SystemResolverGroup extends AddressResolverGroup<InetSocketAddress> {
+
+		private final LocalMachine machine;
+
+		SystemResolverGroup(LocalMachine machine) {
+			this.machine = machine;
+		}
+
+		@Override
+		protected AddressResolver<InetSocketAddress> newResolver(EventExecutor executor) {
+			return new SystemNameResolver(executor, machine).asAddressResolver();
+		}
+	}
+
+	/** Asks the operating system for a host's addresses on the machine's virtual threads; never waits itself. */
+	@SchedulerWrapper
+	private static final class SystemNameResolver extends InetNameResolver {
+
+		private final LocalMachine machine;
+
+		SystemNameResolver(EventExecutor executor, LocalMachine machine) {
+			super(executor);
+			this.machine = machine;
+		}
+
+		@Override
+		protected void doResolve(String host, Promise<InetAddress> promise) {
+			machine.lookUp(host, promise);
+		}
+
+		@Override
+		protected void doResolveAll(String host, Promise<List<InetAddress>> promise) {
+			machine.lookUpAll(host, promise);
 		}
 	}
 

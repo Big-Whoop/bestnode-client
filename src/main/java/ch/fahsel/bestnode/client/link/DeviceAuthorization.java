@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.client.link;
 
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import io.netty.channel.ChannelOption;
 import java.net.URI;
@@ -32,9 +33,16 @@ public class DeviceAuthorization {
 	/** What RFC 8628 adds to the interval for each {@code slow_down}. */
 	static final Duration SLOW_DOWN = Duration.ofSeconds(5);
 
+	private final LocalMachine machine;
+
+	public DeviceAuthorization(LocalMachine machine) {
+		this.machine = machine;
+	}
+
 	/** A client whose calls fail when the server does not connect or answer within the server's connect timeout. */
-	private static WebClient http(ServersProperties.Server server) {
+	private WebClient http(ServersProperties.Server server) {
 		var netty = HttpClient.create()
+			.resolver(machine.hostNames())
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis())
 			.responseTimeout(server.connectTimeout());
 		return WebClient.builder().clientConnector(new ReactorClientHttpConnector(netty)).build();

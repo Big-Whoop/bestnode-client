@@ -43,10 +43,18 @@ public class Downloads {
 
 	private final HttpClient http;
 
+	/** The system properties that make {@code proxyWithSystemProperties} use a proxy. */
+	private static final List<String> PROXY_PROPERTIES = List.of("http.proxyHost", "https.proxyHost", "socksProxyHost");
+
 	public Downloads(LocalMachine machine, CatalogueProperties properties) {
 		this.machine = machine;
 		this.properties = properties;
-		this.http = HttpClient.create()
+		HttpClient client = HttpClient.create();
+		// Through a proxy, the proxy resolves the names; without one, the operating system does (ADR 1006).
+		if (PROXY_PROPERTIES.stream().noneMatch(name -> System.getProperty(name) != null)) {
+			client = client.resolver(machine.hostNames());
+		}
+		this.http = client
 			.proxyWithSystemProperties()
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) CONNECT.toMillis())
 			.responseTimeout(CONNECT)

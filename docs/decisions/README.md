@@ -12,3 +12,4 @@ so they never collide with the server's.
 | [1003](1003-web-ui-on-the-client.md) | The client has a web UI and listens for it | accepted |
 | [1004](1004-web-ui-palette-from-the-server.md) | The web UI takes the server's palette | accepted, amended by server 0036 |
 | [1005](1005-launcher-is-its-own-program.md) | The update launcher is a small program of its own | accepted |
+| [1006](1006-system-resolver-for-host-names.md) | Host names are resolved by the operating system, through `LocalMachine` | accepted |
