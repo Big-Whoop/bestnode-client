@@ -13,7 +13,6 @@ import ch.fahsel.bestnode.client.ui.Quit;
 import ch.fahsel.bestnode.client.ui.UiServer;
 import ch.fahsel.bestnode.client.update.Updates;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -47,9 +46,6 @@ public class Tray implements SmartLifecycle {
 
 	private final Quit quit;
 
-	/** The games running as the icon last showed them. */
-	private final AtomicInteger games = new AtomicInteger();
-
 	private volatile Disposable running;
 
 	public Tray(TrayIcons icons, Settings settings, Connections connections, Updates updates, Measurements measurements,
@@ -67,32 +63,45 @@ public class Tray implements SmartLifecycle {
 	public void start() {
 		running = ui.address()
 			.thenMany(settings.changes().map(ClientSettings::tray).distinctUntilChanged()
-				.switchMap(shown -> shown ? icons.show(views()) : Flux.empty()))
-			.concatMap(this::act)
+				.switchMap(shown -> shown ? clicks() : Flux.empty()))
+			.concatMap(click -> act(click.item(), click.games()))
 			.subscribe(null, error -> LOG.error("The tray icon failed: {}", error.getMessage(), error));
 	}
 
+	/** What the icon shows and the games running then. */
+	private record Shown(TrayView view, int games) {
+	}
+
+	/** A click on the menu, with the games running as the icon showed them. */
+	private record Click(String item, int games) {
+	}
+
+	/** Shows the icon while subscribed; its clicks, each with the games the icon showed then. */
+	private Flux<Click> clicks() {
+		return Flux.defer(() -> {
+			Flux<Shown> shown = shown().replay(1).refCount();
+			return icons.show(shown.map(Shown::view))
+				.withLatestFrom(shown, (item, now) -> new Click(item, now.games()));
+		});
+	}
+
 	/** What the icon shows, whenever it changes. */
-	private Flux<TrayView> views() {
+	private Flux<Shown> shown() {
 		Flux<Integer> playing = connections.games().map(List::size).startWith(0);
 		return Flux.combineLatest(connections.states(), playing, updates.changes(), settings.changes(),
-				changed -> {
-					int count = (Integer) changed[1];
-					games.set(count);
-					return TrayMenu.view((ConnectionState) changed[0], count, (Updates.UpdateView) changed[2],
-							(ClientSettings) changed[3]);
-				})
+				changed -> new Shown(TrayMenu.view((ConnectionState) changed[0], (Integer) changed[1],
+						(Updates.UpdateView) changed[2], (ClientSettings) changed[3]), (Integer) changed[1]))
 			.distinctUntilChanged();
 	}
 
 	/** Does what the menu item says; a refusal is logged and opens the web UI, which tells why. */
-	Mono<Void> act(String item) {
+	Mono<Void> act(String item, int games) {
 		return Mono.defer(() -> switch (item) {
 			case TrayMenu.OPEN -> ui.open("").then();
 			case TrayMenu.CONNECT -> connect();
-			case TrayMenu.DISCONNECT -> disconnect();
+			case TrayMenu.DISCONNECT -> disconnect(games);
 			case TrayMenu.UPDATE -> Mono.<Void>fromRunnable(updates::install);
-			case TrayMenu.QUIT -> games.get() > 0 ? ui.open("#/status?ask=quit").then()
+			case TrayMenu.QUIT -> games > 0 ? ui.open("#/status?ask=quit").then()
 					: Mono.<Void>fromRunnable(() -> quit.ask("tray icon's menu"));
 			default -> Mono.<Void>empty();
 		})
@@ -115,10 +124,12 @@ public class Tray implements SmartLifecycle {
 					() -> LOG.info("The tray icon's Connect found no server to connect to")));
 	}
 
-	/** Disconnects at once without games; with games the web UI asks whether after them or now. */
-	private Mono<Void> disconnect() {
-		ConnectionState state = connections.state();
-		if (state.phase() == ConnectionState.Phase.CONNECTED && games.get() > 0) {
+	/**
+	 * Disconnects at once without games; with games, also while reconnecting or already disconnecting after them, the
+	 * web UI asks whether after them or now.
+	 */
+	private Mono<Void> disconnect(int games) {
+		if (games > 0) {
 			return ui.open("#/servers?ask=disconnect").then();
 		}
 		return Mono.<Void>fromRunnable(() -> connections.disconnect(false));

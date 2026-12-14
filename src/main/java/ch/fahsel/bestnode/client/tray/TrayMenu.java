@@ -53,7 +53,8 @@ public final class TrayMenu {
 				+ (details.isEmpty() ? "" : "\n" + String.join(" · ", details));
 
 		List<TrayView.Item> items = new ArrayList<>();
-		items.add(new TrayView.Item(STATUS, status + (games > 0 ? " · " + details.getFirst() : ""), false, false));
+		String playing = games == 1 ? " · 1 game" : " · " + games + " games";
+		items.add(new TrayView.Item(STATUS, status + (games > 0 ? playing : ""), false, false));
 		items.add(TrayView.Item.SEPARATOR);
 		items.add(new TrayView.Item(OPEN, "Open BestNode", true, true));
 		if (connection.active()) {

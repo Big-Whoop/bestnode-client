@@ -3,7 +3,8 @@
 - **Status:** accepted
 - **Date:** 2026-12-14
 - **Decided by:** Peter, merging the F29 spec ([bestnode-server PR 106](https://github.com/Big-Whoop/bestnode-server/pull/106)) with its recommendations
-- **Amends:** [1007](1007-desktop-portal-opens-the-browser.md) (its last consequence: more D-Bus belongs in a library)
+- **Amends:** [1007](1007-desktop-portal-opens-the-browser.md) (its last consequence: more D-Bus belongs in a library;
+  the portal now speaks through it), [1005](1005-launcher-is-its-own-program.md) (the launcher prepares AWT on Windows and macOS)
 
 ## Context
 
@@ -48,8 +49,10 @@ calls on its own threads.
 - Two more classes may hand off threads; the rules are otherwise unchanged, and no process is started.
 - A desktop without a status notifier host (GNOME without the AppIndicator extension, a bare window manager) shows no
   icon; the client logs one INFO line and runs as before, and shows the icon once a host appears.
-- `DesktopPortal` still speaks its two calls by hand; with dbus-java in the client, moving it onto the library is the
-  natural next step and needs no further decision.
+- `DesktopPortal` (1007) speaks through dbus-java too, so that one D-Bus code remains; its hand-written marshalling is
+  gone.
+- AWT's app context and event thread keep the context class loader of the thread that first touches AWT. On Windows
+  and macOS the update launcher touches it first, under its own loader, so that no client version's loader is kept.
 - The tests run the StatusNotifier against dbus-java's embedded bus daemon with a fake watcher and panel; AWT's tray
   is seen in CI's `tray` job, which starts the client on GitHub's Windows and macOS runners whenever the tray code
   changes and keeps a screenshot.

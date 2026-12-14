@@ -51,7 +51,9 @@ final class AwtTray implements AutoCloseable {
 	 * @param mac whether this is macOS
 	 */
 	Flux<String> show(Flux<TrayView> views, boolean mac) {
-		return Flux.usingWhen(onEventThread(() -> add(mac)).doOnNext(shown::add),
+		// an icon added after a cancel (switched off again at once, or stopped while starting) is discarded on the
+		// event thread: removed, not left behind
+		return Flux.usingWhen(onEventThread(() -> add(mac)).doOnDiscard(Shown.class, this::remove),
 				icon -> Flux.merge(views.concatMap(view -> onEventThread(() -> {
 					apply(icon, view);
 					return true;
@@ -63,7 +65,7 @@ final class AwtTray implements AutoCloseable {
 			});
 	}
 
-	private static Shown add(boolean mac) {
+	private Shown add(boolean mac) {
 		try {
 			if (GraphicsEnvironment.isHeadless() || !SystemTray.isSupported()) {
 				throw new NoTrayException("this desktop has no system tray");
@@ -89,9 +91,18 @@ final class AwtTray implements AutoCloseable {
 				}
 			};
 			icon.addMouseListener(mouse);
-			SystemTray.getSystemTray().add(icon);
+			Shown added = new Shown(icon, clicks, menu, mouse, primary);
+			// known before it shows, so that closing removes it whatever happens next
+			shown.add(added);
+			try {
+				SystemTray.getSystemTray().add(icon);
+			}
+			catch (AWTException | RuntimeException ex) {
+				shown.remove(added);
+				throw ex;
+			}
 			LOG.info("The BestNode icon is in the {}", mac ? "menu bar" : "notification area");
-			return new Shown(icon, clicks, menu, mouse, primary);
+			return added;
 		}
 		catch (AWTException | UnsupportedOperationException ex) {
 			throw new NoTrayException("the system tray refused the icon: " + ex.getMessage());

@@ -93,7 +93,16 @@ final class StatusNotifier implements AutoCloseable {
 	 * the primary item when the icon itself is clicked. Without a session bus it logs why and completes.
 	 */
 	Flux<String> show(Flux<TrayView> views) {
-		return Flux.usingWhen(Mono.fromCallable(this::open).subscribeOn(scheduler),
+		// a session opened after a cancel (the icon switched off again at once) is discarded: closed, not left behind
+		Mono<Session> opened = Mono.<Session>create(sink -> scheduler.schedule(() -> {
+			try {
+				sink.success(open());
+			}
+			catch (RuntimeException ex) {
+				sink.error(ex);
+			}
+		})).doOnDiscard(Session.class, Session::close);
+		return Flux.usingWhen(opened,
 				session -> Flux.merge(
 						views.concatMap(view -> Mono.fromRunnable(() -> session.show(view)).subscribeOn(scheduler))
 							.then(Mono.<String>empty()),
@@ -337,37 +346,58 @@ final class StatusNotifier implements AutoCloseable {
 			}
 		}
 
-		/** The menu: item {@code n} is the view's item at index {@code n - 1}; 0 is the root. */
+		/**
+		 * The menu item numbers: each item keeps its number while the session lasts, so that a click on a menu the
+		 * panel still shows from before a change reaches the item that was clicked, or none. 0 is the root.
+		 */
+		private final Map<String, Integer> numbers = new ConcurrentHashMap<>();
+
+		private final AtomicInteger lastNumber = new AtomicInteger(ROOT);
+
+		/** The view's items by their numbers, in the view's order. */
+		private Map<Integer, TrayView.Item> numbered(TrayView current) {
+			Map<Integer, TrayView.Item> items = new LinkedHashMap<>();
+			int separators = 0;
+			for (TrayView.Item item : current.items()) {
+				String key = item.separator() ? "separator " + separators++ : item.id();
+				items.put(numbers.computeIfAbsent(key, ignored -> lastNumber.incrementAndGet()), item);
+			}
+			return items;
+		}
+
+		/** The menu, its items numbered as {@link #numbered} says. */
 		private final class Menu implements DBusMenu, Properties {
 
 			@Override
 			public MenuLayoutReply<UInt32, MenuLayout> getLayout(int parentId, int recursionDepth,
 					List<String> propertyNames) {
-				TrayView current = view.get();
+				Map<Integer, TrayView.Item> items = numbered(view.get());
 				UInt32 now = new UInt32(revision.get());
 				if (parentId == ROOT) {
 					List<Variant<?>> children = new ArrayList<>();
 					if (recursionDepth != 0) {
-						for (int id = 1; id <= current.items().size(); id++) {
-							children.add(new Variant<>(new MenuLayout(id, properties(current, id), List.of()),
-									MenuLayout.SIGNATURE));
-						}
+						items.forEach((id, item) -> children.add(
+								new Variant<>(new MenuLayout(id, properties(item), List.of()), MenuLayout.SIGNATURE)));
 					}
-					return new MenuLayoutReply<>(now, new MenuLayout(ROOT, properties(current, ROOT), children));
+					return new MenuLayoutReply<>(now, new MenuLayout(ROOT, rootProperties(), children));
 				}
-				if (parentId < 0 || parentId > current.items().size()) {
+				TrayView.Item item = items.get(parentId);
+				if (item == null) {
 					throw new DBusExecutionException("no menu item " + parentId);
 				}
-				return new MenuLayoutReply<>(now, new MenuLayout(parentId, properties(current, parentId), List.of()));
+				return new MenuLayoutReply<>(now, new MenuLayout(parentId, properties(item), List.of()));
 			}
 
 			@Override
 			public List<MenuItemProperties> getGroupProperties(List<Integer> ids, List<String> propertyNames) {
-				TrayView current = view.get();
+				Map<Integer, TrayView.Item> items = numbered(view.get());
 				List<MenuItemProperties> found = new ArrayList<>();
 				for (int id : ids) {
-					if (id >= ROOT && id <= current.items().size()) {
-						found.add(new MenuItemProperties(id, properties(current, id)));
+					if (id == ROOT) {
+						found.add(new MenuItemProperties(id, rootProperties()));
+					}
+					else if (items.containsKey(id)) {
+						found.add(new MenuItemProperties(id, properties(items.get(id))));
 					}
 				}
 				return found;
@@ -375,8 +405,9 @@ final class StatusNotifier implements AutoCloseable {
 
 			@Override
 			public Variant<?> getProperty(int id, String name) {
-				TrayView current = view.get();
-				Variant<?> value = id < ROOT || id > current.items().size() ? null : properties(current, id).get(name);
+				TrayView.Item item = numbered(view.get()).get(id);
+				Variant<?> value = id == ROOT ? rootProperties().get(name)
+						: item == null ? null : properties(item).get(name);
 				if (value == null) {
 					throw new DBusExecutionException("no property " + name + " on menu item " + id);
 				}
@@ -385,21 +416,18 @@ final class StatusNotifier implements AutoCloseable {
 
 			@Override
 			public void event(int id, String eventId, Variant<?> data, UInt32 timestamp) {
-				TrayView current = view.get();
-				if ("clicked".equals(eventId) && id > ROOT && id <= current.items().size()) {
-					TrayView.Item item = current.items().get(id - 1);
-					if (!item.separator() && item.enabled()) {
-						clicked(item.id());
-					}
+				TrayView.Item item = numbered(view.get()).get(id);
+				if ("clicked".equals(eventId) && item != null && !item.separator() && item.enabled()) {
+					clicked(item.id());
 				}
 			}
 
 			@Override
 			public List<Integer> eventGroup(List<MenuEvent> events) {
-				int size = view.get().items().size();
+				Map<Integer, TrayView.Item> items = numbered(view.get());
 				List<Integer> unknown = new ArrayList<>();
 				for (MenuEvent event : events) {
-					if (event.id() < ROOT || event.id() > size) {
+					if (event.id() != ROOT && !items.containsKey(event.id())) {
 						unknown.add(event.id());
 					}
 					else {
@@ -452,13 +480,14 @@ final class StatusNotifier implements AutoCloseable {
 				return properties;
 			}
 
-			private static Map<String, Variant<?>> properties(TrayView current, int id) {
+			private static Map<String, Variant<?>> rootProperties() {
 				Map<String, Variant<?>> properties = new LinkedHashMap<>();
-				if (id == ROOT) {
-					properties.put("children-display", new Variant<>("submenu"));
-					return properties;
-				}
-				TrayView.Item item = current.items().get(id - 1);
+				properties.put("children-display", new Variant<>("submenu"));
+				return properties;
+			}
+
+			private static Map<String, Variant<?>> properties(TrayView.Item item) {
+				Map<String, Variant<?>> properties = new LinkedHashMap<>();
 				if (item.separator()) {
 					properties.put("type", new Variant<>("separator"));
 					return properties;

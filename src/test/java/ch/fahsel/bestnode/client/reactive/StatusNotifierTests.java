@@ -47,7 +47,7 @@ class StatusNotifierTests {
 
 	private static final TrayView PLAYING = new TrayView("BestNode",
 			"BestNode – connected to play.bestnode.org\n2 games running",
-			List.of(new TrayView.Item("status", "Connected to play.bestnode.org · 2 games running", false, false),
+			List.of(new TrayView.Item("status", "Connected to play.bestnode.org · 2 games", false, false),
 					TrayView.Item.SEPARATOR, new TrayView.Item("open", "Open BestNode", true, true),
 					new TrayView.Item("disconnect", "Disconnect", true, false), TrayView.Item.SEPARATOR,
 					new TrayView.Item("quit", "Quit BestNode", true, false)));
@@ -156,16 +156,24 @@ class StatusNotifierTests {
 		show();
 		assertThat(registrations.poll(10, TimeUnit.SECONDS)).isEqualTo(ITEM);
 		signals.clear();
+		DBusMenu menu = panel.getRemoteObject(ITEM, StatusNotifier.MENU_PATH, DBusMenu.class);
+		assertThat(ids(menu.getLayout(0, -1, List.of()).layout())).containsExactly(1, 2, 3, 4, 5, 6);
 
 		views.tryEmitNext(PLAYING);
 		assertThat(List.of(signals.poll(10, TimeUnit.SECONDS), signals.poll(10, TimeUnit.SECONDS)))
 			.containsExactlyInAnyOrder("LayoutUpdated", "NewToolTip");
-		DBusMenu menu = panel.getRemoteObject(ITEM, StatusNotifier.MENU_PATH, DBusMenu.class);
 		assertThat(labels(menu.getLayout(0, -1, List.of()).layout())).contains("Disconnect")
 			.doesNotContain("Connect to play__bestnode.org");
 		Properties item = panel.getRemoteObject(ITEM, StatusNotifier.ITEM_PATH, Properties.class);
 		assertThat(Arrays.deepToString((Object[]) item.GetAll(StatusNotifier.ITEM_INTERFACE).get("ToolTip").getValue()))
 			.contains("BestNode – connected to play.bestnode.org, 2 games running");
+
+		// the items keep their numbers: a click on Connect in a menu still open from before reaches no other item
+		assertThat(ids(menu.getLayout(0, -1, List.of()).layout())).containsExactly(1, 2, 3, 7, 5, 6);
+		menu.event(4, "clicked", new Variant<>(0), new UInt32(0));
+		menu.event(7, "clicked", new Variant<>(0), new UInt32(0));
+		assertThat(clicks.poll(10, TimeUnit.SECONDS)).isEqualTo("disconnect");
+		assertThat(clicks).isEmpty();
 	}
 
 	@Test
@@ -203,6 +211,19 @@ class StatusNotifierTests {
 	}
 
 	@Test
+	void leavesNothingBehindWhenSwitchedOffWhileOpening() throws Exception {
+		watcher();
+		show();
+		shown.dispose();
+		org.freedesktop.dbus.interfaces.DBus bus = panel.getRemoteObject("org.freedesktop.DBus", "/org/freedesktop/DBus",
+				org.freedesktop.dbus.interfaces.DBus.class);
+		// the session may still be opening: once opened it is closed, not left on the bus
+		TimeUnit.SECONDS.sleep(2);
+		assertThat(bus.NameHasOwner(ITEM)).isFalse();
+		assertThat(registrations).isEmpty();
+	}
+
+	@Test
 	void withoutASessionBusThereIsNoIcon() {
 		StatusNotifier none = new StatusNotifier(Optional::empty, ITEM);
 		try {
@@ -216,6 +237,13 @@ class StatusNotifierTests {
 	@Test
 	void escapesUnderscoresInLabels() {
 		assertThat(StatusNotifier.menuLabel("play_bestnode.org")).isEqualTo("play__bestnode.org");
+	}
+
+	private static List<Integer> ids(MenuLayout root) {
+		return root.children().stream().map(child -> {
+			Object value = child.getValue();
+			return value instanceof MenuLayout layout ? layout.id() : (Integer) ((Object[]) value)[0];
+		}).toList();
 	}
 
 	private static List<String> labels(MenuLayout root) {

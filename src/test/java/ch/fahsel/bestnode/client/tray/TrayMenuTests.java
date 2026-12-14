@@ -60,7 +60,7 @@ class TrayMenuTests {
 	void connectedWithGamesShowsThemAndOffersToDisconnect() {
 		TrayView view = TrayMenu.view(state(Phase.CONNECTED), 2, CURRENT, ONE_SERVER);
 		assertThat(view.tooltip()).isEqualTo("BestNode – connected to play.bestnode.org\n2 games running");
-		assertThat(labels(view)).containsExactly("Connected to play.bestnode.org · 2 games running", "", "Open BestNode",
+		assertThat(labels(view)).containsExactly("Connected to play.bestnode.org · 2 games", "", "Open BestNode",
 				"Disconnect", "", "Quit BestNode");
 		assertThat(view.items().get(3).id()).isEqualTo(TrayMenu.DISCONNECT);
 		assertThat(TrayMenu.view(state(Phase.CONNECTED), 1, CURRENT, ONE_SERVER).tooltip())

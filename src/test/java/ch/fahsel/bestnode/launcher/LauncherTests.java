@@ -6,9 +6,11 @@ import static org.awaitility.Awaitility.await;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -43,8 +45,9 @@ class LauncherTests {
 	@AfterEach
 	void clear() {
 		System.clearProperty("fakeapp.started");
-		System.getProperties().stringPropertyNames().stream().filter(name -> name.startsWith("fakeapp.fail."))
-			.forEach(System::clearProperty);
+		System.getProperties().keySet()
+			.removeIf(name -> name instanceof String key && (key.startsWith("fakeapp.fail.") || key.equals("fakeapp.tray")
+					|| key.startsWith("fakeapp.icon.") || key.startsWith("fakeapp.loader.")));
 	}
 
 	@Test
@@ -134,6 +137,51 @@ class LauncherTests {
 		}
 	}
 
+	/**
+	 * F29: the client's Lifecycle removes its tray icon before the switch; then exactly the new version's icon shows,
+	 * and a version switched away from is released once the launcher closed its class loader (at the next switch).
+	 */
+	@Test
+	void leavesOneTrayIconAndReleasesTheVersionsSwitchedAwayFrom() throws IOException {
+		System.setProperty("fakeapp.tray", "true");
+		version("0.2.0", true, 25);
+		version("0.3.0", true, 25);
+		choose("0.2.0");
+		Thread main = Thread.ofPlatform().start(() -> {
+			try {
+				launcher().run(new String[0]);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+			catch (IOException ex) {
+				throw new IllegalStateException(ex);
+			}
+		});
+		try {
+			await().atMost(Duration.ofSeconds(10)).until(() -> "0.2.0".equals(System.getProperty("fakeapp.started")));
+			choose("0.3.0");
+			Launcher.switchVersion(() -> System.getProperties().remove("fakeapp.icon.0.2.0"));
+			await().atMost(Duration.ofSeconds(10)).until(() -> "0.2.0,0.3.0".equals(System.getProperty("fakeapp.started")));
+			choose(Launcher.BUNDLED);
+			Launcher.switchVersion(() -> System.getProperties().remove("fakeapp.icon.0.3.0"));
+			await().atMost(Duration.ofSeconds(10))
+				.until(() -> "0.2.0,0.3.0,bundled".equals(System.getProperty("fakeapp.started")));
+
+			assertThat(System.getProperties().keySet())
+				.filteredOn(name -> name instanceof String key && key.startsWith("fakeapp.icon."))
+				.containsExactly("fakeapp.icon.bundled");
+			WeakReference<?> first = (WeakReference<?>) System.getProperties().get("fakeapp.loader.0.2.0");
+			await().atMost(Duration.ofSeconds(10)).until(() -> {
+				System.gc();
+				return first.get() == null;
+			});
+		}
+		finally {
+			main.interrupt();
+		}
+	}
+
 	@Test
 	void comparesVersionsAsNumbers() {
 		assertThat(Versions.compare("0.10.0", "0.9.9")).isPositive();
@@ -164,12 +212,15 @@ class LauncherTests {
 		Manifest manifest = new Manifest();
 		manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
 		manifest.getMainAttributes().put(Attributes.Name.MAIN_CLASS, FakeApp.class.getName());
-		String entry = FakeApp.class.getName().replace('.', '/') + ".class";
-		try (OutputStream out = Files.newOutputStream(jar); var jarOut = new JarOutputStream(out, manifest);
-				InputStream in = FakeApp.class.getClassLoader().getResourceAsStream(entry)) {
-			jarOut.putNextEntry(new JarEntry(entry));
-			in.transferTo(jarOut);
-			jarOut.closeEntry();
+		try (OutputStream out = Files.newOutputStream(jar); var jarOut = new JarOutputStream(out, manifest)) {
+			for (Class<?> type : List.of(FakeApp.class, FakeApp.Icon.class)) {
+				String entry = type.getName().replace('.', '/') + ".class";
+				try (InputStream in = type.getClassLoader().getResourceAsStream(entry)) {
+					jarOut.putNextEntry(new JarEntry(entry));
+					in.transferTo(jarOut);
+					jarOut.closeEntry();
+				}
+			}
 		}
 	}
 }

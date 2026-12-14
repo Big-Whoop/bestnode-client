@@ -601,28 +601,22 @@ public final class LocalMachine implements AutoCloseable {
 	}
 
 	/**
-	 * Asks the desktop portal. Every failure becomes false inside the call, so that a cancel by the timeout, which
-	 * interrupts the call and closes its socket, leaves no error for Reactor to drop.
+	 * Asks the desktop portal. Every failure is an answer of the portal's, so that a cancel by the timeout, which closes
+	 * the connection under a running call, leaves no error for Reactor to drop.
 	 */
 	private Mono<Boolean> portal(URI address) {
-		return Mono.fromCallable(() -> {
-			try {
-				Optional<Path> bus = DesktopPortal.sessionBus(System.getenv());
-				if (bus.isEmpty()) {
-					LOG.debug("No session bus to ask the desktop portal on");
-					return false;
-				}
-				DesktopPortal.Answer answer = DesktopPortal.open(bus.get(), address);
+		Optional<Path> bus = DesktopPortal.sessionBus(System.getenv());
+		if (bus.isEmpty()) {
+			LOG.debug("No session bus to ask the desktop portal on");
+			return Mono.just(false);
+		}
+		return DesktopPortal.open("unix:path=" + bus.get(), address)
+			.map(answer -> {
 				if (!answer.opened()) {
 					LOG.info("The desktop portal did not open the browser: {}", answer.reason());
 				}
 				return answer.opened();
-			}
-			catch (IOException | RuntimeException ex) {
-				LOG.debug("The desktop portal could not be asked", ex);
-				return false;
-			}
-		})
+			})
 			.subscribeOn(scheduler)
 			.timeout(PORTAL_TIMEOUT, Mono.fromSupplier(() -> {
 				LOG.info("The desktop portal did not answer within {}", PORTAL_TIMEOUT);
