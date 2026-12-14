@@ -45,10 +45,14 @@ class InstallsApplicationTests {
 
 	private static final Map<String, byte[]> FILES = new ConcurrentHashMap<>();
 
+	/** The files the local release page was asked for. */
+	private static final java.util.Set<String> REQUESTED = ConcurrentHashMap.newKeySet();
+
 	private static final DisposableServer SERVER = HttpServer.create()
 		.host("127.0.0.1")
 		.port(0)
 		.route(routes -> routes.get("/{file}", (request, response) -> {
+			REQUESTED.add(request.param("file"));
 			byte[] content = FILES.get(request.param("file"));
 			return content == null ? response.status(404).send() : response.sendByteArray(Mono.just(content));
 		}).get("/slow/{file}", (request, response) -> response.sendByteArray(Mono.delay(Duration.ofSeconds(60))
@@ -163,6 +167,23 @@ class InstallsApplicationTests {
 		});
 		assertThat(settings.current().engines()).noneMatch(each -> each.catalogue() != null
 				&& each.catalogue().id().equals("liar"));
+	}
+
+	@Test
+	void namesASharedLibraryThisComputerLacksAndDownloadsNothing() {
+		CatalogueEngine.Build plain = build("needs", "none", "needs-library", fakeEngine(), "needs");
+		CatalogueEngine.Build needs = new CatalogueEngine.Build(plain.name(), plain.os(), plain.arch(), plain.requires(),
+				plain.avoid(), List.of("libbestnode-missing.so.7"), plain.archive(), plain.url(), plain.sha256(),
+				plain.size(), plain.executable());
+		CATALOGUE.set(List.of(engine("needy", "1", "FakeEngine", needs)));
+		installs.install(List.of("needy")).block(Duration.ofSeconds(10));
+		await().atMost(Duration.ofSeconds(30)).until(() -> !installs.busy());
+		assertThat(installs.jobs()).filteredOn(job -> job.id().equals("needy")).singleElement().satisfies(job -> {
+			assertThat(job.state()).isEqualTo(Installs.State.FAILED);
+			assertThat(job.failure()).isEqualTo("Needy needs the system library libbestnode-missing.so.7, which this "
+					+ "computer does not have; install it with the system's package manager and try again");
+		});
+		assertThat(REQUESTED).doesNotContain("needs-library");
 	}
 
 	@Test

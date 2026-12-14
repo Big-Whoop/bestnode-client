@@ -126,6 +126,33 @@ class CatalogueTests {
 			.hasMessageContaining("HTTPS");
 	}
 
+	@Test
+	void plentyChessOnLinuxNeedsLibnumaAndALibraryIsAFileName() {
+		assertThat(engines.stream().filter(engine -> engine.id().equals("plentychess")).flatMap(engine -> engine.builds().stream())
+			.filter(build -> build.os().contains("linux") && build.arch().contains("x86-64")))
+			.isNotEmpty()
+			.allSatisfy(build -> assertThat(build.libraries()).containsExactly("libnuma.so.1"));
+		String path = """
+				catalogue: 1
+				engines:
+				  - id: x
+				    name: X
+				    version: "1"
+				    licence: MIT
+				    licence-url: https://example.org/LICENSE
+				    source: https://example.org/x
+				    id-name: X
+				    builds:
+				      - { name: a, os: [linux], arch: [x86-64], libraries: [/tmp/libx.so], archive: none,
+				          url: https://example.org/x,
+				          sha256: 0000000000000000000000000000000000000000000000000000000000000000, size: 1,
+				          executable: x }
+				""";
+		assertThatThrownBy(() -> ShippedCatalogue.parse(path.getBytes(StandardCharsets.UTF_8)))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("library");
+	}
+
 	private static Map<String, String> first(Processor processor) {
 		return engines.stream()
 			.filter(engine -> !engine.fitting(processor).isEmpty())

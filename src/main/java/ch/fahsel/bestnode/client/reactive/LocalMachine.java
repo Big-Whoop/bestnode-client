@@ -473,6 +473,30 @@ public final class LocalMachine implements AutoCloseable {
 		}).subscribeOn(scheduler);
 	}
 
+	/**
+	 * The shared libraries of the list the dynamic linker would not find on this machine (F25): on Linux a library
+	 * counts as present when the linker's cache {@code /etc/ld.so.cache} names it or it lies in one of the usual
+	 * library folders; on other systems the list does not apply and nothing is missing.
+	 */
+	public Mono<List<String>> missingLibraries(List<String> libraries) {
+		if (libraries.isEmpty() || !System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
+			return Mono.just(List.of());
+		}
+		return Mono.fromCallable(() -> {
+			Path cache = Path.of("/etc/ld.so.cache");
+			String cached = Files.isReadable(cache)
+					? new String(Files.readAllBytes(cache), java.nio.charset.StandardCharsets.ISO_8859_1) : "";
+			String triplet = System.getProperty("os.arch", "").equals("aarch64") ? "aarch64-linux-gnu"
+					: "x86_64-linux-gnu";
+			List<Path> folders = List.of(Path.of("/lib"), Path.of("/lib64"), Path.of("/usr/lib"), Path.of("/usr/lib64"),
+					Path.of("/usr/local/lib"), Path.of("/lib", triplet), Path.of("/usr/lib", triplet));
+			return libraries.stream()
+				.filter(library -> !cached.contains(library + "\0")
+						&& folders.stream().noneMatch(folder -> Files.exists(folder.resolve(library))))
+				.toList();
+		}).subscribeOn(scheduler);
+	}
+
 	/** The time a file was last written, empty if it does not exist. */
 	public Mono<Optional<java.time.Instant>> modified(Path file) {
 		return Mono.fromCallable(() -> Files.exists(file)

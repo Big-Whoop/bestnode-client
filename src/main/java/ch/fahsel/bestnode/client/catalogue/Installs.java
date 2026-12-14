@@ -310,8 +310,14 @@ public class Installs implements SmartLifecycle {
 		LOG.info("Downloading the {} build of {} {} from {}", build.name(), engine.name(), engine.version(),
 				build.url());
 		state(engine.id(), view -> view.downloading(build.name(), 0, build.size()));
-		Mono<Path> downloaded = downloads.download(build, download,
-				bytes -> state(engine.id(), view -> view.downloading(build.name(), bytes, build.size())));
+		Mono<Path> downloaded = machine.missingLibraries(build.libraries())
+			.flatMap(missing -> missing.isEmpty() ? Mono.just(missing)
+					: Mono.error(new CatalogueException(engine.name() + " needs the system "
+							+ (missing.size() == 1 ? "library " : "libraries ") + String.join(", ", missing)
+							+ ", which this computer does not have; install it with the system's package manager "
+							+ "and try again")))
+			.then(downloads.download(build, download,
+					bytes -> state(engine.id(), view -> view.downloading(build.name(), bytes, build.size()))));
 		Mono<Path> cancelled = Mono.defer(() -> cancels.getOrDefault(engine.id(), Sinks.empty()).asMono())
 			.then(Mono.error(() -> new CatalogueException("cancelled")));
 		Mono<Path> unpacked = Mono.firstWithSignal(downloaded, cancelled)

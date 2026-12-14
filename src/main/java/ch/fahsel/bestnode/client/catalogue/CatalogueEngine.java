@@ -30,6 +30,9 @@ public record CatalogueEngine(String id, String name, String version, String des
 
 	private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
 
+	/** A shared library's file name, as the dynamic linker looks it up: {@code libnuma.so.1}. */
+	private static final Pattern LIBRARY = Pattern.compile("lib[A-Za-z0-9_+-]+(\\.[A-Za-z0-9_+-]+)*\\.so(\\.[0-9]+)*");
+
 	/** Whether the text is a catalogue id, so that it can name a folder. */
 	public static boolean validId(String id) {
 		return id != null && ID.matcher(id).matches();
@@ -72,6 +75,8 @@ public record CatalogueEngine(String id, String name, String version, String des
 	 * @param arch the architectures it runs on: {@code x86-64}, {@code arm64}
 	 * @param requires the levels and features the processor needs (see {@link Processor})
 	 * @param avoid the features that make another build the better choice, e.g. {@code slow-pext}
+	 * @param libraries the shared libraries the program loads that a Linux system does not always have, e.g.
+	 *     {@code libnuma.so.1}; a build is installed only where every one of them is found
 	 * @param archive {@code none}, {@code zip}, {@code tar} or {@code tar.gz}
 	 * @param url where it is downloaded from, over HTTPS
 	 * @param sha256 the SHA-256 of the download, lower-case hex
@@ -79,7 +84,13 @@ public record CatalogueEngine(String id, String name, String version, String des
 	 * @param executable the program's path in the archive, or the file name it is saved under for {@code none}
 	 */
 	public record Build(String name, List<String> os, List<String> arch, List<String> requires, List<String> avoid,
-			String archive, URI url, String sha256, long size, String executable) {
+			List<String> libraries, String archive, URI url, String sha256, long size, String executable) {
+
+		/** A build that needs no shared library beyond the system's own. */
+		public Build(String name, List<String> os, List<String> arch, List<String> requires, List<String> avoid,
+				String archive, URI url, String sha256, long size, String executable) {
+			this(name, os, arch, requires, avoid, List.of(), archive, url, sha256, size, executable);
+		}
 
 		/** @throws IllegalArgumentException naming what breaks the catalogue's rules */
 		public Build {
@@ -87,6 +98,7 @@ public record CatalogueEngine(String id, String name, String version, String des
 			arch = arch == null ? List.of() : List.copyOf(arch);
 			requires = requires == null ? List.of() : List.copyOf(requires);
 			avoid = avoid == null ? List.of() : List.copyOf(avoid);
+			libraries = libraries == null ? List.of() : List.copyOf(libraries);
 			if (name == null || os.isEmpty() || arch.isEmpty() || url == null || executable == null) {
 				throw new IllegalArgumentException("a build needs a name, os, arch, url and executable");
 			}
@@ -94,6 +106,10 @@ public record CatalogueEngine(String id, String name, String version, String des
 					|| arch.stream().anyMatch(label -> Processor.Arch.ofLabel(label) == Processor.Arch.OTHER)) {
 				throw new IllegalArgumentException("the build " + name + " names an unknown system or architecture: "
 						+ os + " " + arch);
+			}
+			if (libraries.stream().anyMatch(library -> !LIBRARY.matcher(library).matches())) {
+				throw new IllegalArgumentException("the build " + name + " names a library that is not a file name: "
+						+ libraries);
 			}
 			Archives.Kind.ofLabel(archive);
 			if (!"https".equals(url.getScheme()) && !("http".equals(url.getScheme()) && loopback(url.getHost()))) {

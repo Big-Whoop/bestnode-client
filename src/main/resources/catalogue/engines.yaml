@@ -3,6 +3,8 @@
 # first whose system, architecture and instruction sets fit is downloaded; one that dies of an illegal instruction
 # makes way for the next. Engines are downloaded straight from their projects' release pages; BestNode passes on
 # nothing (no mirror). Licences checked against each project's LICENSE file at the pinned tag on 2026-12-14.
+# `libraries` names the shared libraries a Linux build loads beyond glibc, libstdc++ and libgcc (readelf -d, NEEDED):
+# the client installs such a build only where each is found, and tells the user what to install otherwise.
 catalogue: 1
 engines:
   - id: stockfish
@@ -150,6 +152,7 @@ engines:
         os: [linux]
         arch: [x86-64]
         requires: [x86-64-v4, avx512-vbmi2]
+        libraries: [libnuma.so.1]
         archive: none
         url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx512vbmi2
         sha256: 73737b1fb3b84f1d7c921fcee9a967f5414af4feebc08205fca5f616e8231602
@@ -159,6 +162,7 @@ engines:
         os: [linux]
         arch: [x86-64]
         requires: [x86-64-v4]
+        libraries: [libnuma.so.1]
         archive: none
         url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx512
         sha256: b1d56cebe5a0b54b1006f94cb49709829b56bd008a94430b778f50c43142104a
@@ -169,6 +173,7 @@ engines:
         arch: [x86-64]
         requires: [x86-64-v3]
         avoid: [slow-pext]
+        libraries: [libnuma.so.1]
         archive: none
         url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-bmi2
         sha256: 42ecf34dfb60c628921b67704cc0364b4444f5dfccfac7ea1d644ec5da27d904
@@ -178,6 +183,7 @@ engines:
         os: [linux]
         arch: [x86-64]
         requires: [x86-64-v3]
+        libraries: [libnuma.so.1]
         archive: none
         url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx2
         sha256: bd3e811ee696cb602d716c48601b3298dd1944624d71ed6f1e1db86c0f0980ee
@@ -187,6 +193,7 @@ engines:
         os: [linux]
         arch: [x86-64]
         requires: [x86-64-v2]
+        libraries: [libnuma.so.1]
         archive: none
         url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-ssse3
         sha256: 9440bedfd5373c5dc00b01e90b4a7acfb50057207b756f60690ccf2ba796d37f
@@ -196,6 +203,7 @@ engines:
         os: [linux]
         arch: [x86-64]
         requires: []
+        libraries: [libnuma.so.1]
         archive: none
         url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-generic
         sha256: 60e552dfc6274f5bbf1ada171f721ec5e7c08019a031844c542d4e12c91f6f64

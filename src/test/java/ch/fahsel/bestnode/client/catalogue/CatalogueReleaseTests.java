@@ -17,6 +17,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Acceptance criterion 14 of F25: every Linux build of this machine's architecture is downloaded from its project's
@@ -26,6 +28,8 @@ import org.junit.jupiter.api.io.TempDir;
  */
 @Tag("catalogue-release")
 class CatalogueReleaseTests {
+
+	private static final Logger LOG = LoggerFactory.getLogger(CatalogueReleaseTests.class);
 
 	@TempDir
 	Path folder;
@@ -55,11 +59,16 @@ class CatalogueReleaseTests {
 					Path program = folder.resolve(engine.id()).resolve(build.name()).resolve(build.fileName());
 					machine.unpack(archive, build.archiveKind(), build.executable(), program).block(Duration.ofMinutes(1));
 					assertThat(program).as(engine.id() + " " + build.name()).isExecutable();
-					if (build.fits(here)) {
+					List<String> missing = machine.missingLibraries(build.libraries()).block(Duration.ofSeconds(10));
+					if (build.fits(here) && !missing.isEmpty()) {
+						LOG.warn("Not running {} {}: this machine lacks {}", engine.id(), build.name(), missing);
+					}
+					else if (build.fits(here)) {
 						Answer answer = uci(program);
 						if (!answer.idName().startsWith(engine.idName())) {
 							failures.add(engine.id() + " " + build.name() + " (exit " + answer.exit() + ", processor "
-									+ here + "):\n" + answer.output());
+									+ here + "; a missing shared library belongs in the build's libraries):\n"
+									+ answer.output());
 						}
 						ran++;
 					}
