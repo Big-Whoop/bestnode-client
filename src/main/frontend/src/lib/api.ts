@@ -76,6 +76,8 @@ export const api = {
   connect: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/connect`, {}),
   authorize: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/authorize`, {}),
   disconnect: (when: 'now' | 'after-games') => call<void>('POST', '/api/disconnect', { when }),
+  /** Ends a seat held by a pause on the server (F24): its engine quits, the game continues later with a fresh one. */
+  release: (gameId: string, color: 'white' | 'black') => call<void>('POST', `/api/games/${enc(gameId)}/${color}/release`, {}),
   changeLimits: (loaded: number | null, busy: number | null) => call<Settings>('PUT', '/api/limits', { loaded, busy }),
   files: (path: string | null, executables: boolean) =>
     call<FilesView>(

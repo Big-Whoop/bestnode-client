@@ -17,6 +17,7 @@ import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.SeatMessage;
@@ -57,6 +58,10 @@ import reactor.core.publisher.Sinks;
  * seat again after a sign-in, the seat answers {@code ready} at once with the running engine; a {@code go} for a
  * position it has already answered is answered with the same {@code bestmove} again, and a seat that is not assigned
  * again within {@code bestnode.reassign-timeout} (30 s) after a sign-in ends.
+ *
+ * <p>A seat told to {@code hold} by an admin's pause (F24) stops pondering and keeps its engine until the next
+ * {@code go} or {@code end}, without the reassign timeout, across lost connections and server restarts; its owner can
+ * release it, which ends the seat.
  */
 @Component
 public class Games {
@@ -79,6 +84,9 @@ public class Games {
 	private final PlayProperties properties;
 
 	private final Machine machine;
+
+	/** The seats held by an admin's pause (F24), with what releases each; for the web UI. */
+	private final Map<Seat, Sinks.One<String>> held = new ConcurrentHashMap<>();
 
 	/** The UCI {@code id name} each engine reported when it was read last, by key (F23); kept in memory only. */
 	private final Map<String, String> idNames = new ConcurrentHashMap<>();
@@ -120,6 +128,22 @@ public class Games {
 	/** How many games the engine plays now (F20). */
 	public int games(String engineName) {
 		return machine.games(engineName);
+	}
+
+	/** Whether the seat is held by an admin's pause (F24). */
+	public boolean held(UUID gameId, Color color) {
+		return held.containsKey(new Seat(gameId, color));
+	}
+
+	/**
+	 * Ends a seat held by an admin's pause (F24): its engine quits and the server gets {@code end}, which for a held
+	 * game is no failure; the game continues later with a fresh engine.
+	 *
+	 * @return false when the seat is not held
+	 */
+	public boolean release(UUID gameId, Color color, String reason) {
+		Sinks.One<String> release = held.get(new Seat(gameId, color));
+		return release != null && release.tryEmitValue(reason).isSuccess();
 	}
 
 	/** How many engines are loaded and busy now, against the limits. */
@@ -259,6 +283,10 @@ public class Games {
 			// The server assigned the seat again after a sign-in (F12): ready at once, also while the engine searches.
 			Sinks.Many<SeatMessage> again = Sinks.many().multicast().directBestEffort();
 			AtomicReference<List<String>> lastGo = new AtomicReference<>();
+			// Held by an admin's pause (F24) until the next go or end; the owner may release it.
+			Seat seat = new Seat(assign.gameId(), assign.color());
+			Sinks.One<String> release = Sinks.one();
+			AtomicBoolean holding = new AtomicBoolean();
 			Flux<SeatMessage> conversation = engine.start(info -> options(engineName, info, assign))
 				.then(engine.newGame())
 				.thenMany(Flux.concat(Mono.just(new Ready(assign.gameId(), assign.color())),
@@ -270,9 +298,18 @@ public class Games {
 									// an end while the engine thinks stops the search, so that quit follows at once
 									ended.set(true);
 									stopped.tryEmitNext(searches.get());
+									unhold(seat, release, holding);
+								}
+								case Hold hold -> {
+									if (!holding.getAndSet(true)) {
+										LOG.info("Game {}: held by a pause on the server; {} stays loaded", assign.gameId(),
+												engineName);
+									}
+									held.put(seat, release);
 								}
 								// a go for the position of the last one is answered again, not searched again
 								case Go go -> {
+									unhold(seat, release, holding);
 									if (!go.moves().equals(lastGo.getAndSet(go.moves()))) {
 										searches.incrementAndGet();
 									}
@@ -304,20 +341,28 @@ public class Games {
 									stopped.asFlux().filter(search -> search == received.search()),
 									arrived.asFlux().filter(arrival -> arrival > received.arrival()).next().then()))))
 				.onErrorResume(error -> Flux.just(end(assign, failure(engine, error))))
-				.doFinally(signal -> done.tryEmitEmpty());
+				.doFinally(signal -> {
+					done.tryEmitEmpty();
+					held.remove(seat, release);
+				});
 			Mono<SeatMessage> exited = engine.run()
 				.then(Mono.defer(() -> ended.get() ? Mono.<SeatMessage>empty()
 						: Mono.just(end(assign, engine.name() + " exited during the game"))))
 				.takeUntilOther(done.asMono());
 			// After a sign-in the seat waits for its assign; one that does not come means the game is over for it.
+			// A held seat waits as long as it takes (F24).
 			Flux<SeatMessage> orphaned = Flux.merge(signIns.map(signIn -> Boolean.TRUE),
 					again.asFlux().map(ready -> Boolean.FALSE))
-				.switchMap(waiting -> waiting ? Mono.delay(properties.reassignTimeout())
+				.switchMap(waiting -> waiting && !holding.get() ? Mono.delay(properties.reassignTimeout())
 					.map(late -> end(assign, "the server did not assign the seat again within "
 							+ properties.reassignTimeout().toSeconds() + " s after the sign-in"))
 						: Mono.<SeatMessage>empty());
+			Mono<SeatMessage> released = release.asMono().map(reason -> {
+				LOG.info("Game {}: the held seat of {} is released: {}", assign.gameId(), engineName, reason);
+				return end(assign, reason);
+			});
 			return Flux.merge(conversation, exited, again.asFlux().takeUntilOther(done.asMono()),
-					orphaned.takeUntilOther(done.asMono()))
+					orphaned.takeUntilOther(done.asMono()), released.takeUntilOther(done.asMono()))
 				.takeUntil(End.class::isInstance);
 		});
 	}
@@ -335,7 +380,8 @@ public class Games {
 				}
 				yield quit(engine).thenMany(Flux.empty());
 			}
-			case Stop stop -> seating.pondering().getAndSet(null) != null
+			// held by a pause (F24): pondering stops, the engine stays loaded with its hash
+			case Stop _, Hold _ -> seating.pondering().getAndSet(null) != null
 					? engine.stopPondering().thenMany(Flux.empty())
 					: Flux.empty();
 			// answered with ready as it arrived
@@ -555,6 +601,13 @@ public class Games {
 			case EngineException failed -> failed.getMessage();
 			default -> engine.name() + " failed: " + error.getClass().getSimpleName();
 		};
+	}
+
+	/** The seat is no longer held: a go or an end arrived (F24). */
+	private void unhold(Seat seat, Sinks.One<String> release, AtomicBoolean holding) {
+		if (holding.getAndSet(false)) {
+			held.remove(seat, release);
+		}
 	}
 
 	private static End end(Assign assign, String reason) {

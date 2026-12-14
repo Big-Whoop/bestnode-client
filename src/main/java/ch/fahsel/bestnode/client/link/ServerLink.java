@@ -12,6 +12,7 @@ import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
 import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Hello;
 import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Message;
@@ -339,7 +340,9 @@ public class ServerLink {
 					playing.tryEmitNext(List.of());
 				})
 				.thenMany(Flux.empty());
-			Flux<Void> draining = drain.doOnSuccess(done -> seated.drain())
+			// Held seats end on a disconnect: their games continue later with fresh engines (F24).
+			Flux<Void> draining = drain.doOnSuccess(done -> seated.drain()
+				.forEach(seat -> games.release(seat.gameId(), seat.color(), "disconnected by the client's owner")))
 				.then(seated.finished())
 				.then(Mono.<Void>fromRunnable(() -> seated.complete(seats)))
 				.flux();
@@ -510,9 +513,18 @@ public class ServerLink {
 	 * @param whiteMs white's clock as of the last {@code go}
 	 * @param blackMs black's clock as of the last {@code go}
 	 * @param url the game's page on the server
+	 * @param heldSince since when an admin's pause holds the game (F24), or {@code null}
 	 */
 	public record GameView(UUID gameId, Color color, String engine, String opponent, String tournament, String round,
-			TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url) {
+			TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url,
+			Instant heldSince) {
+
+		/** A game that is not held. */
+		public GameView(UUID gameId, Color color, String engine, String opponent, String tournament, String round,
+				TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url) {
+			this(gameId, color, engine, opponent, tournament, round, timeControl, since, moves, whiteMs, blackMs, url,
+					null);
+		}
 	}
 
 	/**
@@ -541,10 +553,15 @@ public class ServerLink {
 			return finished.asMono();
 		}
 
-		/** From now on new assignments are refused; finished completes when no game is left. */
-		synchronized void drain() {
+		/**
+		 * From now on new assignments are refused; finished completes when no game is left.
+		 *
+		 * @return the games held by an admin's pause, which would otherwise never end (F24)
+		 */
+		synchronized List<GameView> drain() {
 			draining = true;
 			changed();
+			return games.values().stream().filter(game -> game.heldSince() != null).toList();
 		}
 
 		synchronized boolean draining() {
@@ -586,6 +603,11 @@ public class ServerLink {
 				case Go go -> games.computeIfPresent(seat, (key, game) -> new GameView(game.gameId(), game.color(),
 						game.engine(), game.opponent(), game.tournament(), game.round(), game.timeControl(), game.since(),
 						go.moves().size(), go.whiteMs(), go.blackMs(), game.url()));
+				// held by an admin's pause until the next go or end (F24); the first hold's time stays
+				case Hold hold -> games.computeIfPresent(seat, (key, game) -> game.heldSince() != null ? game
+						: new GameView(game.gameId(), game.color(), game.engine(), game.opponent(), game.tournament(),
+								game.round(), game.timeControl(), game.since(), game.moves(), game.whiteMs(),
+								game.blackMs(), game.url(), Instant.now()));
 				case End end -> games.remove(seat);
 				default -> {
 					return;

@@ -13,6 +13,7 @@ import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Notation;
@@ -62,6 +63,8 @@ class GamesTests {
 	private final List<SeatMessage> all = new CopyOnWriteArrayList<>();
 
 	private Disposable playing;
+
+	private Games games;
 
 	@TempDir
 	Path directory;
@@ -569,6 +572,54 @@ class GamesTests {
 	}
 
 	@Test
+	void aHoldStopsPonderingAndKeepsTheEngineAcrossASignInWithoutTheReassignTimeout() {
+		Path log = directory.resolve("received");
+		Path pids = directory.resolve("pids");
+		play(FakeEngines.engine("fake", "--log", log.toString(), "--pid-file", pids.toString(), "--ponder"));
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+		next(Ready.class);
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		BestMove move = next(BestMove.class);
+		next(Info.class);
+
+		server.tryEmitNext(new Hold(GAME, Color.WHITE));
+
+		await().atMost(WAIT).until(() -> FakeEngines.received(log).contains("stop"));
+		await().atMost(WAIT).until(() -> games.held(GAME, Color.WHITE));
+		// the connection is lost and comes back; the server restarts and takes longer than the reassign timeout
+		signIns.tryEmitNext(1L);
+		sent.clear();
+		assertThat(poll(Duration.ofSeconds(4))).as("held: no end after the reassign timeout").isNull();
+		server.tryEmitNext(tournamentAssign(GAME, Color.WHITE, 1, true));
+		assertThat(next()).isEqualTo(new Ready(GAME, Color.WHITE));
+		server.tryEmitNext(new Hold(GAME, Color.WHITE));
+		// resumed: the same process searches the next position
+		server.tryEmitNext(new Go(GAME, Color.WHITE, List.of(move.move(), "e7e5"), 59_000, 60_000, 0, 0));
+		assertThat(next(BestMove.class)).isNotEqualTo(move);
+		assertThat(games.held(GAME, Color.WHITE)).isFalse();
+		assertThat(FakeEngines.pids(pids)).hasSize(1);
+		assertThat(all).filteredOn(End.class::isInstance).isEmpty();
+	}
+
+	@Test
+	void aHeldSeatReleasedByItsOwnerEndsAndItsEngineQuits() {
+		Path log = directory.resolve("received");
+		play(FakeEngines.engine("fake", "--log", log.toString()));
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		assertThat(games.release(GAME, Color.WHITE, "released")).as("not held yet").isFalse();
+		server.tryEmitNext(new Hold(GAME, Color.WHITE));
+		await().atMost(WAIT).until(() -> games.held(GAME, Color.WHITE));
+
+		assertThat(games.release(GAME, Color.WHITE, "released by the client's owner")).isTrue();
+
+		assertThat(next(End.class)).isEqualTo(new End(GAME, Color.WHITE, null, null, "released by the client's owner"));
+		await().atMost(WAIT).until(() -> FakeEngines.received(log).contains("quit")
+				|| !games.held(GAME, Color.WHITE) && games.load().loaded() == 0);
+		assertThat(games.held(GAME, Color.WHITE)).isFalse();
+	}
+
+	@Test
 	void doesNotPonderWhenTheTournamentDoesNot() {
 		Path log = directory.resolve("received");
 		play(FakeEngines.engine("fake", "--log", log.toString(), "--ponder"));
@@ -630,7 +681,8 @@ class GamesTests {
 
 	private void play(Limits limits, EngineProperties.Engine... engines) {
 		List<String> names = java.util.Arrays.stream(engines).map(EngineProperties.Engine::name).toList();
-		playing = games(limits, engines).play(() -> names, server.asFlux(), signIns.asFlux()).subscribe(message -> {
+		games = games(limits, engines);
+		playing = games.play(() -> names, server.asFlux(), signIns.asFlux()).subscribe(message -> {
 			all.add(message);
 			sent.add(message);
 		});

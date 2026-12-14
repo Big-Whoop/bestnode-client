@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
-import { describe, tone } from '@/lib/connection';
+import { describe, heldGames, heldWarning, tone } from '@/lib/connection';
 import { useLive } from '@/lib/live';
 import { announcedSnapshot } from '@/lib/reconnect';
 import { usePage, type Page } from '@/lib/router';
@@ -72,7 +72,13 @@ export function App() {
           {!live.online && <span className="text-danger">· client not reachable</span>}
         </div>
       </header>
-      {changedSinceConnect && connection?.server && (
+      {changedSinceConnect && connection?.server && heldGames(games).length > 0 && (
+        <div className="border-warning mb-3 rounded-md border px-3 py-2 text-sm">
+          Engines or limits changed since the client connected. Reconnect once the pause on the server is over:{' '}
+          {heldWarning(heldGames(games).length)}
+        </div>
+      )}
+      {changedSinceConnect && connection?.server && heldGames(games).length === 0 && (
         <div className="border-warning mb-3 flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm">
           <span className="flex-1">
             Engines or limits changed since the client connected. The server learns about them when the client connects again.

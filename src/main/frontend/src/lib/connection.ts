@@ -88,3 +88,24 @@ export function timeControl(tc: { initialMs: number; incrementMs: number } | nul
 export function disconnectAction(phase: Phase, runningGames: number): 'now' | 'ask' {
   return phase === 'DISCONNECTING' || runningGames === 0 ? 'now' : 'ask';
 }
+
+/** The games held by a pause on the server (F24): their engines stay loaded until the game goes on. */
+export function heldGames<T extends { heldSince?: string | null }>(games: T[]): T[] {
+  return games.filter((game) => game.heldSince != null);
+}
+
+/** What a held seat shows on the Status tab (F24). */
+export function heldText(
+  heldSince: string,
+  time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+): string {
+  return `held: paused by the server since ${time(heldSince)}, engine kept loaded`;
+}
+
+/** What the disconnect dialog says about held engines (F24); empty without any. */
+export function heldWarning(held: number): string {
+  if (held === 0) {
+    return '';
+  }
+  return `${held} ${held === 1 ? 'engine is' : 'engines are'} held for paused games. Disconnecting unloads ${held === 1 ? 'it' : 'them'}; ${held === 1 ? 'its game continues' : 'their games continue'} later with ${held === 1 ? 'a fresh engine' : 'fresh engines'}.`;
+}

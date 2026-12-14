@@ -137,6 +137,8 @@ export interface GameView {
   whiteMs: number | null;
   blackMs: number | null;
   url: string;
+  /** Since when an admin's pause on the server holds the game (F24); the engine stays loaded. */
+  heldSince?: string | null;
 }
 
 export interface Load {

@@ -1,5 +1,7 @@
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { clock, describe, reconnecting, timeControl } from '@/lib/connection';
+import { api } from '@/lib/api';
+import { clock, describe, heldText, reconnecting, timeControl } from '@/lib/connection';
 import { gameEngineText } from '@/lib/budget';
 import type { Live } from '@/lib/live';
 import type { Settings } from '@/lib/types';
@@ -102,9 +104,25 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
                       {clock(game.whiteMs)} / {clock(game.blackMs)}
                     </td>
                     <td className="px-3 py-1.5">
-                      <a href={game.url} target="_blank" rel="noreferrer" className="text-link hover:underline">
-                        Watch
-                      </a>
+                      <span className="flex items-center gap-3">
+                        {game.heldSince && (
+                          <>
+                            <span className="text-warning" data-held>
+                              {heldText(game.heldSince)}
+                            </span>
+                            <Button
+                              variant="outline"
+                              title="Unloads the engine; the game continues later with a fresh one"
+                              onClick={() => void api.release(game.gameId, game.color).catch(() => undefined)}
+                            >
+                              Release
+                            </Button>
+                          </>
+                        )}
+                        <a href={game.url} target="_blank" rel="noreferrer" className="text-link hover:underline">
+                          Watch
+                        </a>
+                      </span>
                     </td>
                   </tr>
                 ))}
