@@ -153,6 +153,7 @@ class UiApi {
 			.DELETE("/api/servers/{id}", this::removeServer)
 			.POST("/api/servers/{id}/connect", this::connect)
 			.POST("/api/servers/{id}/authorize", this::authorize)
+			.POST("/api/servers/{id}/sign-in", this::signIn)
 			.POST("/api/disconnect", this::disconnect)
 			.POST("/api/games/{gameId}/{color}/release", this::release)
 			.PUT("/api/play", this::savePlay)
@@ -472,6 +473,12 @@ class UiApi {
 	private Mono<ServerResponse> connect(ServerRequest request) {
 		String id = request.pathVariable("id");
 		return idle().then(Mono.fromRunnable(() -> connections.connect(id))).then(ServerResponse.accepted().build());
+	}
+
+	/** Asks the server for a new token, approved in the browser, and saves it without connecting (F25). */
+	private Mono<ServerResponse> signIn(ServerRequest request) {
+		String id = request.pathVariable("id");
+		return Mono.fromRunnable(() -> connections.signIn(id)).then(ServerResponse.accepted().build());
 	}
 
 	/** Asks the server for a new token, approved in the browser, and connects with it (F05). */

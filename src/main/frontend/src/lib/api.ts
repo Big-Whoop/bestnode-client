@@ -1,4 +1,4 @@
-import type { AutoJoin, AutoJoinPick, FilesView, OptionsView, Settings } from '@/lib/types';
+import type { AutoJoin, AutoJoinPick, CatalogueView, FilesView, LoginItem, OptionsView, Settings, SetupView, Share } from '@/lib/types';
 
 /** An error the client answered, with its message. */
 export class ApiError extends Error {
@@ -70,7 +70,9 @@ export const api = {
   /** Answers with the key the new engine was given (F23). */
   addEngine: (body: EngineBody) => call<{ key: string; settings: Settings }>('POST', '/api/engines', body),
   changeEngine: (key: string, body: EngineBody) => call<Settings>('PUT', `/api/engines/${enc(key)}`, body),
-  removeEngine: (key: string) => call<Settings>('DELETE', `/api/engines/${enc(key)}`),
+  /** With files, a catalogue engine's downloaded files are deleted too (F25). */
+  removeEngine: (key: string, files = false) =>
+    call<Settings>('DELETE', `/api/engines/${enc(key)}${files ? '?files=true' : ''}`),
   enableEngine: (key: string, enabled: boolean) =>
     call<Settings>('POST', `/api/engines/${enc(key)}/enabled`, { enabled }),
   knownOptions: (key: string) => call<OptionsView | undefined>('GET', `/api/engines/${enc(key)}/options`),
@@ -84,9 +86,26 @@ export const api = {
   removeServer: (id: string) => call<Settings>('DELETE', `/api/servers/${enc(id)}`),
   connect: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/connect`, {}),
   authorize: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/authorize`, {}),
+  /** The setup wizard's sign-in (F25): the token is saved, the client stays offline with the account. */
+  signIn: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/sign-in`, {}),
   disconnect: (when: 'now' | 'after-games') => call<void>('POST', '/api/disconnect', { when }),
   /** Ends a seat held by a pause on the server (F24): its engine quits, the game continues later with a fresh one. */
   release: (gameId: string, color: 'white' | 'black') => call<void>('POST', `/api/games/${enc(gameId)}/${color}/release`, {}),
+  /** The catalogue's engines as this machine sees them (F25). */
+  catalogue: () => call<CatalogueView[]>('GET', '/api/catalogue'),
+  catalogueSize: (id: string) => call<{ bytes: number }>('GET', `/api/catalogue/${enc(id)}/size`),
+  /** Answers 202 at once; the progress comes as catalogue events. */
+  install: (ids: string[]) => call<void>('POST', '/api/catalogue/install', { ids }),
+  updateEngine: (key: string) => call<void>('POST', `/api/engines/${enc(key)}/update`, {}),
+  previousEngine: (key: string) => call<void>('POST', `/api/engines/${enc(key)}/previous`, {}),
+  setup: () => call<SetupView>('GET', '/api/setup'),
+  saveShare: (share: Share) => call<Settings>('PUT', '/api/setup/share', { share }),
+  savePlaySetup: (body: { autoJoin: string[]; connectAtStart: string | null; startAtLogin: boolean | null }) =>
+    call<Settings>('PUT', '/api/setup/play', body),
+  loginItem: (enabled: boolean) => call<LoginItem>('PUT', '/api/login-item', { enabled }),
+  connectAtStart: (id: string, enabled: boolean) =>
+    call<Settings>('PUT', `/api/servers/${enc(id)}/connect-at-start`, { enabled }),
+  quit: () => call<void>('POST', '/api/quit', {}),
   files: (path: string | null, executables: boolean) =>
     call<FilesView>(
       'GET',

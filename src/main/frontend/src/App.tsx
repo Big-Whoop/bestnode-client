@@ -1,3 +1,7 @@
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { api } from '@/lib/api';
 import { describe, tone } from '@/lib/connection';
 import { useLive } from '@/lib/live';
 import { usePage, type Page } from '@/lib/router';
@@ -6,6 +10,7 @@ import { EnginesPage } from '@/pages/EnginesPage';
 import { GeneralPage } from '@/pages/GeneralPage';
 import { PlayPage } from '@/pages/PlayPage';
 import { ServersPage } from '@/pages/ServersPage';
+import { SetupWizard } from '@/pages/SetupWizard';
 import { StatusPage } from '@/pages/StatusPage';
 
 const TONES = { success: 'bg-success', warning: 'bg-warning', danger: 'bg-danger', muted: 'bg-muted-foreground' };
@@ -14,6 +19,7 @@ export function App() {
   const page = usePage();
   const [live, replaceSettings] = useLive();
   const { settings, connection, games } = live;
+  const [quitting, setQuitting] = useState<'ask' | 'done' | null>(null);
 
   if (live.locked) {
     return (
@@ -23,6 +29,36 @@ export function App() {
           This browser has not been let in. The client listens beyond this machine, so open the address with the key that it wrote to its log at startup, or start
           the client again on its machine: it opens the UI in the default browser.
         </p>
+      </div>
+    );
+  }
+
+  if (quitting === 'done') {
+    return (
+      <div className="mx-auto max-w-xl p-6">
+        <h1 className="mb-2 text-lg font-bold">BestNode client</h1>
+        <p>The client has quit. Start it again from its icon; this page can be closed.</p>
+      </div>
+    );
+  }
+
+  const quit = () =>
+    api
+      .quit()
+      .then(() => setQuitting('done'))
+      .catch(() => setQuitting(null));
+
+  if (page === 'setup') {
+    return (
+      <div className="mx-auto max-w-4xl p-3 sm:p-4">
+        <header className="mb-3 flex items-center gap-4">
+          <span className="text-lg font-bold tracking-tight">BestNode client</span>
+          <span className="text-muted-foreground text-sm">Setup</span>
+          <a className="text-link ml-auto text-sm hover:underline" href="#/status">
+            Leave setup
+          </a>
+        </header>
+        <SetupWizard live={live} />
       </div>
     );
   }
@@ -49,13 +85,16 @@ export function App() {
           <span className={cn('inline-block h-2.5 w-2.5 rounded-full', TONES[connection ? tone(connection.phase) : 'muted'])} />
           <span>{connection ? describe(connection) : '…'}</span>
           {!live.online && <span className="text-danger">· client not reachable</span>}
+          <Button variant="outline" className="ml-2" onClick={() => (games.length > 0 ? setQuitting('ask') : quit())}>
+            Quit client
+          </Button>
         </div>
       </header>
       <main>
         {settings === null ? (
           <p className="text-muted-foreground">Loading…</p>
         ) : page === 'engines' ? (
-          <EnginesPage settings={settings} server={connection?.server ?? null} onSaved={replaceSettings} />
+          <EnginesPage settings={settings} server={connection?.server ?? null} catalogue={live.catalogue} onSaved={replaceSettings} />
         ) : page === 'play' ? (
           <PlayPage settings={settings} server={connection?.server ?? null} />
         ) : page === 'servers' ? (
@@ -66,6 +105,22 @@ export function App() {
           <StatusPage live={live} settings={settings} />
         )}
       </main>
+      {quitting === 'ask' && (
+        <Dialog title="Quit the client?" onClose={() => setQuitting(null)}>
+          <p className="text-sm">
+            {games.length === 1 ? 'A game runs' : `${games.length} games run`} on this client. Quitting ends its engines now; the server
+            decides what becomes of the games, as when the connection is lost.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setQuitting(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={quit}>
+              Quit client
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }
