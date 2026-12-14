@@ -171,7 +171,7 @@ export function EngineDialog({
             <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">3. Play</h3>
             <FootprintLine engine={saved} settings={settings} />
             <p className="text-muted-foreground text-xs">
-              Saving the executable or the options measures the engine again.{' '}
+              Changing the executable, its file or the options measures the engine again; an unchanged engine keeps its footprint.{' '}
               <a href="#/play" className="text-link hover:underline">
                 Set on the Play tab
               </a>

@@ -23,7 +23,9 @@ import reactor.core.publisher.Sinks;
 /**
  * Measures the engines' footprints (F22, ADR 0035 of bestnode-server): one engine after another, never two at once,
  * each stored with the engine in the settings file. A measurement that fails keeps the engine unmeasured and marks it
- * with the reason until it is measured again. Also checks the engines' command files after every change of the
+ * with the reason until it is measured again. An engine whose footprint is current (same command, arguments, folder,
+ * options and command file as when it was measured) keeps it and is not measured again, unless asked for explicitly.
+ * Also checks the engines' command files after every change of the
  * settings, so that a footprint of a changed file counts as stale.
  */
 @Component
@@ -37,7 +39,7 @@ public class Measurements implements SmartLifecycle {
 
 	private final Clock clock;
 
-	private final Sinks.Many<List<String>> requests = Sinks.many().unicast().onBackpressureBuffer();
+	private final Sinks.Many<Request> requests = Sinks.many().unicast().onBackpressureBuffer();
 
 	private final Sinks.Many<Instant> changed = Sinks.many().multicast().directBestEffort();
 
@@ -59,27 +61,45 @@ public class Measurements implements SmartLifecycle {
 	}
 
 	/**
-	 * Measures the engines one after another, after those asked for before; the measurement runs on after this
-	 * returns.
+	 * Measures those of the engines whose footprint is stale or missing, one after another, after those asked for
+	 * before; the measurement runs on after this returns.
 	 */
 	public void measure(List<String> engines) {
+		ask(engines, false);
+	}
+
+	/** Measures the engines again even where their footprint is current, one after another. */
+	public void measureAgain(List<String> engines) {
+		ask(engines, true);
+	}
+
+	/** Measures every enabled engine whose footprint is stale or missing, in the configured order. */
+	public void measureEnabled() {
+		measure(enabled());
+	}
+
+	/** Measures every enabled engine again, in the configured order, even where its footprint is current. */
+	public void measureEnabledAgain() {
+		measureAgain(enabled());
+	}
+
+	private List<String> enabled() {
+		return settings.current()
+			.engines()
+			.stream()
+			.filter(EngineProperties.Engine::enabled)
+			.map(EngineProperties.Engine::name)
+			.toList();
+	}
+
+	private void ask(List<String> engines, boolean again) {
 		if (engines.isEmpty()) {
 			return;
 		}
 		pending.incrementAndGet();
 		synchronized (requests) {
-			requests.tryEmitNext(List.copyOf(engines));
+			requests.tryEmitNext(new Request(List.copyOf(engines), again));
 		}
-	}
-
-	/** Measures every enabled engine, in the configured order. */
-	public void measureEnabled() {
-		measure(settings.current()
-			.engines()
-			.stream()
-			.filter(EngineProperties.Engine::enabled)
-			.map(EngineProperties.Engine::name)
-			.toList());
 	}
 
 	/** The measurement that runs, {@code null} while none does. */
@@ -150,9 +170,12 @@ public class Measurements implements SmartLifecycle {
 		return Integer.MIN_VALUE + 2000;
 	}
 
-	private Mono<Void> measureAll(List<String> engines) {
-		return Flux.range(0, engines.size())
-			.concatMap(index -> measureOne(engines.get(index), index + 1, engines.size()))
+	private Mono<Void> measureAll(Request request) {
+		return Flux.fromIterable(request.engines())
+			.concatMap(name -> due(name, request.again()))
+			.collectList()
+			.flatMapMany(engines -> Flux.range(0, engines.size())
+				.concatMap(index -> measureOne(engines.get(index), index + 1, engines.size())))
 			.onErrorResume(error -> {
 				LOG.error("Measuring the engines failed: {}", error.getMessage(), error);
 				return Mono.empty();
@@ -163,6 +186,33 @@ public class Measurements implements SmartLifecycle {
 				pending.decrementAndGet();
 				changed();
 			});
+	}
+
+	/**
+	 * The engine's name if it is to be measured: always when asked again, otherwise only when its footprint is missing,
+	 * failed or no longer fits its configuration or its command's file as it is now.
+	 */
+	private Mono<String> due(String name, boolean again) {
+		return Mono.defer(() -> {
+			EngineProperties.Engine engine = settings.current().engine(name).orElse(null);
+			if (engine == null) {
+				return Mono.empty();
+			}
+			if (again || engine.footprint() == null || failures.containsKey(name)) {
+				return Mono.just(name);
+			}
+			return settings.checkBinary(engine)
+				.map(binary -> engine.footprint().currentFor(engine, binary))
+				.onErrorReturn(false)
+				.defaultIfEmpty(false)
+				.flatMap(current -> {
+					if (current) {
+						LOG.info("{} is unchanged since it was measured; it keeps its footprint", name);
+						return Mono.empty();
+					}
+					return Mono.just(name);
+				});
+		});
 	}
 
 	private Mono<Void> measureOne(String name, int number, int total) {
@@ -197,6 +247,10 @@ public class Measurements implements SmartLifecycle {
 
 	private void changed() {
 		changed.tryEmitNext(clock.instant());
+	}
+
+	/** Engines asked to be measured, and whether also those whose footprint is current. */
+	private record Request(List<String> engines, boolean again) {
 	}
 
 	/**

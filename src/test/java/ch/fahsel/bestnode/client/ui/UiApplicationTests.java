@@ -179,17 +179,27 @@ class UiApplicationTests {
 		String broken = change("POST", "/api/engines", "{\"command\": \"/nonexistent/engine\"}").expectStatus()
 			.isCreated().expectBody(JsonNode.class).returnResult().getResponseBody().get("key").asString();
 		awaitMeasured();
-		Instant saved = Instant.now();
 		String order = "[\"fake\", \"" + third + "\", \"" + broken + "\"]";
+		// saving measures only what changed since its measurement: the fake engines keep their footprints
 		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isAccepted();
+		awaitMeasured();
+		var kept = settings.current().engine(third).orElseThrow().footprint();
+		assertThat(kept).isNotNull();
+		change("PUT", "/api/play", "{\"order\": " + order + "}").expectStatus().isAccepted();
+		awaitMeasured();
+		assertThat(settings.current().engine(third).orElseThrow().footprint()).isEqualTo(kept);
+
+		Instant saved = Instant.now();
+		change("POST", "/api/play/measure", "{}").expectStatus().isAccepted();
 		// no connection while the engines are measured: a server would see engines without footprints
 		change("POST", "/api/servers/none/connect", "{}").expectStatus().isEqualTo(HttpStatus.CONFLICT)
 			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("measur"));
+		change("POST", "/api/play/measure", "{}").expectStatus().isEqualTo(HttpStatus.CONFLICT);
 		awaitMeasured();
 
 		var first = settings.current().engine("fake").orElseThrow().footprint();
 		var second = settings.current().engine(third).orElseThrow().footprint();
-		// one after another, in the Play tab's order
+		// measured again on request, one after another, in the Play tab's order
 		assertThat(first.measuredAt()).isAfter(saved);
 		assertThat(second.measuredAt()).isAfter(first.measuredAt());
 		assertThat(settings.current().engine(broken).orElseThrow().footprint()).isNull();
