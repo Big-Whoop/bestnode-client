@@ -7,6 +7,12 @@ name: release
 on:
   push:
     tags: ['v*']
+  # the same from main without a tag (agents cannot push tags): the release creates the tag v<version> on this commit
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, MAJOR.MINOR.PATCH
+        required: true
 
 permissions:
   contents: read
@@ -27,12 +33,22 @@ jobs:
       - uses: actions/checkout@v5
       - id: version
         name: Version from the tag
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           # a release is MAJOR.MINOR.PATCH and nothing else: installed clients take releases/latest as an update,
           # so a pre-release tag must not become one, and jpackage refuses suffixes on Windows
-          version="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ "$GITHUB_REF_NAME" = main ] || { echo "a release is dispatched from main only"; exit 1; }
+            version="$INPUT_VERSION"
+            if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+              echo "the tag v$version exists already: release another version"; exit 1
+            fi
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
           if ! [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; then
-            echo "the tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH"; exit 1
+            echo "the version $version is not MAJOR.MINOR.PATCH"; exit 1
           fi
           protocol=$(sed -n 's/^bestnode-protocol = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
           [ -n "$protocol" ] || { echo "no bestnode-protocol version in gradle/libs.versions.toml"; exit 1; }
@@ -268,4 +284,4 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$REPOSITORY" --title "BestNode client $VERSION" --generate-notes
+        run: gh release create "v$VERSION" release/* --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "BestNode client $VERSION" --generate-notes

@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
@@ -42,6 +43,7 @@ class CatalogueReleaseTests {
 		try (LocalMachine machine = new LocalMachine()) {
 			Downloads downloads = new Downloads(machine, properties);
 			int ran = 0;
+			List<String> failures = new ArrayList<>();
 			for (CatalogueEngine engine : engines) {
 				for (CatalogueEngine.Build build : engine.builds()) {
 					if (!build.os().contains("linux") || !build.arch().contains(here.arch().label())) {
@@ -54,17 +56,25 @@ class CatalogueReleaseTests {
 					machine.unpack(archive, build.archiveKind(), build.executable(), program).block(Duration.ofMinutes(1));
 					assertThat(program).as(engine.id() + " " + build.name()).isExecutable();
 					if (build.fits(here)) {
-						assertThat(idName(program)).as(engine.id() + " " + build.name()).startsWith(engine.idName());
+						Answer answer = uci(program);
+						if (!answer.idName().startsWith(engine.idName())) {
+							failures.add(engine.id() + " " + build.name() + " (exit " + answer.exit() + ", processor "
+									+ here + "):\n" + answer.output());
+						}
 						ran++;
 					}
 					Files.delete(program);
 				}
 			}
+			assertThat(failures).as("builds that did not answer uci with their id name").isEmpty();
 			assertThat(ran).as("builds this processor ran").isPositive();
 		}
 	}
 
-	private static String idName(Path program) throws IOException, InterruptedException {
+	private record Answer(String idName, String exit, String output) {
+	}
+
+	private static Answer uci(Path program) throws IOException, InterruptedException {
 		// the output goes to a file, so a build that never answers is ended by the time limit instead of a read
 		Path output = Files.createTempFile(program.getParent(), "uci", ".txt");
 		Process process = new ProcessBuilder(program.toString()).redirectErrorStream(true)
@@ -73,11 +83,18 @@ class CatalogueReleaseTests {
 		try (OutputStream in = process.getOutputStream()) {
 			in.write("uci\nquit\n".getBytes(StandardCharsets.UTF_8));
 		}
-		if (!process.waitFor(30, TimeUnit.SECONDS)) {
-			process.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+		String exit;
+		if (process.waitFor(30, TimeUnit.SECONDS)) {
+			exit = String.valueOf(process.exitValue());
 		}
+		else {
+			process.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+			exit = "none, ended after 30 s";
+		}
+		List<String> lines = Files.readAllLines(output, StandardCharsets.UTF_8);
+		Files.delete(output);
 		String name = "";
-		for (String line : Files.readAllLines(output, StandardCharsets.UTF_8)) {
+		for (String line : lines) {
 			if (line.startsWith("id name ")) {
 				name = line.substring("id name ".length());
 			}
@@ -85,7 +102,7 @@ class CatalogueReleaseTests {
 				break;
 			}
 		}
-		Files.delete(output);
-		return name;
+		String shown = String.join("\n", lines.subList(0, Math.min(lines.size(), 20)));
+		return new Answer(name, exit, shown);
 	}
 }
