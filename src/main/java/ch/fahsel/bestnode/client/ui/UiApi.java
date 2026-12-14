@@ -4,6 +4,7 @@ import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.ShownNames;
 import ch.fahsel.bestnode.client.engine.UciOption;
 import ch.fahsel.bestnode.client.link.Connections;
 import ch.fahsel.bestnode.client.play.Games;
@@ -19,6 +20,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +29,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.convert.DurationStyle;
@@ -60,6 +63,13 @@ class UiApi {
 	private static final Duration HEARTBEAT = Duration.ofSeconds(15);
 
 	private static final Duration LOAD_INTERVAL = Duration.ofMillis(500);
+
+	/** The length of a new engine's key (F23). */
+	static final int KEY_LENGTH = 8;
+
+	private static final String KEY_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+	private static final SecureRandom RANDOM = new SecureRandom();
 
 	private final Settings settings;
 
@@ -131,10 +141,49 @@ class UiApi {
 			.bodyValue(content);
 	}
 
+	/** Adds an engine under a new key of {@value #KEY_LENGTH} random characters (F23), and answers with the key. */
 	private Mono<ServerResponse> addEngine(ServerRequest request) {
-		return request.bodyToMono(EngineBody.class)
-			.flatMap(body -> settings.update(current -> current.withEngine(body.engine(true, Map.of()))))
-			.flatMap(changed -> created(view(changed)));
+		var key = new AtomicReference<String>();
+		return request.bodyToMono(EngineBody.class).flatMap(body -> settings.update(current -> {
+			key.set(newKey(current));
+			EngineProperties.Engine engine = body.engine(key.get(), true, Map.of());
+			checkDisplayName(current, engine);
+			return current.withEngine(engine);
+		})).flatMap(changed -> created(new AddedView(key.get(), view(changed))));
+	}
+
+	/** A key no engine of this client has: {@value #KEY_LENGTH} characters {@code [a-z0-9]} (F23). */
+	private static String newKey(ClientSettings current) {
+		String key;
+		do {
+			key = RANDOM.ints(KEY_LENGTH, 0, KEY_CHARACTERS.length())
+				.mapToObj(index -> String.valueOf(KEY_CHARACTERS.charAt(index)))
+				.collect(Collectors.joining());
+		}
+		while (current.engine(key).isPresent());
+		return key;
+	}
+
+	/**
+	 * Refuses a display name that another engine of this client is shown under, ignoring case (F23).
+	 *
+	 * @throws IllegalArgumentException naming the other engine
+	 */
+	private void checkDisplayName(ClientSettings current, EngineProperties.Engine engine) {
+		if (engine.displayName() == null) {
+			return;
+		}
+		List<EngineProperties.Engine> others = current.engines()
+			.stream()
+			.filter(other -> !other.name().equals(engine.name()))
+			.toList();
+		ShownNames.of(others, games::idName).values().stream()
+			.map(ShownNames.Shown::name)
+			.filter(shown -> shown.equalsIgnoreCase(engine.displayName()))
+			.findFirst()
+			.ifPresent(shown -> {
+				throw new IllegalArgumentException("another engine of this client is called " + shown);
+			});
 	}
 
 	private Mono<ServerResponse> changeEngine(ServerRequest request) {
@@ -146,11 +195,10 @@ class UiApi {
 			return settings.update(current -> {
 				EngineProperties.Engine was = current.engine(name)
 					.orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
-				EngineProperties.Engine changed = body.engine(body.enabled() == null ? was.enabled() : body.enabled(),
-						was.options()).withAutoJoin(was.autoJoin());
-				if (!name.equals(changed.name()) && current.engine(changed.name()).isPresent()) {
-					throw new SettingsConflictException("an engine named " + changed.name() + " exists");
-				}
+				EngineProperties.Engine changed = body
+					.engine(name, body.enabled() == null ? was.enabled() : body.enabled(), was.options())
+					.withAutoJoin(was.autoJoin());
+				checkDisplayName(current, changed);
 				seen.set(was);
 				made.set(changed);
 				return current.withEngine(name, engine -> changed);
@@ -160,9 +208,7 @@ class UiApi {
 				if (!before.command().equals(after.command()) || !before.arguments().equals(after.arguments())
 						|| !Objects.equals(before.workingDirectory(), after.workingDirectory())) {
 					options.forget(name);
-				}
-				else if (!name.equals(after.name())) {
-					options.rename(name, after.name());
+					games.forget(name);
 				}
 			});
 		}).flatMap(changed -> ok(view(changed)));
@@ -171,7 +217,10 @@ class UiApi {
 	private Mono<ServerResponse> removeEngine(ServerRequest request) {
 		String name = request.pathVariable("name");
 		return settings.update(current -> current.withoutEngine(name))
-			.doOnNext(changed -> options.forget(name))
+			.doOnNext(changed -> {
+				options.forget(name);
+				games.forget(name);
+			})
 			.flatMap(changed -> ok(view(changed)));
 	}
 
@@ -307,11 +356,14 @@ class UiApi {
 	}
 
 	private SettingsView view(ClientSettings current) {
+		Map<String, ShownNames.Shown> shown = ShownNames.of(current.engines(), games::idName);
 		List<EngineView> engines = current.engines().stream().map(engine -> {
 			Optional<EngineInfo> info = options.known(engine.name());
-			return new EngineView(engine.name(), engine.enabled(), engine.command(), engine.arguments(),
+			ShownNames.Shown name = shown.get(engine.name());
+			return new EngineView(engine.name(), engine.displayName(), name.name(), name.collidesWith(),
+					games.idName(engine.name()).orElse(null), engine.enabled(), engine.command(), engine.arguments(),
 					engine.workingDirectory() == null ? null : engine.workingDirectory().toString(), engine.options(),
-					info.map(EngineInfo::name).orElse(null), info.map(EngineInfo::author).orElse(null),
+					info.map(EngineInfo::author).orElse(null),
 					info.map(UiApi::capabilities).orElse(List.of()), engine.parallel(), games.games(engine.name()),
 					info.map(known -> spinDefault(known, "Threads")).orElse(null),
 					info.map(known -> spinDefault(known, "Hash")).orElse(null),
@@ -390,19 +442,21 @@ class UiApi {
 		return duration.toMillis() % 1000 == 0 ? duration.toSeconds() + "s" : duration.toMillis() + "ms";
 	}
 
-	/** An engine as the form sends it. */
-	record EngineBody(String name, String command, List<String> arguments, String workingDirectory, Boolean enabled,
-			Integer parallel) {
+	/** An engine as the form sends it; an empty display name shows it under its UCI name (F23). */
+	record EngineBody(String displayName, String command, List<String> arguments, String workingDirectory,
+			Boolean enabled, Integer parallel) {
 
-		EngineProperties.Engine engine(boolean enabledByDefault, Map<String, String> options) {
-			if (name != null && (name.strip().length() > 100 || name.chars().anyMatch(Character::isISOControl))) {
-				throw new IllegalArgumentException("name must be at most 100 printable characters");
+		EngineProperties.Engine engine(String key, boolean enabledByDefault, Map<String, String> options) {
+			String shown = displayName == null || displayName.isBlank() ? null : displayName.strip();
+			String problem = shown == null ? null : EngineProperties.displayNameProblem(shown);
+			if (problem != null) {
+				throw new IllegalArgumentException("the name " + problem);
 			}
 			List<String> cleanArguments = arguments == null ? List.of()
 					: arguments.stream().filter(argument -> !argument.isBlank()).toList();
 			Path directory = workingDirectory == null || workingDirectory.isBlank() ? null : path(workingDirectory.strip());
-			return new EngineProperties.Engine(name == null ? null : name.strip(), command == null ? null : command.strip(),
-					cleanArguments, directory, options, enabled == null ? enabledByDefault : enabled, parallel);
+			return new EngineProperties.Engine(key, command == null ? null : command.strip(), cleanArguments, directory,
+					options, enabled == null ? enabledByDefault : enabled, parallel, null, shown);
 		}
 	}
 
@@ -464,9 +518,16 @@ class UiApi {
 	 * A configured engine; {@code capabilities} are what a tournament may ask of it, such as {@code MultiPV 500},
 	 * {@code Ponder} and {@code Chess960}, empty until the engine has been read; {@code autoJoin} its criteria, off
 	 * when it has none (F21).
+	 *
+	 * @param key its key, never shown (F23)
+	 * @param displayName the name its owner gave it, {@code null} to follow the UCI name
+	 * @param shownName the name it is shown and announced under
+	 * @param collidesWith the default name it shares with another engine of this client, {@code null} if none
+	 * @param idName its UCI {@code id name} when it was read last, {@code null} before
 	 */
-	record EngineView(String name, boolean enabled, String command, List<String> arguments, String workingDirectory,
-			Map<String, String> options, String idName, String idAuthor, List<String> capabilities, Integer parallel,
+	record EngineView(String key, String displayName, String shownName, String collidesWith, String idName,
+			boolean enabled, String command, List<String> arguments, String workingDirectory,
+			Map<String, String> options, String idAuthor, List<String> capabilities, Integer parallel,
 			int games, Long defaultThreads, Long defaultHashMb, AutoJoinProperties autoJoin) {
 	}
 
@@ -478,6 +539,10 @@ class UiApi {
 			.findFirst()
 			.map(option -> option instanceof UciOption.Spin spin ? spin.defaultValue() : null)
 			.orElse(null);
+	}
+
+	/** The settings after an engine was added, and the key it was given (F23). */
+	record AddedView(String key, SettingsView settings) {
 	}
 
 	record ServerView(String id, String url, String name, boolean tokenSet, String connectTimeout) {

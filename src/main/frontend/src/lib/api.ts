@@ -36,7 +36,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export interface EngineBody {
-  name: string;
+  /** Empty or null: shown under its UCI name (F23). */
+  displayName: string | null;
   command: string;
   arguments: string[];
   workingDirectory: string | null;
@@ -58,16 +59,17 @@ const enc = encodeURIComponent;
 
 export const api = {
   settings: () => call<Settings>('GET', '/api/settings'),
-  addEngine: (body: EngineBody) => call<Settings>('POST', '/api/engines', body),
-  changeEngine: (name: string, body: EngineBody) => call<Settings>('PUT', `/api/engines/${enc(name)}`, body),
-  removeEngine: (name: string) => call<Settings>('DELETE', `/api/engines/${enc(name)}`),
-  enableEngine: (name: string, enabled: boolean) =>
-    call<Settings>('POST', `/api/engines/${enc(name)}/enabled`, { enabled }),
-  knownOptions: (name: string) => call<OptionsView | undefined>('GET', `/api/engines/${enc(name)}/options`),
-  readOptions: (name: string) => call<OptionsView>('POST', `/api/engines/${enc(name)}/options/read`, {}),
-  saveOptions: (name: string, options: Record<string, string>) =>
-    call<OptionsView>('PUT', `/api/engines/${enc(name)}/options`, { options }),
-  saveAutoJoin: (name: string, body: AutoJoin) => call<Settings>('PUT', `/api/engines/${enc(name)}/auto-join`, body),
+  /** Answers with the key the new engine was given (F23). */
+  addEngine: (body: EngineBody) => call<{ key: string; settings: Settings }>('POST', '/api/engines', body),
+  changeEngine: (key: string, body: EngineBody) => call<Settings>('PUT', `/api/engines/${enc(key)}`, body),
+  removeEngine: (key: string) => call<Settings>('DELETE', `/api/engines/${enc(key)}`),
+  enableEngine: (key: string, enabled: boolean) =>
+    call<Settings>('POST', `/api/engines/${enc(key)}/enabled`, { enabled }),
+  knownOptions: (key: string) => call<OptionsView | undefined>('GET', `/api/engines/${enc(key)}/options`),
+  readOptions: (key: string) => call<OptionsView>('POST', `/api/engines/${enc(key)}/options/read`, {}),
+  saveOptions: (key: string, options: Record<string, string>) =>
+    call<OptionsView>('PUT', `/api/engines/${enc(key)}/options`, { options }),
+  saveAutoJoin: (key: string, body: AutoJoin) => call<Settings>('PUT', `/api/engines/${enc(key)}/auto-join`, body),
   addServer: (body: ServerBody) => call<Settings>('POST', '/api/servers', body),
   changeServer: (id: string, body: ServerBody) => call<Settings>('PUT', `/api/servers/${enc(id)}`, body),
   removeServer: (id: string) => call<Settings>('DELETE', `/api/servers/${enc(id)}`),

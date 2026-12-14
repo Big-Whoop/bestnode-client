@@ -5,8 +5,8 @@ import type { Settings } from '@/lib/types';
 const settings: Settings = {
   file: '/home/peter/.bestnode/client.yaml',
   engines: [
-    { name: 'sf', enabled: true, command: '/usr/games/stockfish', arguments: [], workingDirectory: null, options: {}, idName: null, idAuthor: null, parallel: null, games: 0 },
-    { name: 'old', enabled: false, command: '/opt/old', arguments: [], workingDirectory: null, options: {}, idName: null, idAuthor: null, parallel: null, games: 0 },
+    { key: 'sf', displayName: null, shownName: 'sf', collidesWith: null, enabled: true, command: '/usr/games/stockfish', arguments: [], workingDirectory: null, options: {}, idName: null, idAuthor: null, parallel: null, games: 0 },
+    { key: 'old', displayName: null, shownName: 'old', collidesWith: null, enabled: false, command: '/opt/old', arguments: [], workingDirectory: null, options: {}, idName: null, idAuthor: null, parallel: null, games: 0 },
   ],
   limits: { announced: null, loaded: 2, busy: 1 },
   servers: [],

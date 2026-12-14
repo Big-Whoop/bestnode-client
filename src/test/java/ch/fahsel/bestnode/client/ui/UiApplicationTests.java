@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -118,13 +119,15 @@ class UiApplicationTests {
 	void refusesParallelGamesOutOfRangeAndMoreSearchThreadsThanTheMachineHas() {
 		int threads = Runtime.getRuntime().availableProcessors();
 		var fake = FakeEngines.engine("wide");
-		String engine = "{\"name\": \"wide\", \"command\": \"" + json(fake.command()) + "\", \"parallel\": %s}";
+		String engine = "{\"command\": \"" + json(fake.command()) + "\", \"parallel\": %s}";
 		change("POST", "/api/engines", engine.formatted("65")).expectStatus().isBadRequest().expectBody()
 			.jsonPath("$.error").value(error -> assertThat((String) error).contains("parallel must be 1 to 64"));
-		change("POST", "/api/engines", engine.formatted("2")).expectStatus().isCreated().expectBody()
-			.jsonPath("$.engines[1].parallel").isEqualTo(2)
-			.jsonPath("$.machine.logicalCpus").isEqualTo(threads);
-		assertThat(settings.current().engine("wide").orElseThrow().parallel()).isEqualTo(2);
+		JsonNode added = change("POST", "/api/engines", engine.formatted("2")).expectStatus().isCreated()
+			.expectBody(JsonNode.class).returnResult().getResponseBody();
+		assertThat(added.get("settings").get("engines").get(1).get("parallel").asInt()).isEqualTo(2);
+		assertThat(added.get("settings").get("machine").get("logicalCpus").asInt()).isEqualTo(threads);
+		String wide = added.get("key").asString();
+		assertThat(settings.current().engine(wide).orElseThrow().parallel()).isEqualTo(2);
 
 		// every engine with 1 thread, but more busy engines than the machine has threads
 		String tooMany = "{\"loaded\": " + (threads + 1) + ", \"busy\": " + (threads + 1) + "}";
@@ -134,27 +137,54 @@ class UiApplicationTests {
 		change("PUT", "/api/limits", "{\"loaded\": null, \"busy\": null}").expectStatus().isOk().expectBody()
 			.jsonPath("$.limits.busy").doesNotExist()
 			.jsonPath("$.machine.busy").isNumber();
-		change("DELETE", "/api/engines/wide", null).expectStatus().isOk();
+		change("DELETE", "/api/engines/" + wide, null).expectStatus().isOk();
 		change("PUT", "/api/limits", "{\"loaded\": 2, \"busy\": 1}").expectStatus().isOk();
 	}
 
 	@Test
 	void addsReadsAndConfiguresAnEngine() {
 		var fake = FakeEngines.engine("second");
-		String body = "{\"name\": \"second\", \"command\": \"" + json(fake.command()) + "\", \"arguments\": ["
+		String body = "{\"command\": \"" + json(fake.command()) + "\", \"arguments\": ["
 				+ String.join(", ", fake.arguments().stream().map(argument -> "\"" + json(argument) + "\"").toList())
 				+ "], \"workingDirectory\": null}";
-		change("POST", "/api/engines", body).expectStatus().isCreated().expectBody()
-			.jsonPath("$.engines[1].name").isEqualTo("second")
-			.jsonPath("$.engines[1].enabled").isEqualTo(true);
-		change("POST", "/api/engines", body).expectStatus().isEqualTo(HttpStatus.CONFLICT);
-		get("/api/engines/second/options").expectStatus().isNoContent();
-		change("PUT", "/api/engines/second/options", "{\"options\": {\"Hash\": \"64\"}}").expectStatus()
+		JsonNode added = change("POST", "/api/engines", body).expectStatus().isCreated().expectBody(JsonNode.class)
+			.returnResult().getResponseBody();
+		String second = added.get("key").asString();
+		// F23: a key of 8 random characters, shown under the executable's file name until it is read
+		assertThat(second).matches("[a-z0-9]{8}");
+		JsonNode view = added.get("settings").get("engines").get(1);
+		assertThat(view.get("key").asString()).isEqualTo(second);
+		assertThat(view.get("enabled").asBoolean()).isTrue();
+		assertThat(view.get("displayName").isNull()).isTrue();
+		assertThat(view.get("idName").isNull()).isTrue();
+		// numbered "(2)" when the first engine, the same executable, has not been read either
+		assertThat(view.get("shownName").asString()).startsWith(Path.of(fake.command()).getFileName().toString());
+		get("/api/engines/" + second + "/options").expectStatus().isNoContent();
+		change("PUT", "/api/engines/" + second + "/options", "{\"options\": {\"Hash\": \"64\"}}").expectStatus()
 			.isEqualTo(HttpStatus.CONFLICT);
 
-		JsonNode read = change("POST", "/api/engines/second/options/read", "{}").expectStatus().isOk()
+		JsonNode read = change("POST", "/api/engines/" + second + "/options/read", "{}").expectStatus().isOk()
 			.expectBody(JsonNode.class).returnResult().getResponseBody();
 		assertThat(read.get("idName").asString()).startsWith("FakeEngine ");
+		// F23: once read, it is shown under its UCI name, or under the name given to it
+		String idName = read.get("idName").asString();
+		get("/api/settings").expectStatus().isOk().expectBody()
+			.jsonPath("$.engines[1].idName").isEqualTo(idName)
+			.jsonPath("$.engines[1].shownName").isEqualTo(idName);
+		change("PUT", "/api/engines/" + second, body.replace("{", "{\"displayName\": \" My fake \", ")).expectStatus()
+			.isOk().expectBody()
+			.jsonPath("$.engines[1].displayName").isEqualTo("My fake")
+			.jsonPath("$.engines[1].shownName").isEqualTo("My fake")
+			.jsonPath("$.engines[1].idName").isEqualTo(idName);
+		assertThat(settings.current().engine(second).orElseThrow().displayName()).isEqualTo("My fake");
+		change("PUT", "/api/engines/" + second, body.replace("{", "{\"displayName\": \"" + "x".repeat(41) + "\", "))
+			.expectStatus().isBadRequest();
+		String firstShown = get("/api/settings").expectBody(JsonNode.class).returnResult().getResponseBody()
+			.get("engines").get(0).get("shownName").asString();
+		change("PUT", "/api/engines/" + second,
+				body.replace("{", "{\"displayName\": \"" + firstShown.toUpperCase(Locale.ROOT) + "\", "))
+			.expectStatus().isBadRequest().expectBody().jsonPath("$.error")
+			.value(error -> assertThat((String) error).contains("another engine of this client is called"));
 		JsonNode threads = option(read, "Threads");
 		assertThat(threads.get("type").asString()).isEqualTo("spin");
 		assertThat(threads.get("defaultValue").asString()).isEqualTo("1");
@@ -163,43 +193,43 @@ class UiApplicationTests {
 		assertThat(option(read, "MultiPV").get("tournament").asBoolean()).isTrue();
 		assertThat(option(read, "Clear Hash").get("type").asString()).isEqualTo("button");
 
-		change("PUT", "/api/engines/second/options",
+		change("PUT", "/api/engines/" + second + "/options",
 				"{\"options\": {\"Threads\": \"1\", \"Hash\": \"64\", \"Skill Level\": \"5\"}}").expectStatus().isOk();
-		assertThat(settings.current().engine("second").orElseThrow().options())
+		assertThat(settings.current().engine(second).orElseThrow().options())
 			.containsExactly(Map.entry("Hash", "64"), Map.entry("Skill Level", "5"));
-		change("PUT", "/api/engines/second/options", "{\"options\": {\"Hash\": \"0\"}}").expectStatus().isBadRequest();
-		change("PUT", "/api/engines/second/options", "{\"options\": {\"MultiPV\": \"3\"}}").expectStatus().isBadRequest()
+		change("PUT", "/api/engines/" + second + "/options", "{\"options\": {\"Hash\": \"0\"}}").expectStatus().isBadRequest();
+		change("PUT", "/api/engines/" + second + "/options", "{\"options\": {\"MultiPV\": \"3\"}}").expectStatus().isBadRequest()
 			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("set by the tournament"));
-		change("PUT", "/api/engines/second/options", "{\"options\": {\"Nonsense\": \"3\"}}").expectStatus().isBadRequest();
+		change("PUT", "/api/engines/" + second + "/options", "{\"options\": {\"Nonsense\": \"3\"}}").expectStatus().isBadRequest();
 
 		// F21: auto-join criteria, checked like the settings file
-		change("PUT", "/api/engines/second/auto-join", "{\"enabled\": true, \"variants\": [\"standard\"], "
+		change("PUT", "/api/engines/" + second + "/auto-join", "{\"enabled\": true, \"variants\": [\"standard\"], "
 				+ "\"minSecondsPerSide\": 60, \"maxSecondsPerSide\": 604, \"ponder\": \"off\", \"maxTournaments\": 2}")
 			.expectStatus().isOk().expectBody()
 			.jsonPath("$.engines[1].autoJoin.enabled").isEqualTo(true)
 			.jsonPath("$.engines[1].autoJoin.maxTournaments").isEqualTo(2)
 			.jsonPath("$.engines[0].autoJoin.enabled").isEqualTo(false);
-		assertThat(settings.current().engine("second").orElseThrow().criteria()).isNotNull();
-		change("PUT", "/api/engines/second/auto-join", "{\"enabled\": true, \"maxTournaments\": 17}").expectStatus()
+		assertThat(settings.current().engine(second).orElseThrow().criteria()).isNotNull();
+		change("PUT", "/api/engines/" + second + "/auto-join", "{\"enabled\": true, \"maxTournaments\": 17}").expectStatus()
 			.isBadRequest().expectBody().jsonPath("$.error")
 			.value(error -> assertThat((String) error).contains("max-tournaments"));
 		change("PUT", "/api/engines/nobody/auto-join", "{\"enabled\": true}").expectStatus().isNotFound();
-		assertThat(settings.current().engine("second").orElseThrow().autoJoin().maxTournaments()).isEqualTo(2);
+		assertThat(settings.current().engine(second).orElseThrow().autoJoin().maxTournaments()).isEqualTo(2);
 
-		change("POST", "/api/engines/second/enabled", "{\"enabled\": false}").expectStatus().isOk();
-		assertThat(settings.current().engine("second").orElseThrow().enabled()).isFalse();
-		change("DELETE", "/api/engines/second", null).expectStatus().isOk();
-		assertThat(settings.current().engine("second")).isEmpty();
-		change("DELETE", "/api/engines/second", null).expectStatus().isNotFound();
+		change("POST", "/api/engines/" + second + "/enabled", "{\"enabled\": false}").expectStatus().isOk();
+		assertThat(settings.current().engine(second).orElseThrow().enabled()).isFalse();
+		change("DELETE", "/api/engines/" + second, null).expectStatus().isOk();
+		assertThat(settings.current().engine(second)).isEmpty();
+		change("DELETE", "/api/engines/" + second, null).expectStatus().isNotFound();
 	}
 
 	@Test
 	void reportsAnEngineThatDoesNotStart() {
-		change("POST", "/api/engines", "{\"name\": \"broken\", \"command\": \"/nonexistent/engine\"}").expectStatus()
-			.isCreated();
-		change("POST", "/api/engines/broken/options/read", "{}").expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
-			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains("broken cannot be started"));
-		change("DELETE", "/api/engines/broken", null).expectStatus().isOk();
+		String broken = change("POST", "/api/engines", "{\"command\": \"/nonexistent/engine\"}").expectStatus()
+			.isCreated().expectBody(JsonNode.class).returnResult().getResponseBody().get("key").asString();
+		change("POST", "/api/engines/" + broken + "/options/read", "{}").expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT)
+			.expectBody().jsonPath("$.error").value(error -> assertThat((String) error).contains(broken + " cannot be started"));
+		change("DELETE", "/api/engines/" + broken, null).expectStatus().isOk();
 	}
 
 	@Test

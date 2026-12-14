@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.link;
 
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.engine.ShownNames;
 import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
@@ -29,6 +30,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -107,8 +109,7 @@ public class ServerLink {
 		Limits limits = settings.limits();
 		LOG.info("Connecting to {} with {} engines ({}), {} loaded and {} busy at most, {} cores", server.url(),
 				descriptions.size(),
-				descriptions.stream().map(description -> description.name() + " (" + description.idName() + ")")
-					.collect(Collectors.joining(", ")),
+				logged(descriptions),
 				limits.loaded(), limits.busy(), limits.cores());
 		var http = HttpClient.create()
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
@@ -129,8 +130,8 @@ public class ServerLink {
 				.map(WebSocketMessage::getPayloadAsText)
 				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, table, events, sent))
 				.then();
-			// Auto-join criteria changed in the web UI reach the server at once, in a new engines message (F21); every
-			// other change of the engines waits for the next connect (F10).
+			// Auto-join criteria (F21) and display names (F23) changed in the web UI reach the server at once, in a new
+			// engines message; every other change of the engines waits for the next connect (F10).
 			Mono<Void> resending = settings.changes()
 				.doOnNext(changed -> announce(descriptions, limits, outbound, sent, false, server))
 				.then();
@@ -222,11 +223,32 @@ public class ServerLink {
 
 	private List<EngineDescription> withCriteria(List<EngineDescription> descriptions) {
 		var current = settings.current();
+		Map<String, ShownNames.Shown> shown = shownNames(descriptions);
 		return descriptions.stream()
 			.map(description -> new EngineDescription(description.name(), description.idName(), description.idAuthor(),
 					description.options(), description.parallel(), description.threads(), description.hashMb(),
-					current.engine(description.name()).map(EngineProperties.Engine::criteria).orElse(null)))
+					current.engine(description.name()).map(EngineProperties.Engine::criteria).orElse(null),
+					Optional.ofNullable(shown.get(description.name())).map(ShownNames.Shown::name).orElse(null)))
 			.toList();
+	}
+
+	private String logged(List<EngineDescription> descriptions) {
+		Map<String, ShownNames.Shown> shown = shownNames(descriptions);
+		return descriptions.stream()
+			.map(description -> ShownNames.logged(shown, description.name()))
+			.collect(Collectors.joining(", "));
+	}
+
+	/**
+	 * The names the engines are shown under (F23), as the web UI shows them: from the current settings and the UCI
+	 * names read, those of the descriptions first.
+	 */
+	private Map<String, ShownNames.Shown> shownNames(List<EngineDescription> descriptions) {
+		Map<String, String> described = descriptions.stream()
+			.filter(description -> description.idName() != null)
+			.collect(Collectors.toMap(EngineDescription::name, EngineDescription::idName, (first, second) -> first));
+		return ShownNames.of(settings.current().engines(),
+				key -> Optional.ofNullable(described.get(key)).or(() -> games.idName(key)));
 	}
 
 	private String encode(Message message) {

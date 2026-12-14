@@ -8,6 +8,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input, Textarea } from '@/components/ui/field';
 import { api } from '@/lib/api';
 import { parallelProblem } from '@/lib/budget';
+import { displayNameProblem } from '@/lib/names';
 import type { EngineView, OptionsView, Settings } from '@/lib/types';
 
 /**
@@ -26,7 +27,7 @@ export function EngineDialog({
   onClose: () => void;
 }) {
   const [saved, setSaved] = useState<EngineView | null>(engine);
-  const [name, setName] = useState(engine?.name ?? '');
+  const [name, setName] = useState(engine?.displayName ?? '');
   const [command, setCommand] = useState(engine?.command ?? '');
   const [args, setArgs] = useState((engine?.arguments ?? []).join('\n'));
   const [directory, setDirectory] = useState(engine?.workingDirectory ?? '');
@@ -38,69 +39,99 @@ export function EngineDialog({
 
   useEffect(() => {
     if (saved) {
-      api.knownOptions(saved.name).then((known) => known && setOptions(known)).catch(() => undefined);
+      api.knownOptions(saved.key).then((known) => known && setOptions(known)).catch(() => undefined);
     }
   }, [saved]);
 
   const dirty =
     saved === null ||
-    name !== saved.name ||
+    name.trim() !== (saved.displayName ?? '') ||
     command !== saved.command ||
     args !== saved.arguments.join('\n') ||
     (directory || null) !== saved.workingDirectory ||
     (parallel.trim() === '' ? null : Number(parallel)) !== saved.parallel;
   const parallelError = parallelProblem(parallel);
+  const nameError = displayNameProblem(name, saved?.key ?? null, settings.engines);
   // the budget as it would be with this form saved
   const edited: EngineView = {
-    ...(saved ?? { name: '', enabled: true, command: '', arguments: [], workingDirectory: null, options: {}, idName: null, idAuthor: null, games: 0 }),
-    name: name.trim(),
+    ...(saved ?? {
+      key: '',
+      displayName: null,
+      shownName: 'This engine',
+      collidesWith: null,
+      enabled: true,
+      command: '',
+      arguments: [],
+      workingDirectory: null,
+      options: {},
+      idName: null,
+      idAuthor: null,
+      games: 0,
+    }),
+    shownName: name.trim() || saved?.shownName || 'This engine',
     parallel: parallelError || parallel.trim() === '' ? null : Number(parallel),
   };
-  const budgetEngines = [...settings.engines.filter((other) => other.name !== saved?.name), edited];
+  const budgetEngines = [...settings.engines.filter((other) => other.key !== saved?.key), edited];
 
   const saveExecutable = () => {
     const body = {
-      name: name.trim(),
+      displayName: name.trim() === '' ? null : name.trim(),
       command: command.trim(),
       arguments: args.split('\n').map((line) => line.trim()).filter((line) => line !== ''),
       workingDirectory: directory.trim() === '' ? null : directory.trim(),
       parallel: parallel.trim() === '' ? null : Number(parallel),
     };
-    const request = saved === null ? api.addEngine(body) : api.changeEngine(saved.name, body);
+    const request =
+      saved === null
+        ? api.addEngine(body)
+        : api.changeEngine(saved.key, body).then((next) => ({ key: saved.key, settings: next }));
     request
-      .then((next) => {
+      .then(({ key, settings: next }) => {
         onSaved(next);
-        const stored = next.engines.find((candidate) => candidate.name === body.name) ?? null;
+        const stored = next.engines.find((candidate) => candidate.key === key) ?? null;
         if (saved !== null && stored !== null && stored.command !== saved.command) {
           setOptions(null);
         }
         setSaved(stored);
         setError(null);
+        // a new engine is read at once, so that its UCI name and options are there without a second click (F23)
+        if (saved === null && stored !== null) {
+          read(stored.key);
+        }
       })
       .catch((e: Error) => setError(e.message));
   };
 
-  const read = () => {
-    if (!saved) {
-      return;
-    }
+  const read = (key: string) => {
     setReading(true);
     setError(null);
     api
-      .readOptions(saved.name)
-      .then(setOptions)
+      .readOptions(key)
+      .then((view) => {
+        setOptions(view);
+        // the UCI name read is shown in the settings
+        return api.settings().then((next) => {
+          onSaved(next);
+          setSaved(next.engines.find((candidate) => candidate.key === key) ?? null);
+        });
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => setReading(false));
   };
 
   return (
-    <Dialog title={engine ? `Engine ${engine.name}` : 'Add engine'} onClose={onClose} wide>
+    <Dialog title={saved ? `Engine ${saved.shownName}` : 'Add engine'} onClose={onClose} wide>
       <div className="space-y-5">
         <section className="space-y-3">
           <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">1. Executable</h3>
-          <Field label="Name" hint="Unique on this client; the server shows it with the client's name.">
-            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="stockfish" />
+          <Field label="Name" hint="Shown on the server with your user and client name. Empty: the engine's own UCI name.">
+            <Input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={saved?.idName ? `${saved.idName} (from the engine)` : 'read from the engine after saving'}
+            />
           </Field>
+          <ErrorText error={nameError} />
           <Field label="Command" hint="The UCI engine's executable on this machine.">
             <div className="flex gap-2">
               <Input value={command} onChange={(event) => setCommand(event.target.value)} className="font-mono" placeholder="/usr/games/stockfish" />
@@ -133,7 +164,7 @@ export function EngineDialog({
           <div className="flex items-center gap-3">
             <Button
               type="button"
-              disabled={!dirty || name.trim() === '' || command.trim() === '' || parallelError !== null}
+              disabled={!dirty || command.trim() === '' || parallelError !== null || nameError !== null}
               onClick={saveExecutable}
             >
               {saved === null ? 'Save engine' : 'Save changes'}
@@ -144,7 +175,12 @@ export function EngineDialog({
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">2. UCI options</h3>
-            <Button type="button" variant="outline" disabled={saved === null || dirty || reading} onClick={read}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saved === null || dirty || reading}
+              onClick={() => saved && read(saved.key)}
+            >
               {reading ? 'Reading… (waits for a free engine slot)' : options ? 'Read again' : 'Read options'}
             </Button>
           </div>
@@ -155,7 +191,7 @@ export function EngineDialog({
             <p className="text-muted-foreground text-sm">The client starts the engine once, reads its options with their defaults and quits it.</p>
           ) : (
             <OptionsForm
-              engine={saved.name}
+              engine={saved.key}
               view={options}
               onSaved={(next) => {
                 setOptions(next);
@@ -169,7 +205,7 @@ export function EngineDialog({
           {saved === null || dirty ? (
             <p className="text-muted-foreground text-sm">Save the executable first.</p>
           ) : (
-            <AutoJoinForm key={saved.name} engine={saved} onSaved={onSaved} />
+            <AutoJoinForm key={saved.key} engine={saved} onSaved={onSaved} />
           )}
         </section>
       </div>
@@ -181,9 +217,6 @@ export function EngineDialog({
           onPick={(path) => {
             if (picking === 'command') {
               setCommand(path);
-              if (name.trim() === '') {
-                setName(path.replace(/^.*[\\/]/, '').replace(/\.exe$/i, ''));
-              }
             } else {
               setDirectory(path);
             }

@@ -53,6 +53,9 @@ final class SettingsYaml {
 	private static Map<String, Object> engine(EngineProperties.Engine engine) {
 		Map<String, Object> map = new LinkedHashMap<>();
 		map.put("name", engine.name());
+		if (engine.displayName() != null) {
+			map.put("display-name", engine.displayName());
+		}
 		map.put("enabled", engine.enabled());
 		if (engine.parallel() != null) {
 			map.put("parallel", engine.parallel());
