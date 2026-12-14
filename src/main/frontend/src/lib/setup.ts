@@ -28,6 +28,19 @@ export function serverAddress(site: string): ServerAddress {
   return { id: url.host, url: `${scheme}//${url.host}${path}`, host: url.host };
 }
 
+/**
+ * What the Servers page saves for an address: a `ws://` or `wss://` URL with a path as it is (a server behind a
+ * prefix), anything else, the site alone included, as the client endpoint of that site.
+ */
+export function serverEndpoint(text: string): string {
+  const trimmed = text.trim();
+  if (/^[a-z][a-z0-9+.-]*:(?!\/\/)/i.test(trimmed) && !/^[^/]+:\d+(\/|$)/.test(trimmed)) {
+    throw new Error('Enter the address of the server, e.g. https://bestnode.example.org');
+  }
+  const path = /^wss?:\/\/[^/]+(\/.*)?$/i.exec(trimmed)?.[1];
+  return path !== undefined && path !== '/' ? trimmed : serverAddress(trimmed).url;
+}
+
 /** The server's site for a client endpoint: the other way round, for the approval page's host. */
 export function siteOf(endpoint: string): string {
   return endpoint.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/ws\/client$/, '');

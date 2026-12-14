@@ -20,6 +20,9 @@ public record ServersProperties(@DefaultValue List<Server> servers) {
 	/** The shortest token a server accepts. */
 	public static final int MIN_TOKEN_LENGTH = 32;
 
+	/** The path of a server's client endpoint. */
+	static final String ENDPOINT = "/ws/client";
+
 	public ServersProperties {
 		servers = List.copyOf(servers);
 		Set<String> ids = new HashSet<>();
@@ -37,7 +40,9 @@ public record ServersProperties(@DefaultValue List<Server> servers) {
 	 * One server.
 	 *
 	 * @param id unique, chosen by the user
-	 * @param url the server's WebSocket endpoint, {@code ws://} or {@code wss://}, ending in {@code /ws/client}
+	 * @param url the server's WebSocket endpoint, {@code ws://} or {@code wss://}, ending in {@code /ws/client}; a URL
+	 *        without a path gets {@code /ws/client}, the server's endpoint, because the site alone answers 200 to the
+	 *        upgrade and the connection fails with "Invalid handshake response"
 	 * @param name the client's name on this server; enough on an open server
 	 * @param token the client's token from the server's configuration, at least 32 characters
 	 * @param connectTimeout how long connecting may take
@@ -46,6 +51,7 @@ public record ServersProperties(@DefaultValue List<Server> servers) {
 
 		public Server {
 			id = blankToNull(id);
+			url = withEndpoint(url);
 			name = blankToNull(name);
 			token = blankToNull(token);
 		}
@@ -82,6 +88,15 @@ public record ServersProperties(@DefaultValue List<Server> servers) {
 		public String toString() {
 			return "Server[id=" + id + ", url=" + url + ", name=" + name + ", token=" + (token == null ? null : "***")
 					+ ", connectTimeout=" + connectTimeout + "]";
+		}
+
+		/** The URL with the server's client endpoint when it names only the site. */
+		static URI withEndpoint(URI url) {
+			if (url == null || url.isOpaque() || url.getRawAuthority() == null || url.getRawPath() != null && !url.getRawPath().isEmpty()
+					&& !"/".equals(url.getRawPath())) {
+				return url;
+			}
+			return URI.create(url.getScheme() + "://" + url.getRawAuthority() + ENDPOINT);
 		}
 
 		private static String blankToNull(String value) {
