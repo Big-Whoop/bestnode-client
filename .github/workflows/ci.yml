@@ -59,7 +59,7 @@ jobs:
       # The protocol comes from Peter's Nexus in the LAN, without credentials (server ADR 0020).
       - run: ./gradlew build
         if: steps.changes.outputs.docs_only != 'true'
-      # F25 acceptance criterion 14: a pull request that changes the engine catalogue downloads every Linux build
+      # F25 acceptance criterion 14: a pull request that changes the engine catalogue (or its check) downloads every Linux build
       # and asks the ones this runner can start for their names.
       - name: Catalogue changed?
         id: catalogue
@@ -68,7 +68,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if git diff --name-only "$BASE...$HEAD" | grep -qx 'src/main/resources/catalogue/engines.yaml'; then
+          if git diff --name-only "$BASE...$HEAD" | grep -qxE 'src/main/resources/catalogue/engines.yaml|src/test/java/.*/CatalogueReleaseTests.java'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - run: ./gradlew catalogueCheck

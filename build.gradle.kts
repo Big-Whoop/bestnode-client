@@ -84,6 +84,9 @@ tasks.register<Test>("catalogueCheck") {
     useJUnitPlatform {
         includeTags("catalogue-release")
     }
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
     // it checks the upstream downloads, not our code: never up to date, never from the build cache
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }

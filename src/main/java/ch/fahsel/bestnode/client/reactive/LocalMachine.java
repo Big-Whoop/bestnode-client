@@ -473,6 +473,34 @@ public final class LocalMachine implements AutoCloseable {
 		}).subscribeOn(scheduler);
 	}
 
+	/**
+	 * The shared libraries of the list the dynamic linker would not find on this machine (F25), for programs of this
+	 * JVM's architecture: on Linux a library counts as present when the linker's cache {@code /etc/ld.so.cache} has
+	 * it in a 64-bit folder of this architecture, or it lies in one of those folders. {@code LD_LIBRARY_PATH} is not
+	 * looked at (the client does not set it for engines). On other systems the list does not apply.
+	 */
+	public Mono<List<String>> missingLibraries(List<String> libraries) {
+		if (libraries.isEmpty() || !System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
+			return Mono.just(List.of());
+		}
+		return Mono.fromCallable(() -> {
+			Path cache = Path.of("/etc/ld.so.cache");
+			String cached = Files.isReadable(cache)
+					? new String(Files.readAllBytes(cache), java.nio.charset.StandardCharsets.ISO_8859_1) : "";
+			String triplet = System.getProperty("os.arch", "").equals("aarch64") ? "aarch64-linux-gnu"
+					: "x86_64-linux-gnu";
+			// 64-bit folders only: /lib and /usr/lib hold 32-bit libraries on Fedora, a cache entry of another
+			// architecture (multiarch i386) has the same name but another folder
+			List<String> folders = List.of("/lib/" + triplet + "/", "/usr/lib/" + triplet + "/", "/lib64/",
+					"/usr/lib64/", "/usr/local/lib/");
+			return libraries.stream()
+				.filter(library -> folders.stream()
+					.noneMatch(folder -> cached.contains(folder + library + "\0")
+							|| Files.exists(Path.of(folder, library))))
+				.toList();
+		}).subscribeOn(scheduler);
+	}
+
 	/** The time a file was last written, empty if it does not exist. */
 	public Mono<Optional<java.time.Instant>> modified(Path file) {
 		return Mono.fromCallable(() -> Files.exists(file)
