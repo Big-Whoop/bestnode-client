@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { api } from '@/lib/api';
@@ -88,7 +89,8 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
               </thead>
               <tbody className="divide-y divide-border">
                 {games.map((game) => (
-                  <tr key={`${game.gameId}/${game.color}`}>
+                  <Fragment key={`${game.gameId}/${game.color}`}>
+                  <tr>
                     <td className="px-3 py-1.5 font-medium">
                       {gameEngineText(game, games, settings.engines, settings.machine.busy)}
                     </td>
@@ -104,27 +106,28 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
                       {clock(game.whiteMs)} / {clock(game.blackMs)}
                     </td>
                     <td className="px-3 py-1.5">
-                      <span className="flex items-center gap-3">
-                        {game.heldSince && (
-                          <>
-                            <span className="text-warning" data-held>
-                              {heldText(game.heldSince)}
-                            </span>
-                            <Button
-                              variant="outline"
-                              title="Unloads the engine; the game continues later with a fresh one"
-                              onClick={() => void api.release(game.gameId, game.color).catch(() => undefined)}
-                            >
-                              Release
-                            </Button>
-                          </>
-                        )}
-                        <a href={game.url} target="_blank" rel="noreferrer" className="text-link hover:underline">
-                          Watch
-                        </a>
-                      </span>
+                      <a href={game.url} target="_blank" rel="noreferrer" className="text-link hover:underline">
+                        Watch
+                      </a>
                     </td>
                   </tr>
+                  {game.heldSince && (
+                    <tr data-held className="border-t-0">
+                      <td colSpan={8} className="px-3 pb-2">
+                        <span className="flex flex-wrap items-center gap-3">
+                          <span className="text-warning">{heldText(game.heldSince)}</span>
+                          <Button
+                            variant="outline"
+                            title="Unloads the engine; the game continues later with a fresh one"
+                            onClick={() => void api.release(game.gameId, game.color).catch(() => undefined)}
+                          >
+                            Release
+                          </Button>
+                        </span>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
