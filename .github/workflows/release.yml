@@ -1,0 +1,226 @@
+name: release
+
+# F25 (server ADR 0038, 0041): on a tag v*, the jar is built and tested on llmb (only there the protocol is
+# reachable, server ADR 0020); GitHub-hosted runners package it with jpackage and a jlink runtime, start each
+# package headless and check /api/ping, and the release gets the installers, the AppImages, the portable .tar.gz,
+# the jar, SHA256SUMS and update.json signed with BestNode's update key. Pull requests do not run this.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  # what the client needs from the JDK (jdeps --print-module-deps, plus java.logging for the launcher)
+  MODULES: java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs
+  APP: BestNode Client
+
+jobs:
+  jar:
+    runs-on: bestnode-client-bld
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - run: ./gradlew build catalogueCheck -Pbestnode.version=${{ steps.version.outputs.version }}
+      - run: |
+          mkdir -p dist
+          cp build/libs/bestnode-client-${{ steps.version.outputs.version }}.jar dist/bestnode-client.jar
+          cp build/libs/bestnode-launcher.jar dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jars
+          path: dist/
+
+  package:
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, system: windows, arch: x64 }
+          - { os: macos-latest, system: macos, arch: arm64 }
+          - { os: macos-15-intel, system: macos, arch: x64 }
+          - { os: ubuntu-24.04, system: linux, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, system: linux, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.jar.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: jars
+          path: input
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Runtime
+        run: jlink --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --output runtime
+      - name: macOS icon
+        if: matrix.system == 'macos'
+        run: |
+          mkdir bestnode.iconset
+          for size in 16 32 128 256 512; do
+            sips -z $size $size branding/png/bestnode-app-icon-1024.png --out bestnode.iconset/icon_${size}x${size}.png
+            sips -z $((size*2)) $((size*2)) branding/png/bestnode-app-icon-1024.png --out bestnode.iconset/icon_${size}x${size}@2x.png
+          done
+          iconutil -c icns bestnode.iconset -o bestnode.icns
+      - name: Application image
+        run: |
+          case "${{ matrix.system }}" in
+            windows) icon=branding/bestnode.ico ;;
+            macos) icon=bestnode.icns ;;
+            *) icon=branding/png/bestnode-app-icon-256.png ;;
+          esac
+          jpackage --type app-image --name "$APP" --app-version "$VERSION" --vendor BestNode \
+            --input input --main-jar bestnode-launcher.jar --main-class ch.fahsel.bestnode.launcher.Launcher \
+            --runtime-image runtime --icon "$icon" \
+            --java-options '-Dbestnode.launcher.bundled=$APPDIR/bestnode-client.jar' \
+            --java-options '--enable-native-access=ALL-UNNAMED' \
+            --dest image
+      - name: Starts headless without a Java installation
+        run: |
+          case "${{ matrix.system }}" in
+            windows) launcher="image/$APP/$APP.exe" ;;
+            macos) launcher="image/$APP.app/Contents/MacOS/$APP" ;;
+            *) launcher="image/$APP/bin/$APP" ;;
+          esac
+          # neither JAVA_HOME nor a java on the path: the package's own runtime runs
+          env -u JAVA_HOME PATH="/usr/bin:/bin:/c/Windows/System32" "$launcher" \
+            --bestnode.ui.open-browser=false --bestnode.ui.port=8357 --bestnode.update.check=false > started.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8357/api/ping; then echo "answers /api/ping"; ok=1; break; fi
+            sleep 2
+          done
+          cat started.log
+          kill %1 || true
+          [ "${ok:-}" = 1 ]
+      - name: Windows installer
+        if: matrix.system == 'windows'
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2 WixToolset.UI.wixext/5.0.2
+          jpackage --type msi --app-image "image/$APP" --name "$APP" --app-version "$VERSION" --vendor BestNode \
+            --win-per-user-install --win-menu --win-menu-group BestNode --win-shortcut-prompt \
+            --win-upgrade-uuid 6f1c5e2a-3b7d-4c51-9a0e-25b0c1e7f025 --dest out
+          mkdir -p dist
+          mv out/*.msi "dist/BestNode-Client-$VERSION.msi"
+      - name: macOS disk image
+        if: matrix.system == 'macos'
+        run: |
+          jpackage --type dmg --app-image "image/$APP.app" --name "$APP" --app-version "$VERSION" --dest out
+          mkdir -p dist
+          mv out/*.dmg "dist/BestNode-Client-$VERSION-${{ matrix.arch }}.dmg"
+      - name: Linux AppImage and portable archive
+        if: matrix.system == 'linux'
+        env:
+          # appimagetool 1.9.1 with the static type-2 runtime (no libfuse2), pinned by SHA-256
+          TOOL_x86_64: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          TOOL_aarch64: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+        run: |
+          arch=${{ matrix.arch }}
+          mkdir -p dist
+          tar -C image -czf "dist/BestNode-Client-$VERSION-linux-$arch.tar.gz" "$APP"
+          curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$arch.AppImage"
+          expected_var="TOOL_$arch"
+          echo "${!expected_var}  appimagetool" | sha256sum -c -
+          chmod +x appimagetool
+          appdir="BestNode.AppDir"
+          cp -r "image/$APP" "$appdir"
+          cp branding/png/bestnode-app-icon-256.png "$appdir/bestnode.png"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=BestNode Client' \
+            'Comment=Lets your chess engines play on a BestNode server' 'Exec=bestnode' 'Icon=bestnode' \
+            'Categories=Game;BoardGame;' 'Terminal=false' > "$appdir/bestnode.desktop"
+          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' \
+            'exec "$HERE/bin/BestNode Client" "$@"' > "$appdir/AppRun"
+          chmod +x "$appdir/AppRun"
+          ARCH=$arch ./appimagetool --appimage-extract-and-run "$appdir" "dist/BestNode-Client-$VERSION-$arch.AppImage"
+          # the AppImage itself starts and answers too
+          "dist/BestNode-Client-$VERSION-$arch.AppImage" --appimage-extract-and-run \
+            --bestnode.ui.open-browser=false --bestnode.ui.port=8358 --bestnode.update.check=false > appimage.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8358/api/ping; then echo "the AppImage answers"; ok=1; break; fi
+            sleep 2
+          done
+          cat appimage.log
+          kill %1 || true
+          [ "${ok:-}" = 1 ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.system }}-${{ matrix.arch }}
+          path: dist/
+
+  release:
+    needs: [jar, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.jar.outputs.version }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Files
+        run: |
+          mkdir release
+          cp artifacts/jars/bestnode-client.jar "release/bestnode-client-$VERSION.jar"
+          cp artifacts/package-*/* release/
+          ls -l release
+      - name: Signed update.json (server ADR 0041)
+        env:
+          UPDATE_KEY: ${{ secrets.BESTNODE_UPDATE_KEY }}
+        run: |
+          [ -n "$UPDATE_KEY" ] || { echo "the secret BESTNODE_UPDATE_KEY is missing"; exit 1; }
+          umask 077
+          printf '%s\n' "$UPDATE_KEY" > key.pem
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, datetime
+          version = os.environ["VERSION"]
+          base = f"https://github.com/{os.environ['REPOSITORY']}/releases/download/v{version}/"
+          def file(name):
+              data = pathlib.Path("release", name).read_bytes()
+              return {"url": base + name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+          manifest = {
+              "version": version,
+              "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "runtime": 25,
+              "protocol": "",
+              "jar": file(f"bestnode-client-{version}.jar"),
+              "appimage": {arch: file(f"BestNode-Client-{version}-{arch}.AppImage") for arch in ("x86_64", "aarch64")},
+              "notes": f"https://github.com/{os.environ['REPOSITORY']}/releases/tag/v{version}",
+          }
+          canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+          pathlib.Path("canonical.json").write_bytes(canonical.encode("utf-8"))
+          pathlib.Path("manifest.json").write_text(json.dumps(manifest))
+          PY
+          openssl pkeyutl -sign -inkey key.pem -rawin -in canonical.json -out signature.bin
+          rm key.pem
+          python3 - <<'PY'
+          import base64, json, pathlib
+          manifest = json.loads(pathlib.Path("manifest.json").read_text())
+          manifest["signature"] = base64.b64encode(pathlib.Path("signature.bin").read_bytes()).decode()
+          pathlib.Path("release/update.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+      - name: SHA256SUMS
+        run: cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$REPOSITORY" --title "BestNode client $VERSION" --generate-notes
