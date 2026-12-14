@@ -186,8 +186,14 @@ until_ok 180 "the server did not come up" \
   eval "curl -fsS --noproxy '*' http://127.0.0.1:$server_port/actuator/health/liveness | grep -q '\"UP\"'"
 
 echo "== the initial admin signs in and sets the account up (F13)"
-password="$("$engine" logs "$(container 'bestnode[-_]server')" 2>&1 | sed -n 's/^ *password: *//p' | tail -n 1)"
-[ -n "$password" ] || { echo "no initial password in the log"; exit 1; }
+# the server logs it once the database is migrated, which may be after liveness answers
+password=""
+for attempt in $(seq 1 60); do
+  password="$("$engine" logs "$(container 'bestnode[-_]server')" 2>&1 | sed -n 's/^ *password: *//p' | tail -n 1)"
+  [ -z "$password" ] || break
+  [ "$attempt" -lt 60 ] || { echo "no initial password in the log"; exit 1; }
+  sleep 2
+done
 curl -fsS --noproxy '*' -o /dev/null -c "$work/site" "http://127.0.0.1:$server_port/api/site"
 site POST /api/session "{\"login\":\"admin\",\"password\":\"$password\"}"
 site PUT /api/account/setup "{\"username\":\"admin\",\"email\":\"admin@smoke.invalid\",\"password\":\"Smoke-$(openssl rand -hex 16)\"}" > /dev/null
