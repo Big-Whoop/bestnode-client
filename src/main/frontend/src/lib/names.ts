@@ -22,6 +22,14 @@ export function displayNameProblem(name: string, key: string | null, engines: En
   if (/[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) {
     return 'No control characters.';
   }
-  const other = engines.find((engine) => engine.key !== key && engine.shownName.toLowerCase() === trimmed.toLowerCase());
-  return other ? `Another engine of this client is called ${other.shownName}.` : null;
+  // as the client checks it: against the names the others are shown under without this engine, so a numbered default
+  // name counts by the name it shares
+  const lower = trimmed.toLowerCase();
+  const other = engines.find(
+    (engine) =>
+      engine.key !== key &&
+      (engine.shownName.toLowerCase() === lower ||
+        (engine.displayName === null && engine.collidesWith?.toLowerCase() === lower)),
+  );
+  return other ? `Another engine of this client is called ${trimmed}.` : null;
 }

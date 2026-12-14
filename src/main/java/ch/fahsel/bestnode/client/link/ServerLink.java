@@ -214,7 +214,7 @@ public class ServerLink {
 				return;
 			}
 			if (!first) {
-				LOG.info("Sending the engines' auto-join criteria again to {}", server.url());
+				LOG.info("Sending the engines' auto-join criteria and names again to {}", server.url());
 			}
 			sent.set(now);
 			outbound.send(new Engines(now, limits));

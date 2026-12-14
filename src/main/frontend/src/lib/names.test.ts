@@ -26,7 +26,16 @@ describe('displayNameProblem', () => {
   });
 
   it('refuses a name another engine is shown under, ignoring case', () => {
-    expect(displayNameProblem('stockfish 17.1', null, engines)).toBe('Another engine of this client is called Stockfish 17.1.');
+    expect(displayNameProblem('stockfish 17.1', null, engines)).toBe('Another engine of this client is called stockfish 17.1.');
+  });
+
+  it('refuses the name a numbered engine shares, as the client does', () => {
+    const twins = [
+      { ...engine('one', 'X'), collidesWith: 'X' },
+      { ...engine('two', 'X (2)'), collidesWith: 'X' },
+    ];
+    expect(displayNameProblem('x', 'two', twins)).toBe('Another engine of this client is called x.');
+    expect(displayNameProblem('Y', 'two', twins)).toBeNull();
   });
 
   it('accepts the name the engine itself is shown under', () => {
