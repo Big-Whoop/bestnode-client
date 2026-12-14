@@ -2,7 +2,8 @@
 
 A release is made by `.github/workflows/release.yml` (F25, server ADR 0038 and 0041). It builds the installers, the
 AppImages, the portable archives and the jar, signs `update.json`, and publishes them as a GitHub release. Installed
-clients take the newest release as their update, so **every release reaches every installed client** within a day.
+clients take the newest release as their update: those with automatic updates on (the default) install it by
+themselves within a day, the others show it.
 
 ## Before a release
 
@@ -16,7 +17,7 @@ clients take the newest release as their update, so **every release reaches ever
 
 ## Starting it
 
-Either of:
+Either of (the dispatch from main comes with client PR #33):
 
 - **From main, without a tag:** *Actions → release → Run workflow* on `main`, with the version (`0.9.1`). The release
   creates the tag `v0.9.1` on that commit. It is refused from another branch and when the tag exists already.

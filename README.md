@@ -7,7 +7,7 @@ the server assigns. It is set up and run from its own web UI in the browser.
 
 The server, its web UI and the shared protocol live in
 [bestnode-server](https://github.com/Big-Whoop/bestnode-server). A server's **Play with your engines** page
-(`/play`) links the installer for your system and opens the client's setup with that server filled in.
+(`/play`) links the client's downloads for your system and opens the client's setup with that server filled in.
 
 ## Install
 
@@ -20,7 +20,7 @@ runtime; nothing else needs to be installed.
 | Windows 10/11, x64 | `BestNode-Client-<version>.msi` | installs for your user only, no administrator rights; Start menu group *BestNode*, desktop shortcut on request |
 | macOS, Apple silicon | `BestNode-Client-<version>-arm64.dmg` | drag *BestNode Client* into *Applications* |
 | macOS, Intel | `BestNode-Client-<version>-x64.dmg` | |
-| Linux, x86-64 | `BestNode-Client-<version>-x86_64.AppImage` | `chmod +x` and start it; needs no FUSE library |
+| Linux, x86-64 | `BestNode-Client-<version>-x86_64.AppImage` | `chmod +x` and start it; no libfuse2 needed (without FUSE at all: `--appimage-extract-and-run`) |
 | Linux, ARM64 | `BestNode-Client-<version>-aarch64.AppImage` | |
 | Linux, portable | `BestNode-Client-<version>-linux-<arch>.tar.gz` | unpack and start `BestNode Client/bin/BestNode Client` |
 | any, with Java 25 | `bestnode-client-<version>.jar` | `java -jar bestnode-client-<version>.jar`; does not update itself |
@@ -39,14 +39,15 @@ runtime; nothing else needs to be installed.
 The client opens your browser on its web UI, `http://localhost:8357`, and with no settings yet on the **setup
 wizard**:
 
-1. **Server.** The server's address (filled in when you came from its `/play` page), then *Sign in*: the client
-   shows a code and opens the server's page where you, signed in to your account there, approve this client.
+1. **Server.** The server's address (filled in when you came from its `/play` page) and a name for this computer,
+   then *Sign in*: the client shows a code and a link to the server, where you, signed in to your account there,
+   approve this computer with that code.
 2. **This computer.** How much of the machine BestNode may use: three choices that set the hard limits (threads,
    memory, the share for auto-joined tournaments); they can be changed later on the Play tab.
 3. **Engines.** Free engines from the catalogue (below), downloaded in the build that fits your processor, checked,
    tested and measured. Engines you already have are added later on the Engines tab.
-4. **Play.** Whether engines join matching tournaments by themselves, whether the client connects at start and
-   whether it starts when you log in.
+4. **Play.** Whether engines join matching tournaments by themselves, whether the client connects at start,
+   whether it starts when you log in and whether it installs updates by itself.
 
 *General → Run setup again* opens the wizard later; it removes nothing. Closing the browser tab does not stop the
 client: start it again to get the tab back (a second start opens the running client and exits), and stop it with
@@ -61,7 +62,7 @@ Everything is in `.bestnode` in your home folder (`%USERPROFILE%\.bestnode` on W
 | `client.yaml` | the settings the web UI writes: engines, servers, limits; may hold tokens and is readable only by you |
 | `engines/<id>/<version>/` | engines downloaded from the catalogue |
 | `app/` | downloaded client updates and which version runs |
-| `ui-key` | the key for a browser on another machine, when the UI listens beyond this machine (below) |
+| `ui-key` | the address of the running web UI, with its key when the UI listens beyond this machine (below) |
 
 ### Uninstall
 
@@ -86,7 +87,8 @@ The installed client keeps itself current (F25, server ADR 0041).
 - **Settings.** **Install updates automatically** on the General tab is on by default; with it off, the header
   offers **Update now**. `bestnode.update.check: false` switches checking off.
 - **A new Java runtime.** A release that needs a newer runtime is not installed by itself; the client links the new
-  installer. An AppImage replaces its own file instead, and the new version runs from the next start.
+  installer. An AppImage with automatic updates on replaces its own file instead, and the new version runs from the
+  next start.
 - **The plain jar.** It runs without the launcher, so it only shows new versions.
 
 How a release is made and signed: [`docs/releasing.md`](docs/releasing.md).
@@ -186,6 +188,7 @@ bestnode:
   servers:
     - id: homelab
       url: wss://bestnode.example.org/ws/client
+      name: ryzen             # this computer's name on the server
       # token: ...            # written by Sign in; never commit it
   connect-at-start: homelab   # empty: connect only when asked
   limits:
@@ -219,7 +222,8 @@ Further settings, all with defaults that need no change:
 
 `src/main/resources/application.yml` holds the technical settings (UCI timeouts, the process environment); they
 can be overridden by command-line arguments (`--bestnode.ui.port=8358`), environment variables
-(`BESTNODE_UI_PORT=8358`) or an `application-local.yml` next to the jar. Engine processes do not inherit the
+(`BESTNODE_UI_PORT=8358`) or a file of your own passed with
+`--spring.config.additional-location=file:application-local.yml`. Engine processes do not inherit the
 client's `BESTNODE_*` environment variables.
 
 ## How it plays
@@ -234,7 +238,7 @@ disconnect, every engine is ended and the client stays offline until you connect
 
 ## Self-play
 
-Without a server, one game between one or two configured engines, for example in `application-local.yml`:
+Without a server, one game between one or two configured engines, for example in a file `application-local.yml`:
 
 ```yaml
 bestnode:
