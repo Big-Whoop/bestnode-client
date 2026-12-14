@@ -260,7 +260,14 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
         </span>
       );
     const footprint = measured(engine);
-    if (footprint === null) return <span className="text-muted-foreground">not measured</span>;
+    if (footprint === null)
+      return view.state === 'stale' ? (
+        <span className="text-muted-foreground" title="The engine's configuration or file changed since it was measured">
+          changed, not measured
+        </span>
+      ) : (
+        <span className="text-muted-foreground">not measured</span>
+      );
     return (
       <span title={view.measuredAt ? `Measured ${new Date(view.measuredAt).toLocaleString()}${view.estimated ? '; memory estimated from Hash' : ''}` : undefined}>
         {footprintText(footprint)}

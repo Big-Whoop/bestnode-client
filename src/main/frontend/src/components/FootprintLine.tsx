@@ -13,7 +13,9 @@ export function FootprintLine({ engine, settings }: { engine: EngineView; settin
     ) : view.state === 'failed' ? (
       <span className="text-danger">measuring failed: {view.failure}</span>
     ) : footprint === null ? (
-      <span className="text-muted-foreground">not measured: not announced to a server</span>
+      <span className="text-muted-foreground">
+        {view.state === 'stale' ? 'changed since measured' : 'not measured'}: not announced to a server
+      </span>
     ) : (
       <span title={view.measuredAt ? `Measured ${new Date(view.measuredAt).toLocaleString()}` : undefined}>
         {footprintText(footprint)}
