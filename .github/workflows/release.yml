@@ -274,12 +274,13 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq podman-compose
           container/smoke-test.sh podman
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+      # only GitHub's own actions run here (server ADR 0045): buildx and the login by hand
+      - name: Buildx builder and registry login
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker buildx create --use --driver docker-container --name bestnode
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Build and push by digest, with SBOM and provenance
         run: |
           docker buildx build -f container/Containerfile \
@@ -389,13 +390,23 @@ jobs:
           pattern: digest-*
           path: digests
           merge-multiple: true
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - uses: sigstore/cosign-installer@v3
+      # only GitHub's own actions run here (server ADR 0045): buildx and the login by hand
+      - name: Buildx builder and registry login
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker buildx create --use --driver docker-container --name bestnode
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Cosign, pinned by checksum
+        env:
+          COSIGN: v2.6.1
+          COSIGN_SHA256: 064954c5d8c7e3b28188eee5b1727b31c411550bc5fefd41aa672d3c761d103a
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/bin/cosign" "https://github.com/sigstore/cosign/releases/download/$COSIGN/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/bin/cosign" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/bin/cosign"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: One index for amd64 and arm64 under the release's tags
         run: |
           IFS=. read -r major minor _ <<< "$VERSION"
