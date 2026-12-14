@@ -170,6 +170,7 @@ class InstallsApplicationTests {
 	}
 
 	@Test
+	@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
 	void namesASharedLibraryThisComputerLacksAndDownloadsNothing() {
 		CatalogueEngine.Build plain = build("needs", "none", "needs-library", fakeEngine(), "needs");
 		CatalogueEngine.Build needs = new CatalogueEngine.Build(plain.name(), plain.os(), plain.arch(), plain.requires(),
@@ -184,6 +185,24 @@ class InstallsApplicationTests {
 					+ "computer does not have; install it with the system's package manager and try again");
 		});
 		assertThat(REQUESTED).doesNotContain("needs-library");
+	}
+
+	@Test
+	@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+	void skipsABuildWhoseLibraryIsMissingForALaterOne() {
+		CatalogueEngine.Build plain = build("needs", "none", "needs-first", fakeEngine(), "needs");
+		CatalogueEngine.Build needs = new CatalogueEngine.Build(plain.name(), plain.os(), plain.arch(), plain.requires(),
+				plain.avoid(), List.of("libbestnode-missing.so.7"), plain.archive(), plain.url(), plain.sha256(),
+				plain.size(), plain.executable());
+		CATALOGUE.set(List.of(engine("choosy", "1", "FakeEngine", needs,
+				build("plain", "none", "plain-second", fakeEngine(), "plain"))));
+		installs.install(List.of("choosy")).block(Duration.ofSeconds(10));
+		await().atMost(Duration.ofSeconds(90)).until(() -> !installs.busy());
+		assertThat(installs.jobs()).filteredOn(job -> job.id().equals("choosy")).singleElement().satisfies(job -> {
+			assertThat(job.state()).as(job.failure()).isEqualTo(Installs.State.DONE);
+			assertThat(job.build()).isEqualTo("plain");
+		});
+		assertThat(REQUESTED).doesNotContain("needs-first");
 	}
 
 	@Test

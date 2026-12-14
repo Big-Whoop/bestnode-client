@@ -277,7 +277,30 @@ public class Installs implements SmartLifecycle {
 		if (builds.isEmpty()) {
 			return Mono.error(new CatalogueException("this computer cannot run any build of " + engine.name()));
 		}
-		return tryBuilds(engine, builds, 0, null);
+		return withLibraries(engine, builds).flatMap(found -> tryBuilds(engine, found, 0, null));
+	}
+
+	/**
+	 * The builds whose shared libraries this computer has, in their order; fails naming the libraries of the first
+	 * build when none is left, before anything is downloaded.
+	 */
+	private Mono<List<CatalogueEngine.Build>> withLibraries(CatalogueEngine engine,
+			List<CatalogueEngine.Build> builds) {
+		List<String> libraries = builds.stream().flatMap(build -> build.libraries().stream()).distinct().toList();
+		return machine.missingLibraries(libraries).flatMap(missing -> {
+			List<CatalogueEngine.Build> found = builds.stream()
+				.filter(build -> build.libraries().stream().noneMatch(missing::contains))
+				.toList();
+			if (!found.isEmpty()) {
+				return Mono.just(found);
+			}
+			List<String> lacking = builds.getFirst().libraries().stream().filter(missing::contains).toList();
+			boolean one = lacking.size() == 1;
+			return Mono.error(new CatalogueException(engine.name() + " needs the system "
+					+ (one ? "library " : "libraries ") + String.join(", ", lacking)
+					+ ", which this computer does not have; install " + (one ? "it" : "them")
+					+ " with the system's package manager and try again"));
+		});
 	}
 
 	/**
@@ -310,14 +333,8 @@ public class Installs implements SmartLifecycle {
 		LOG.info("Downloading the {} build of {} {} from {}", build.name(), engine.name(), engine.version(),
 				build.url());
 		state(engine.id(), view -> view.downloading(build.name(), 0, build.size()));
-		Mono<Path> downloaded = machine.missingLibraries(build.libraries())
-			.flatMap(missing -> missing.isEmpty() ? Mono.just(missing)
-					: Mono.error(new CatalogueException(engine.name() + " needs the system "
-							+ (missing.size() == 1 ? "library " : "libraries ") + String.join(", ", missing)
-							+ ", which this computer does not have; install it with the system's package manager "
-							+ "and try again")))
-			.then(downloads.download(build, download,
-					bytes -> state(engine.id(), view -> view.downloading(build.name(), bytes, build.size()))));
+		Mono<Path> downloaded = downloads.download(build, download,
+				bytes -> state(engine.id(), view -> view.downloading(build.name(), bytes, build.size())));
 		Mono<Path> cancelled = Mono.defer(() -> cancels.getOrDefault(engine.id(), Sinks.empty()).asMono())
 			.then(Mono.error(() -> new CatalogueException("cancelled")));
 		Mono<Path> unpacked = Mono.firstWithSignal(downloaded, cancelled)
@@ -404,7 +421,7 @@ public class Installs implements SmartLifecycle {
 					+ engine.version()));
 		}
 		String older = before.catalogue().previousVersion();
-		return tryBuilds(engine, builds, 0, before)
+		return withLibraries(engine, builds).flatMap(found -> tryBuilds(engine, found, 0, before))
 			.flatMap(done -> older == null || older.equals(engine.version()) ? Mono.just(done)
 					: machine.deleteTree(properties.folder().resolve(engine.id()).resolve(older)).thenReturn(done));
 	}

@@ -474,9 +474,10 @@ public final class LocalMachine implements AutoCloseable {
 	}
 
 	/**
-	 * The shared libraries of the list the dynamic linker would not find on this machine (F25): on Linux a library
-	 * counts as present when the linker's cache {@code /etc/ld.so.cache} names it or it lies in one of the usual
-	 * library folders; on other systems the list does not apply and nothing is missing.
+	 * The shared libraries of the list the dynamic linker would not find on this machine (F25), for programs of this
+	 * JVM's architecture: on Linux a library counts as present when the linker's cache {@code /etc/ld.so.cache} has
+	 * it in a 64-bit folder of this architecture, or it lies in one of those folders. {@code LD_LIBRARY_PATH} is not
+	 * looked at (the client does not set it for engines). On other systems the list does not apply.
 	 */
 	public Mono<List<String>> missingLibraries(List<String> libraries) {
 		if (libraries.isEmpty() || !System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
@@ -488,11 +489,14 @@ public final class LocalMachine implements AutoCloseable {
 					? new String(Files.readAllBytes(cache), java.nio.charset.StandardCharsets.ISO_8859_1) : "";
 			String triplet = System.getProperty("os.arch", "").equals("aarch64") ? "aarch64-linux-gnu"
 					: "x86_64-linux-gnu";
-			List<Path> folders = List.of(Path.of("/lib"), Path.of("/lib64"), Path.of("/usr/lib"), Path.of("/usr/lib64"),
-					Path.of("/usr/local/lib"), Path.of("/lib", triplet), Path.of("/usr/lib", triplet));
+			// 64-bit folders only: /lib and /usr/lib hold 32-bit libraries on Fedora, a cache entry of another
+			// architecture (multiarch i386) has the same name but another folder
+			List<String> folders = List.of("/lib/" + triplet + "/", "/usr/lib/" + triplet + "/", "/lib64/",
+					"/usr/lib64/", "/usr/local/lib/");
 			return libraries.stream()
-				.filter(library -> !cached.contains(library + "\0")
-						&& folders.stream().noneMatch(folder -> Files.exists(folder.resolve(library))))
+				.filter(library -> folders.stream()
+					.noneMatch(folder -> cached.contains(folder + library + "\0")
+							|| Files.exists(Path.of(folder, library))))
 				.toList();
 		}).subscribeOn(scheduler);
 	}

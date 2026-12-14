@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - id: version
-        name: Version from the tag
+        name: Version from the tag or the dispatch
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
@@ -41,14 +41,14 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             [ "$GITHUB_REF_NAME" = main ] || { echo "a release is dispatched from main only"; exit 1; }
             version="$INPUT_VERSION"
-            if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
-              echo "the tag v$version exists already: release another version"; exit 1
-            fi
           else
             version="${GITHUB_REF_NAME#v}"
           fi
           if ! [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; then
             echo "the version $version is not MAJOR.MINOR.PATCH"; exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+            echo "the tag v$version exists already: release another version"; exit 1
           fi
           protocol=$(sed -n 's/^bestnode-protocol = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
           [ -n "$protocol" ] || { echo "no bestnode-protocol version in gradle/libs.versions.toml"; exit 1; }
@@ -284,4 +284,10 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" release/* --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "BestNode client $VERSION" --generate-notes
+        run: |
+          # dispatched: the release creates the tag on the built commit, so it must still not exist (a tag pushed
+          # meanwhile would make gh attach the release to it and ignore --target)
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && gh api "repos/$REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
+            echo "the tag v$VERSION appeared while the release was built"; exit 1
+          fi
+          gh release create "v$VERSION" release/* --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "BestNode client $VERSION" --generate-notes
