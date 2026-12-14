@@ -13,6 +13,7 @@ import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
 import ch.fahsel.bestnode.client.settings.Hardware;
 import ch.fahsel.bestnode.client.settings.Measurements;
+import ch.fahsel.bestnode.client.settings.Processor;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
@@ -452,10 +453,12 @@ class UiApi {
 					format(server.connectTimeout())))
 			.toList();
 		Hardware hardware = settings.hardware();
+		Processor processor = settings.processor();
 		Limits limits = current.limits().limits(hardware.cores(), hardware.memoryMb());
 		var machineView = new MachineView(hardware.physicalCores(), hardware.logicalCpus(), hardware.memoryMb(),
 				limits.threads(), limits.memoryMb(), limits.autoJoinPercent(), limits.pickOrDefault().value(),
-				limits.autoJoined().threads(), limits.autoJoined().memoryMb());
+				limits.autoJoined().threads(), limits.autoJoined().memoryMb(), processor.name(), processor.os().label(),
+				processor.arch().label(), List.copyOf(processor.features()));
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
 				machineView, measurements.progress(), locked());
@@ -611,9 +614,14 @@ class UiApi {
 	 * @param autoJoinPick the pick that applies
 	 * @param shareThreads the auto-join share of the threads
 	 * @param shareMemoryMb the auto-join share of the memory, in MB
+	 * @param processor the processor's name, {@code null} where the system does not tell it (F25)
+	 * @param os the operating system, {@code linux}, {@code windows}, {@code macos} or {@code other}
+	 * @param arch the architecture, {@code x86-64}, {@code arm64} or {@code other}
+	 * @param features the instruction set levels and features (F25)
 	 */
 	record MachineView(Integer physicalCores, int logicalCpus, long memoryMb, int threads, long limitMemoryMb,
-			int autoJoinPercent, String autoJoinPick, int shareThreads, long shareMemoryMb) {
+			int autoJoinPercent, String autoJoinPick, int shareThreads, long shareMemoryMb, String processor, String os,
+			String arch, List<String> features) {
 	}
 
 	/**

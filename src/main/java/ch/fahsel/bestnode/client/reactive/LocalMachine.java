@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -271,6 +272,25 @@ public final class LocalMachine implements AutoCloseable {
 	 * @param peakKb its peak resident memory in kB, {@code null} where this machine does not tell it
 	 */
 	public record ProcessUsage(Duration cpu, Long peakKb) {
+	}
+
+	/**
+	 * What this system tells about its processor (F25): Linux's {@code /proc/cpuinfo}, on Windows and macOS the answers
+	 * of the system's own calls through the Foreign Function API. No program is started for it.
+	 */
+	public Mono<ProcessorReport> processor() {
+		return Mono.fromCallable(() -> {
+			String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+			if (os.startsWith("windows")) {
+				return NativeProcessor.windows(System.getenv("PROCESSOR_IDENTIFIER"));
+			}
+			if (os.startsWith("mac")) {
+				return NativeProcessor.macos();
+			}
+			Path cpuinfo = Path.of("/proc/cpuinfo");
+			return Files.isRegularFile(cpuinfo) ? ProcessorReport.ofCpuinfo(Files.readString(cpuinfo))
+					: new ProcessorReport(null, Set.of(), false, null, null);
+		}).subscribeOn(scheduler);
 	}
 
 	/** The user's home folder. */

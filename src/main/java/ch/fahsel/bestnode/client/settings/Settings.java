@@ -123,6 +123,11 @@ public class Settings implements EngineCatalog, MachineLimits {
 		return hardware.hardware();
 	}
 
+	/** The machine's processor and system (F25). */
+	public Processor processor() {
+		return hardware.processor();
+	}
+
 	/**
 	 * Refuses limits beyond the machine (F22): more threads than its logical CPUs, more memory than it has (where
 	 * that is known).
