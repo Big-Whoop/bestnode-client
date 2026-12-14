@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { busy, downloaded, featureList, installText, serverAddress, shareText, siteOf } from '@/lib/setup';
+import { busy, downloaded, featureList, installText, serverAddress, serverEndpoint, shareText, siteOf } from '@/lib/setup';
 import type { InstallView, MachineView } from '@/lib/types';
 
 const MACHINE: MachineView = {
@@ -43,6 +43,16 @@ describe('the server step', () => {
     expect(serverAddress('wss://x.org/ws/client').url).toBe('wss://x.org/ws/client');
     expect(() => serverAddress('ftp://x.org')).toThrow('https://');
     expect(siteOf('wss://x.org/ws/client')).toBe('https://x.org');
+  });
+
+  it('completes an address on the Servers page to the client endpoint', () => {
+    expect(serverEndpoint('wss://play.bestnode.org')).toBe('wss://play.bestnode.org/ws/client');
+    expect(serverEndpoint(' wss://play.bestnode.org/ ')).toBe('wss://play.bestnode.org/ws/client');
+    expect(serverEndpoint('https://play.bestnode.org')).toBe('wss://play.bestnode.org/ws/client');
+    expect(serverEndpoint('play.bestnode.org')).toBe('wss://play.bestnode.org/ws/client');
+    expect(serverEndpoint('ws://ryzen:8080/ws/client')).toBe('ws://ryzen:8080/ws/client');
+    expect(serverEndpoint('wss://x.org/bestnode/ws/client')).toBe('wss://x.org/bestnode/ws/client');
+    expect(() => serverEndpoint('ftp://x.org')).toThrow('https://');
   });
 });
 
