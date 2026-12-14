@@ -1,3 +1,4 @@
+import { Logo } from '@/components/Logo';
 import { describe, tone } from '@/lib/connection';
 import { useLive } from '@/lib/live';
 import { usePage, type Page } from '@/lib/router';
@@ -35,8 +36,11 @@ export function App() {
   return (
     <div className={cn('mx-auto p-3 sm:p-4', page === 'play' ? 'max-w-[96rem]' : 'max-w-6xl')}>
       <header className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <a href="#/status" className="text-lg font-bold tracking-tight">
-          BestNode client
+        <a href="#/status" className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
+          <Logo className="-my-1 h-10 w-10" />
+          <span>
+            Best<span className="text-brand">Node</span> client
+          </span>
         </a>
         <nav className="flex gap-3 text-sm">
           {link('status', 'Status')}
