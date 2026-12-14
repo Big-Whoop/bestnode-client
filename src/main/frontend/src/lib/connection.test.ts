@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { active, clock, describe, disconnectAction, reconnecting, timeControl, tokenRefused, tone } from '@/lib/connection';
+import { active, clock, describe, disconnectAction, heldGames, heldText, heldWarning, reconnecting, timeControl, tokenRefused, tone } from '@/lib/connection';
 import type { ConnectionState } from '@/lib/types';
 
 const state = (o: Partial<ConnectionState>): ConnectionState => ({
@@ -67,5 +67,17 @@ group('disconnecting', () => {
     expect(disconnectAction('CONNECTED', 0)).toBe('now');
     expect(disconnectAction('CONNECTED', 2)).toBe('ask');
     expect(disconnectAction('DISCONNECTING', 2)).toBe('now');
+  });
+});
+
+group('held seats (F24)', () => {
+  it('names a held seat and warns before a disconnect unloads it', () => {
+    expect(heldText('2026-12-14T02:12:00Z', () => '03:12')).toBe('held: paused by the server since 03:12, engine kept loaded');
+    expect(heldGames([{ heldSince: null }, { heldSince: '2026-12-14T02:12:00Z' }, {}])).toHaveLength(1);
+    expect(heldWarning(0)).toBe('');
+    expect(heldWarning(1)).toBe('1 engine is held for paused games. Disconnecting unloads it; its game continues later with a fresh engine.');
+    expect(heldWarning(2)).toBe(
+      '2 engines are held for paused games. Disconnecting unloads them; their games continue later with fresh engines.',
+    );
   });
 });

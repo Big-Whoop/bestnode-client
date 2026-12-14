@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input } from '@/components/ui/field';
 import { api } from '@/lib/api';
-import { active, describe, disconnectAction, tokenRefused } from '@/lib/connection';
+import { active, describe, disconnectAction, heldGames, heldWarning, tokenRefused } from '@/lib/connection';
 import type { Authorization, ConnectionState, GameView, ServerView, Settings } from '@/lib/types';
 
 export function ServersPage({
@@ -125,6 +125,11 @@ export function ServersPage({
           <p className="text-sm">
             The client plays {games.length} {games.length === 1 ? 'game' : 'games'} now.
           </p>
+          {heldGames(games).length > 0 && (
+            <p className="mt-2 text-sm text-warning" data-held-warning>
+              {heldWarning(heldGames(games).length)}
+            </p>
+          )}
           <div className="mt-4 flex flex-col gap-2">
             <Button
               onClick={() => {

@@ -178,6 +178,8 @@ export interface GameView {
   footprint: Footprint | null;
   /** The engine's entry joined the tournament by itself (F22). */
   auto: boolean;
+  /** Since when an admin's pause on the server holds the game (F24); the engine stays loaded. */
+  heldSince?: string | null;
 }
 
 /** What the running games use, against the limits (F22). */

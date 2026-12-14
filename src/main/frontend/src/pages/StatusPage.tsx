@@ -1,5 +1,8 @@
+import { Fragment } from 'react';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { clock, describe, reconnecting, timeControl } from '@/lib/connection';
+import { api } from '@/lib/api';
+import { clock, describe, heldText, reconnecting, timeControl } from '@/lib/connection';
 import { footprintText, gameEngineText, memoryText } from '@/lib/footprint';
 import type { Live } from '@/lib/live';
 import type { Settings } from '@/lib/types';
@@ -93,7 +96,8 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
               </thead>
               <tbody className="divide-y divide-border">
                 {games.map((game) => (
-                  <tr key={`${game.gameId}/${game.color}`}>
+                  <Fragment key={`${game.gameId}/${game.color}`}>
+                  <tr>
                     <td className="px-3 py-1.5 font-medium">
                       {gameEngineText(game, settings.engines)}
                     </td>
@@ -120,6 +124,23 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
                       </a>
                     </td>
                   </tr>
+                  {game.heldSince && (
+                    <tr data-held className="border-t-0">
+                      <td colSpan={9} className="px-3 pb-2">
+                        <span className="flex flex-wrap items-center gap-3">
+                          <span className="text-warning">{heldText(game.heldSince)}</span>
+                          <Button
+                            variant="outline"
+                            title="Unloads the engine; the game continues later with a fresh one"
+                            onClick={() => void api.release(game.gameId, game.color).catch(() => undefined)}
+                          >
+                            Release
+                          </Button>
+                        </span>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

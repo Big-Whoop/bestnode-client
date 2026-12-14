@@ -18,6 +18,7 @@ import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
 import ch.fahsel.bestnode.client.settings.SettingsNotFoundException;
+import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.Limits;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -125,6 +127,7 @@ class UiApi {
 			.POST("/api/servers/{id}/connect", this::connect)
 			.POST("/api/servers/{id}/authorize", this::authorize)
 			.POST("/api/disconnect", this::disconnect)
+			.POST("/api/games/{gameId}/{color}/release", this::release)
 			.PUT("/api/play", this::savePlay)
 			.GET("/api/files", this::files)
 			.GET("/api/events", request -> ServerResponse.ok()
@@ -380,6 +383,21 @@ class UiApi {
 			.defaultIfEmpty(new DisconnectBody("now"))
 			.doOnNext(body -> connections.disconnect("after-games".equals(body.when())))
 			.then(ServerResponse.accepted().build());
+	}
+
+	/** The owner ends a seat held by an admin's pause (F24): its engine quits; the game continues later. */
+	private Mono<ServerResponse> release(ServerRequest request) {
+		UUID gameId;
+		Color color;
+		try {
+			gameId = UUID.fromString(request.pathVariable("gameId"));
+			color = Color.valueOf(request.pathVariable("color").toUpperCase(Locale.ROOT));
+		}
+		catch (IllegalArgumentException ex) {
+			return UiGuard.problem(HttpStatus.NOT_FOUND, "no such seat");
+		}
+		return games.release(gameId, color, "released by the client's owner") ? ServerResponse.accepted().build()
+				: UiGuard.problem(HttpStatus.NOT_FOUND, "the seat is not held");
 	}
 
 	private Mono<ServerResponse> files(ServerRequest request) {

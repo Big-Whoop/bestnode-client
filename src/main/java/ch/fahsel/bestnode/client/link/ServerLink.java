@@ -13,6 +13,7 @@ import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
 import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Go;
+import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Hello;
 import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Message;
@@ -323,7 +324,9 @@ public class ServerLink {
 					playing.tryEmitNext(List.of());
 				})
 				.thenMany(Flux.empty());
-			Flux<Void> draining = drain.doOnSuccess(done -> seated.drain())
+			// Held seats end on a disconnect: their games continue later with fresh engines (F24).
+			Flux<Void> draining = drain.doOnSuccess(done -> seated.drain()
+				.forEach(seat -> games.release(seat.gameId(), seat.color(), "disconnected by the client's owner")))
 				.then(seated.finished())
 				.then(Mono.<Void>fromRunnable(() -> seated.complete(seats)))
 				.flux();
@@ -397,7 +400,13 @@ public class ServerLink {
 				held.remove(seat);
 				sentHere.remove(seat);
 			}
-			return seated.admit(message, seats);
+			boolean admitted = seated.admit(message, seats);
+			// A game held while the client drains would never end: its seat is released, the game continues later
+			// with a fresh engine (F24). The seat has taken the hold by now: the seats read synchronously.
+			if (message instanceof Hold hold && seated.draining()) {
+				games.release(hold.gameId(), hold.color(), "disconnected by the client's owner");
+			}
+			return admitted;
 		}
 
 		/**
@@ -496,10 +505,19 @@ public class ServerLink {
 	 * @param url the game's page on the server
 	 * @param footprint what the engine's seat costs this client (F22), {@code null} when it is not measured
 	 * @param auto whether the engine's entry joined the tournament by itself (F22)
+	 * @param heldSince since when an admin's pause holds the game (F24), or {@code null}
 	 */
 	public record GameView(UUID gameId, Color color, String engine, String opponent, String tournament, String round,
 			TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url,
-			Footprint footprint, boolean auto) {
+			Footprint footprint, boolean auto, Instant heldSince) {
+
+		/** A game that is not held. */
+		public GameView(UUID gameId, Color color, String engine, String opponent, String tournament, String round,
+				TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url,
+				Footprint footprint, boolean auto) {
+			this(gameId, color, engine, opponent, tournament, round, timeControl, since, moves, whiteMs, blackMs, url,
+					footprint, auto, null);
+		}
 	}
 
 	/**
@@ -532,10 +550,15 @@ public class ServerLink {
 			return finished.asMono();
 		}
 
-		/** From now on new assignments are refused; finished completes when no game is left. */
-		synchronized void drain() {
+		/**
+		 * From now on new assignments are refused; finished completes when no game is left.
+		 *
+		 * @return the games held by an admin's pause, which would otherwise never end (F24)
+		 */
+		synchronized List<GameView> drain() {
 			draining = true;
 			changed();
+			return games.values().stream().filter(game -> game.heldSince() != null).toList();
 		}
 
 		synchronized boolean draining() {
@@ -578,6 +601,11 @@ public class ServerLink {
 				case Go go -> games.computeIfPresent(seat, (key, game) -> new GameView(game.gameId(), game.color(),
 						game.engine(), game.opponent(), game.tournament(), game.round(), game.timeControl(), game.since(),
 						go.moves().size(), go.whiteMs(), go.blackMs(), game.url(), game.footprint(), game.auto()));
+				// held by an admin's pause until the next go or end (F24); the first hold's time stays
+				case Hold hold -> games.computeIfPresent(seat, (key, game) -> game.heldSince() != null ? game
+						: new GameView(game.gameId(), game.color(), game.engine(), game.opponent(), game.tournament(),
+								game.round(), game.timeControl(), game.since(), game.moves(), game.whiteMs(),
+								game.blackMs(), game.url(), game.footprint(), game.auto(), Instant.now()));
 				case End end -> games.remove(seat);
 				default -> {
 					return;
