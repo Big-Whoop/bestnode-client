@@ -15,6 +15,13 @@ export function memoryText(mb: number): string {
 
 /** The machine's cores and threads: "16 cores / 32 threads", or "32 threads (cores unknown)". */
 export function machineText(machine: MachineView): string {
+  if (machine.container) {
+    // F31: what the container may use, beside what the host has
+    const cpus = `a container with ${machine.logicalCpus} ${machine.logicalCpus === 1 ? 'CPU' : 'CPUs'}`;
+    return machine.physicalCores === null || machine.physicalCores <= machine.logicalCpus
+      ? cpus
+      : `${cpus} (the host has ${machine.physicalCores} cores)`;
+  }
   return machine.physicalCores === null
     ? `${machine.logicalCpus} threads (cores unknown)`
     : `${machine.physicalCores} cores / ${machine.logicalCpus} threads`;
@@ -53,11 +60,15 @@ export function limitsFormOf(limits: Limits): LimitsForm {
   };
 }
 
-/** What the client takes where a limit is empty: the physical cores, 75 % of the memory in whole GB, 50 %. */
+/**
+ * What the client takes where a limit is empty: the physical cores, the smaller of 75 % of the memory and all but
+ * 1 GB in whole GB (at least 1), 50 %.
+ */
 export function automatic(machine: MachineView): { threads: number; memoryGb: number; percent: number } {
   return {
-    threads: machine.physicalCores ?? machine.logicalCpus,
-    memoryGb: Math.max(1, Math.floor((machine.memoryMb * 0.75) / 1024)),
+    // fewer CPUs than cores where a container or a control group limits them (F31)
+    threads: Math.min(machine.physicalCores ?? machine.logicalCpus, machine.logicalCpus),
+    memoryGb: Math.max(1, Math.floor(Math.min(machine.memoryMb * 0.75, machine.memoryMb - 1024) / 1024)),
     percent: AUTOMATIC_PERCENT,
   };
 }
@@ -88,13 +99,18 @@ export function limitsProblems(form: LimitsForm, machine: MachineView): Partial<
   const threads = number(form.threads);
   if (threads !== null) {
     if (!Number.isInteger(threads) || threads < 1) found.threads = 'A whole number of at least 1, or empty.';
-    else if (threads > machine.logicalCpus) found.threads = `More than this machine has (${machine.logicalCpus} threads).`;
+    else if (threads > machine.logicalCpus)
+      found.threads = machine.container
+        ? `More than the container allows (${machine.logicalCpus} CPUs).`
+        : `More than this machine has (${machine.logicalCpus} threads).`;
   }
   const memoryGb = number(form.memoryGb);
   if (memoryGb !== null) {
     if (Number.isNaN(memoryGb) || memoryGb < 1) found.memoryGb = 'At least 1 GB, or empty.';
     else if (machine.memoryMb > 0 && Math.round(Math.round(memoryGb * 10) / 10 * 1024) > machine.memoryMb)
-      found.memoryGb = `More than this machine has (${memoryText(machine.memoryMb)}).`;
+      found.memoryGb = machine.container
+        ? `More than the container allows (${memoryText(machine.memoryMb)}).`
+        : `More than this machine has (${memoryText(machine.memoryMb)}).`;
   }
   const percent = number(form.autoJoinPercent);
   if (percent !== null && (!Number.isInteger(percent) || percent < 0 || percent > 100)) {

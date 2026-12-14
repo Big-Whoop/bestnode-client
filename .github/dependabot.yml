@@ -1,0 +1,7 @@
+# F31: the container base images are pinned by digest; Dependabot proposes the new digest when the image moves.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /container
+    schedule:
+      interval: weekly

@@ -34,6 +34,62 @@ runtime; nothing else needs to be installed.
   Privacy & Security*, and click *Open Anyway* next to *BestNode Client*; confirm once more.
 - **Linux** has no such check.
 
+### With Docker or Podman
+
+For those who want the engines in a container, away from their files: images for amd64 and arm64 are at
+`ghcr.io/big-whoop/bestnode-client`, with Stockfish's libraries in them (`libnuma1`, `libgomp1`). This is for Linux
+with Docker or rootless Podman. On Windows and macOS the installers above stay the better choice: Docker Desktop
+runs the engines in a virtual machine with less memory and fewer cores than the computer has.
+
+```sh
+mkdir bestnode-client && cd bestnode-client
+curl -LO https://github.com/Big-Whoop/bestnode-client/releases/latest/download/compose.yaml
+docker compose up -d                            # or: podman compose up -d
+docker compose logs client | grep "web UI"      # http://localhost:8357/?key=...
+```
+
+Open that link once: it lets this browser in (the UI listens in the container's network, so it needs the key). Then
+set the client up as on a desktop, or from the *Play with your engines* page of a BestNode server.
+
+- **Engines:** from the catalogue (downloaded into the volume), or your own Linux builds for the machine's
+  architecture: uncomment the `./engines:/engines:ro,z` line and add them on the *Engines* tab as `/engines/<file>`.
+  An engine that needs a library the image lacks gets it from an image of your own:
+
+  ```Dockerfile
+  FROM ghcr.io/big-whoop/bestnode-client:latest
+  USER root
+  RUN apt-get update && apt-get install -y --no-install-recommends <library> && rm -rf /var/lib/apt/lists/*
+  USER 10001
+  ```
+- **How much of the machine:** `cpus:` and `mem_limit:` in `compose.yaml`. The client takes the container for the
+  machine: the Play tab's limits stay within it. When an engine takes more memory than there is, the kernel stops the
+  engine, not the client (its engines have the highest `oom_score_adj`).
+- **What runs:** user 10001, a read-only root file system, no capabilities, no new privileges; the UI's port only on
+  `127.0.0.1`. Settings, engines and updates are in the volume `client` (`/home/bestnode/.bestnode`) and survive
+  `docker compose down` and a new image. Another port: `BESTNODE_UI_PORT=8358` in `.env` (inside and outside the
+  same, because the UI answers only to the port the browser uses). The UI from other machines: drop `127.0.0.1` in
+  `ports:` and set `BESTNODE_UI_ALLOWED_HOSTS` to the name or address they reach this machine by; it then answers
+  behind the key, over plain HTTP, so on trusted networks only.
+- **No desktop:** no browser opens, no tray icon, no start at login (the container's `restart: unless-stopped` does
+  that).
+- **Podman as a systemd service:** `bestnode-client-quadlet.tar.gz` in the release, see its `README.md` (rootless,
+  started at login or boot, updated by `podman auto-update`).
+- **Updates:** `docker compose pull && docker compose up -d` for a new image. The client also updates itself into
+  the volume between games, as on a desktop; a newer image always wins. `BESTNODE_UPDATE_CHECK: "false"` under
+  `environment:` makes the image exactly what runs. The release's `compose.yaml` names its own version; `BESTNODE_VERSION` in
+  `.env` chooses another tag: `latest`, or a version to stay on (`0.11.0`, `0.11`, `0`).
+- **Check the image:** it is signed with [cosign](https://docs.sigstore.dev/cosign/) by the release workflow and
+  carries an SBOM and its provenance:
+
+  ```sh
+  cosign verify ghcr.io/big-whoop/bestnode-client:latest \
+    --certificate-identity-regexp '^https://github.com/Big-Whoop/bestnode-client/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9.]+)$' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  ```
+
+  `container/Containerfile` is all there is to it: `docker build -f container/Containerfile <folder>` with
+  `bestnode-client.jar` and `bestnode-launcher.jar` in the folder.
+
 ### First start
 
 The client opens your browser on its web UI, `http://localhost:8357`, and with no settings yet on the **setup
@@ -209,7 +265,7 @@ bestnode:
   connect-at-start: homelab   # empty: connect only when asked
   limits:
     threads: 16               # search threads of all games together; empty: the physical cores
-    memory-gb: 64             # memory of all engine processes together; empty: 75 % of the memory
+    memory-gb: 64             # memory of all engine processes together; empty: 75 % of the memory, at most all but 1 GB
     auto-join-percent: 25     # share of both for auto-joined tournaments; empty: 50
     announced:                # the first n measured engines are offered to the server; empty: all
 ```

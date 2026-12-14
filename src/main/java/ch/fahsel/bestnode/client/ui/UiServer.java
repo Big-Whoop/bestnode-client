@@ -183,7 +183,13 @@ public class UiServer implements SmartLifecycle {
 		return names.doOnNext(extra -> {
 			access.bound(port, extra);
 			LOG.info("The web UI is at {}", local);
-			if (!properties.loopback()) {
+			if (settings.container() && !properties.loopback()) {
+				// F31: the container's own addresses are not where a browser reaches it; the published port is
+				LOG.info("The web UI listens on {} inside the container; the address above is the published port's, "
+						+ "with this start's key. Publish the port on 127.0.0.1 only unless the network is trusted.",
+						properties.address().getHostAddress());
+			}
+			else if (!properties.loopback()) {
 				LOG.warn("The web UI listens on {} and is reachable from the network over plain HTTP: whoever reads the "
 						+ "traffic can take its key and make this client start programs. Use it only in a trusted network.",
 						properties.address().getHostAddress());

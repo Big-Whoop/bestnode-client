@@ -40,6 +40,9 @@ class HardwareTests {
 		// rounded down to whole GB, at least 1 GB
 		assertThat(automatic.memoryMb(10_000)).isEqualTo(7 * 1024);
 		assertThat(automatic.memoryMb(0)).isEqualTo(1024);
+		// a small container: all but 1 GB, not 75 % (F31)
+		assertThat(automatic.memoryMb(3 * 1024)).isEqualTo(2 * 1024);
+		assertThat(automatic.memoryMb(2 * 1024)).isEqualTo(1024);
 		assertThat(new LimitsProperties(null, 8, 12.34, 25, "round-robin").limits(16, 64 * 1024))
 			.isEqualTo(new Limits(8, Math.round(12.3 * 1024), 25, Limits.AutoJoinPick.ROUND_ROBIN));
 	}
@@ -57,11 +60,30 @@ class HardwareTests {
 	void limitsBeyondTheMachineAreRefused() {
 		var machine = new Hardware(8, 16, 32 * 1024);
 		ClientSettings fits = new ClientSettings(List.of(), new LimitsProperties(null, 16, 32.0, 0, null), List.of());
-		Settings.checkLimits(fits, machine);
+		Settings.checkLimits(fits, machine, false);
 
 		assertThatThrownBy(() -> Settings.checkLimits(fits.withLimits(new LimitsProperties(null, 17, null, null, null)),
-				machine)).hasMessageContaining("bestnode.limits.threads must be at most this machine's 16 threads");
+				machine, false)).hasMessageContaining("bestnode.limits.threads must be at most this machine's 16 threads");
 		assertThatThrownBy(() -> Settings.checkLimits(fits.withLimits(new LimitsProperties(null, null, 32.1, null, null)),
-				machine)).hasMessageContaining("bestnode.limits.memory-gb must be at most this machine's 32.0 GB");
+				machine, false)).hasMessageContaining("bestnode.limits.memory-gb must be at most this machine's 32.0 GB");
+	}
+
+	/** F31: with {@code cpus: 2} and {@code mem_limit: 4g} on a 16-core host. */
+	@Test
+	void inAContainerTheMachineIsWhatTheContainerAllows() {
+		var container = new Hardware(16, 2, 4 * 1024);
+		assertThat(container.cores()).isEqualTo(2);
+		assertThat(LimitsProperties.automatic().limits(container.cores(), container.memoryMb()))
+			.isEqualTo(new Limits(2, 3 * 1024, LimitsProperties.AUTOMATIC_PERCENT, Limits.AutoJoinPick.FIRST));
+		// a machine whose cores the JVM may all use is as before
+		assertThat(new Hardware(8, 16, 32 * 1024).cores()).isEqualTo(8);
+		assertThat(new Hardware(null, 16, 32 * 1024).cores()).isEqualTo(16);
+
+		ClientSettings fits = new ClientSettings(List.of(), new LimitsProperties(null, 2, 4.0, 0, null), List.of());
+		Settings.checkLimits(fits, container, true);
+		assertThatThrownBy(() -> Settings.checkLimits(fits.withLimits(new LimitsProperties(null, 3, null, null, null)),
+				container, true)).hasMessage("The container allows 2 CPUs and 4.0 GB; bestnode.limits.threads: 3");
+		assertThatThrownBy(() -> Settings.checkLimits(fits.withLimits(new LimitsProperties(null, null, 4.1, null, null)),
+				container, true)).hasMessage("The container allows 2 CPUs and 4.0 GB; bestnode.limits.memory-gb: 4.1");
 	}
 }

@@ -88,32 +88,43 @@ export function GeneralPage({ settings, update, maintenance }: { settings: Setti
               </p>
             </div>
           )}
-          <div>
-            <Switch
-              checked={settings.tray ?? true}
-              onCheckedChange={(enabled) =>
-                api
-                  .tray(enabled)
-                  .then(() => setError(null))
-                  .catch((e: Error) => setError(e.message))
-              }
-              label="Show the BestNode icon in the tray or menu bar"
-            />
-            <p className="text-muted-foreground mt-1 ml-11">
-              Its menu opens this page, connects, disconnects and quits the client. On Linux the panel must show status
-              icons; GNOME needs the AppIndicator extension for it.
-            </p>
-          </div>
+          {/* no tray in a container (F31) */}
+          {!machine.container && (
+            <div>
+              <Switch
+                checked={settings.tray ?? true}
+                onCheckedChange={(enabled) =>
+                  api
+                    .tray(enabled)
+                    .then(() => setError(null))
+                    .catch((e: Error) => setError(e.message))
+                }
+                label="Show the BestNode icon in the tray or menu bar"
+              />
+              <p className="text-muted-foreground mt-1 ml-11">
+                Its menu opens this page, connects, disconnects and quits the client. On Linux the panel must show status
+                icons; GNOME needs the AppIndicator extension for it.
+              </p>
+            </div>
+          )}
           <ErrorText error={error} />
         </CardContent>
       </Card>
-      {update && <UpdatesCard update={update} maintenance={maintenance} />}
+      {update && <UpdatesCard update={update} maintenance={maintenance} container={machine.container === true} />}
     </div>
   );
 }
 
 /** General's updates (F25): automatic installation, the versions, the last check, Check now, Use previous version. */
-function UpdatesCard({ update, maintenance }: { update: UpdateView; maintenance: MaintenanceNotice | null }) {
+function UpdatesCard({
+  update,
+  maintenance,
+  container,
+}: {
+  update: UpdateView;
+  maintenance: MaintenanceNotice | null;
+  container: boolean;
+}) {
   const [error, setError] = useState<string | null>(null);
   const run = (action: () => Promise<unknown>) =>
     action()
@@ -138,6 +149,13 @@ function UpdatesCard({ update, maintenance }: { update: UpdateView; maintenance:
           </p>
         )}
         {update.checking !== null && <p className="text-muted-foreground">Not checking: {update.checking}.</p>}
+        {container && (
+          <p className="text-muted-foreground" data-container-updates>
+            In a container, updates are installed into the volume{update.previous ? ', where this version runs from' : ''}; a
+            newer image always wins over them. With <span className="font-mono">BESTNODE_UPDATE_CHECK=false</span> the image
+            is exactly what runs.
+          </p>
+        )}
         {!update.installable && (
           <p className="text-muted-foreground">
             This client runs without the installation&apos;s launcher (the plain jar), so it only shows new versions; install them by hand.

@@ -1,0 +1,55 @@
+# The BestNode client with its engines in a container, for Docker and for rootless Podman (F31):
+#
+#   docker compose up -d                          # or: podman compose up -d
+#   docker compose logs client | grep "web UI"    # http://localhost:8357/?key=...
+#
+# Open that link once: it lets this browser in. Then set the client up there, or from the "Play with your engines"
+# page of a BestNode server. Engines from the catalogue are downloaded into the volume; settings, engines and
+# updates survive `docker compose down` and a new image.
+#
+# Update: `docker compose pull && docker compose up -d`. The client also updates itself into the volume, between
+# games; a newer image always wins. BESTNODE_UPDATE_CHECK below switches that off.
+name: bestnode-client
+
+services:
+  client:
+    image: ghcr.io/big-whoop/bestnode-client:${BESTNODE_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      # The same port inside and outside: the UI answers only to the host and port the browser uses (ADR 1003).
+      BESTNODE_UI_PORT: ${BESTNODE_UI_PORT:-8357}
+      # # the UI from other machines too, see ports
+      # BESTNODE_UI_ALLOWED_HOSTS: my-machine.lan
+      # # the image is exactly what runs: no self-update into the volume
+      # BESTNODE_UPDATE_CHECK: "false"
+    volumes:
+      - client:/home/bestnode/.bestnode
+      # Engines of your own, Linux builds for this machine's architecture, readable by others: add them on the
+      # Engines tab as /engines/<file>.
+      # - ./engines:/engines:ro,z
+    ports:
+      # Only this machine reaches the web UI; another port is BESTNODE_UI_PORT=8358 in .env. For other machines drop
+      # 127.0.0.1 and add BESTNODE_UI_ALLOWED_HOSTS (the host name or address they use) under environment: the UI
+      # then answers behind the key, over plain HTTP: trusted networks only.
+      - "127.0.0.1:${BESTNODE_UI_PORT:-8357}:${BESTNODE_UI_PORT:-8357}"
+    # How much of the machine the engines may use: the client takes these for the machine and its hard limits
+    # (Play tab) stay within them. Without them it is the whole machine.
+    # cpus: 8
+    # mem_limit: 16g
+    # a small init as PID 1 reaps what engines leave behind when they end
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 4096
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/$${BESTNODE_UI_PORT}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+
+volumes:
+  client:

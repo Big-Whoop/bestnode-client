@@ -189,7 +189,7 @@ class SettingsFileTests {
 	void theClientDoesNotStartWithLimitsBeyondTheMachine() {
 		assertThatThrownBy(() -> new Settings(new SettingsProperties(folder.resolve("client.yaml")),
 				new EngineProperties(List.of(), UCI), new LimitsProperties(null, null, 40.0, null, null),
-				new ServersProperties(List.of()), new StartProperties(null), new TrayProperties(true), machine, () -> HARDWARE, new StandardEnvironment()))
+				new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), machine, () -> HARDWARE, new StandardEnvironment()))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageStartingWith("bestnode.limits.memory-gb must be at most this machine's 31.3 GB");
 	}
@@ -269,7 +269,7 @@ class SettingsFileTests {
 
 	private Settings settings() {
 		return new Settings(new SettingsProperties(folder.resolve("client.yaml")), new EngineProperties(List.of(), UCI),
-				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null), new TrayProperties(true), machine, () -> HARDWARE,
+				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), machine, () -> HARDWARE,
 				new StandardEnvironment());
 	}
 

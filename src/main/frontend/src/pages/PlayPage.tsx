@@ -357,7 +357,7 @@ export function PlayPage({
           </p>
           <div className="flex flex-wrap items-start gap-5">
             {limitField('threads', 'Threads', 'threads', `auto: ${auto.threads}`, 'Search threads of all games together. Empty: the physical cores.')}
-            {limitField('memoryGb', 'Memory', 'GB', `auto: ${auto.memoryGb}`, 'Memory of all engine processes together. Empty: 75 % of the memory.')}
+            {limitField('memoryGb', 'Memory', 'GB', `auto: ${auto.memoryGb}`, 'Memory of all engine processes together. Empty: 75 % of the memory, at most all but 1 GB.')}
             {limitField('autoJoinPercent', 'Auto-join share', '%', `auto: ${auto.percent}`, 'Of both limits, for auto-joined tournaments. Empty: 50 %.')}
             <div className="min-w-64 flex-1 space-y-1 text-sm">
               <p>

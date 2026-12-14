@@ -1,0 +1,87 @@
+name: container
+
+# F31: the image and the Compose file, started with Docker and with rootless Podman, whenever they change: two
+# clients sign in to a server started from bestnode-server's Compose file and play a tournament of two games.
+# The jar is built on llmb (the protocol comes from the LAN, server ADR 0020), the containers run on GitHub-hosted
+# runners (the runners on llmb have no Docker, server ADR 0013).
+on:
+  pull_request:
+    paths:
+      - 'container/**'
+      - '.github/workflows/container.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'container/**'
+      - '.github/workflows/container.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  jar:
+    # never a stranger's code in Peter's LAN (server ADR 0045): a pull request from a fork fails here
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'bestnode-client-bld' }}
+    timeout-minutes: 20
+    steps:
+      - name: Not from a fork
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "Pull requests from forks are not built here: the build runs on self-hosted runners (server ADR 0045)."
+          exit 1
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - run: ./gradlew bootJar launcherJar
+      - run: |
+          mkdir -p dist
+          cp "$(ls build/libs/bestnode-client-*.jar | grep -v -- '-plain' | head -n 1)" dist/bestnode-client.jar
+          cp build/libs/bestnode-launcher.jar dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jars
+          path: dist/
+          retention-days: 3
+
+  smoke:
+    needs: jar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BESTNODE_JARS: ${{ github.workspace }}/jars
+      BESTNODE_SERVER: ${{ github.workspace }}/bestnode-server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: jars
+          path: jars
+      - uses: actions/checkout@v5
+        with:
+          repository: Big-Whoop/bestnode-server
+          path: bestnode-server
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: The server's jars
+        working-directory: bestnode-server
+        run: ./gradlew :bestnode-server:bootJar :bestnode-server:launcherJar
+      - name: Docker
+        run: container/smoke-test.sh docker
+      - name: Rootless Podman
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq podman-compose
+          container/smoke-test.sh podman
+      - name: The Quadlet units are valid
+        run: |
+          mkdir -p "$RUNNER_TEMP/quadlet"
+          cp container/quadlet/*.container container/quadlet/*.volume "$RUNNER_TEMP/quadlet/"
+          QUADLET_UNIT_DIRS="$RUNNER_TEMP/quadlet" /usr/lib/systemd/system-generators/podman-system-generator --user --dryrun

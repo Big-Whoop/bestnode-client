@@ -16,7 +16,7 @@ const base: UpdateView = {
   previous: null,
   undone: null,
   updatedAt: null,
-  installers: null,
+  installers: 'https://example.org/releases',
   bytes: 0,
   total: 0,
 };
@@ -26,6 +26,9 @@ describe('the update line', () => {
     expect(updateLine(base)).toBe('BestNode client 0.9.0 is ready');
     expect(updateLine({ ...base, state: 'installing', runningGames: 2 })).toBe('Installing 0.9.0 after 2 running games');
     expect(updateLine({ ...base, state: 'needs-installer' })).toBe('0.9.0 needs a new installation');
+    expect(updateLine({ ...base, state: 'needs-installer', installers: null })).toBe(
+      '0.9.0 needs the new image: pull it and start the container again',
+    );
   });
 
   it('says when an update was undone and nothing when current', () => {

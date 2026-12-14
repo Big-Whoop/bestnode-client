@@ -78,6 +78,24 @@ class ReactiveProcessTests {
 		assertThat(runner.run(helper("env", "PATH")).block(WAIT).outputTail()).singleElement().asString().doesNotEndWith("=null");
 	}
 
+	/** F31: Linux ends an engine before the client when memory runs out, in a container above all. */
+	@Test
+	@EnabledOnOs(OS.LINUX)
+	void aStartedProcessIsTheFirstToGoWhenMemoryRunsOut() throws IOException {
+		ReactiveProcess process = runner.start(helper("echo"));
+		Disposable running = process.output().subscribe();
+		try {
+			long pid = process.pid().block(WAIT);
+			assertThat(Files.readString(Path.of("/proc", Long.toString(pid), "oom_score_adj")).strip()).isEqualTo("1000");
+			// the client itself keeps its own
+			assertThat(Files.readString(Path.of("/proc/self/oom_score_adj")).strip()).isNotEqualTo("1000");
+		}
+		finally {
+			process.send("quit");
+			running.dispose();
+		}
+	}
+
 	@Test
 	void conversesOverStdinInOrder() {
 		ReactiveProcess process = runner.start(helper("echo"));

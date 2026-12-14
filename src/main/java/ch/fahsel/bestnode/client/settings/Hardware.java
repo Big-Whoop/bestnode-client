@@ -9,8 +9,8 @@ import java.util.Set;
  * limits' automatic values, the {@code cores} the server learns and the budget of the engines page come from it.
  *
  * @param physicalCores the physical cores, {@code null} where they are not known (no {@code /proc/cpuinfo})
- * @param logicalCpus the logical CPUs, all hardware threads
- * @param memoryMb the physical memory in MB, 0 where it is not known
+ * @param logicalCpus the logical CPUs the client may use: all hardware threads, or what a container allows
+ * @param memoryMb the memory in MB, the container's limit in a container; 0 where it is not known
  */
 public record Hardware(Integer physicalCores, int logicalCpus, long memoryMb) {
 
@@ -20,9 +20,13 @@ public record Hardware(Integer physicalCores, int logicalCpus, long memoryMb) {
 		}
 	}
 
-	/** The physical cores, or the logical CPUs where the cores are not known. */
+	/**
+	 * The physical cores, or the logical CPUs where the cores are not known or where the client may use fewer CPUs
+	 * than the machine has cores: a container or a control group with a CPU limit, which the JVM's count of the
+	 * logical CPUs follows while {@code /proc/cpuinfo} still shows the whole machine (F31).
+	 */
 	public int cores() {
-		return physicalCores == null ? logicalCpus : physicalCores;
+		return physicalCores == null ? logicalCpus : Math.min(physicalCores, logicalCpus);
 	}
 
 	/** This machine as the JVM sees it, with the physical cores read elsewhere. */
