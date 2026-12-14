@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
-import { AutoJoinForm } from '@/components/AutoJoinForm';
-import { BudgetNotes } from '@/components/BudgetNotes';
 import { FilePicker } from '@/components/FilePicker';
 import { OptionsForm } from '@/components/OptionsForm';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input, Textarea } from '@/components/ui/field';
 import { api } from '@/lib/api';
-import { parallelProblem } from '@/lib/budget';
+import { FootprintLine } from '@/components/FootprintLine';
+import { LockedBanner } from '@/components/LockedBanner';
 import { displayNameProblem } from '@/lib/names';
 import type { EngineView, OptionsView, Settings } from '@/lib/types';
 
@@ -31,7 +30,6 @@ export function EngineDialog({
   const [command, setCommand] = useState(engine?.command ?? '');
   const [args, setArgs] = useState((engine?.arguments ?? []).join('\n'));
   const [directory, setDirectory] = useState(engine?.workingDirectory ?? '');
-  const [parallel, setParallel] = useState(engine?.parallel == null ? '' : String(engine.parallel));
   const [picking, setPicking] = useState<'command' | 'directory' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [options, setOptions] = useState<OptionsView | null>(null);
@@ -48,38 +46,15 @@ export function EngineDialog({
     name.trim() !== (saved.displayName ?? '') ||
     command !== saved.command ||
     args !== saved.arguments.join('\n') ||
-    (directory || null) !== saved.workingDirectory ||
-    (parallel.trim() === '' ? null : Number(parallel)) !== saved.parallel;
-  const parallelError = parallelProblem(parallel);
+    (directory || null) !== saved.workingDirectory;
   const nameError = displayNameProblem(name, saved?.key ?? null, settings.engines);
-  // the budget as it would be with this form saved
-  const edited: EngineView = {
-    ...(saved ?? {
-      key: '',
-      displayName: null,
-      shownName: 'This engine',
-      collidesWith: null,
-      enabled: true,
-      command: '',
-      arguments: [],
-      workingDirectory: null,
-      options: {},
-      idName: null,
-      idAuthor: null,
-      games: 0,
-    }),
-    shownName: name.trim() || saved?.shownName || 'This engine',
-    parallel: parallelError || parallel.trim() === '' ? null : Number(parallel),
-  };
-  const budgetEngines = [...settings.engines.filter((other) => other.key !== saved?.key), edited];
-
+  const { locked } = settings;
   const saveExecutable = () => {
     const body = {
       displayName: name.trim() === '' ? null : name.trim(),
       command: command.trim(),
       arguments: args.split('\n').map((line) => line.trim()).filter((line) => line !== ''),
       workingDirectory: directory.trim() === '' ? null : directory.trim(),
-      parallel: parallel.trim() === '' ? null : Number(parallel),
     };
     const request =
       saved === null
@@ -121,7 +96,8 @@ export function EngineDialog({
 
   return (
     <Dialog title={saved ? `Engine ${saved.shownName}` : 'Add engine'} onClose={onClose} wide>
-      <div className="space-y-5">
+      {locked && <LockedBanner settings={settings} />}
+      <fieldset disabled={locked} className="min-w-0 space-y-5">
         <section className="space-y-3">
           <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">1. Executable</h3>
           <Field label="Name" hint="Shown on the server with your user and client name. Empty: the engine's own UCI name.">
@@ -151,20 +127,10 @@ export function EngineDialog({
               </Button>
             </div>
           </Field>
-          <Field
-            label="Games at once"
-            hint="How many games this engine may play at the same time, 1 to 64; each game runs in its own process with the options below. Empty: no cap of its own, the tournament and the limits decide."
-          >
-            <Input type="number" min={1} max={64} value={parallel} onChange={(event) => setParallel(event.target.value)} placeholder="no own cap" />
-          </Field>
-          <ErrorText error={parallelError} />
-          <div className="-mx-3">
-            <BudgetNotes engines={budgetEngines} settings={settings} />
-          </div>
           <div className="flex items-center gap-3">
             <Button
               type="button"
-              disabled={!dirty || command.trim() === '' || parallelError !== null || nameError !== null}
+              disabled={locked || !dirty || command.trim() === '' || nameError !== null}
               onClick={saveExecutable}
             >
               {saved === null ? 'Save engine' : 'Save changes'}
@@ -178,10 +144,10 @@ export function EngineDialog({
             <Button
               type="button"
               variant="outline"
-              disabled={saved === null || dirty || reading}
+              disabled={locked || saved === null || dirty || reading}
               onClick={() => saved && read(saved.key)}
             >
-              {reading ? 'Reading… (waits for a free engine slot)' : options ? 'Read again' : 'Read options'}
+              {reading ? 'Reading…' : options ? 'Read again' : 'Read options'}
             </Button>
           </div>
           <ErrorText error={error} />
@@ -200,15 +166,19 @@ export function EngineDialog({
             />
           )}
         </section>
-        <section className="space-y-3">
-          <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">3. Auto-join</h3>
-          {saved === null || dirty ? (
-            <p className="text-muted-foreground text-sm">Save the executable first.</p>
-          ) : (
-            <AutoJoinForm key={saved.key} engine={saved} onSaved={onSaved} />
-          )}
-        </section>
-      </div>
+        {saved !== null && (
+          <section className="space-y-1">
+            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">3. Play</h3>
+            <FootprintLine engine={saved} settings={settings} />
+            <p className="text-muted-foreground text-xs">
+              Saving the executable or the options measures the engine again.{' '}
+              <a href="#/play" className="text-link hover:underline">
+                Set on the Play tab
+              </a>
+            </p>
+          </section>
+        )}
+      </fieldset>
       {picking !== null && (
         <FilePicker
           title={picking === 'command' ? 'Choose the engine' : 'Choose the working directory'}

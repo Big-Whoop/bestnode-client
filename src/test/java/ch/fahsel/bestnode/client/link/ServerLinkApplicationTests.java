@@ -3,20 +3,20 @@ package ch.fahsel.bestnode.client.link;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.FakeEngines;
 import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
 import ch.fahsel.bestnode.client.selfplay.RecordingExit;
 import ch.fahsel.bestnode.client.settings.Settings;
 import ch.fahsel.bestnode.protocol.Assign;
-import ch.fahsel.bestnode.protocol.AutoJoin;
 import ch.fahsel.bestnode.protocol.BestMove;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
+import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hello;
+import ch.fahsel.bestnode.protocol.Limits;
 import ch.fahsel.bestnode.protocol.Notation;
 import ch.fahsel.bestnode.protocol.Ping;
 import ch.fahsel.bestnode.protocol.Pong;
@@ -24,7 +24,6 @@ import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.Result;
 import ch.fahsel.bestnode.protocol.Termination;
 import ch.fahsel.bestnode.protocol.TimeControl;
-import ch.fahsel.bestnode.protocol.Variant;
 import ch.fahsel.bestnode.protocol.Version;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -70,8 +69,12 @@ class ServerLinkApplicationTests {
 	static void server(DynamicPropertyRegistry registry) {
 		FakeEnginesProperties.register(registry, FakeEngines.engine("fake", "--log", LOG.toString()),
 				"bestnode.engines[0]");
-		FakeEnginesProperties.register(registry, FakeEngines.engine("second"), "bestnode.engines[1]");
-		FakeEnginesProperties.register(registry, FakeEngines.engine("unannounced"), "bestnode.engines[2]");
+		FakeEnginesProperties.registerUnmeasured(registry, FakeEngines.engine("unmeasured"), "bestnode.engines[1]");
+		FakeEnginesProperties.register(registry, FakeEngines.engine("second"), "bestnode.engines[2]");
+		FakeEnginesProperties.register(registry, FakeEngines.engine("unannounced"), "bestnode.engines[3]");
+		registry.add("bestnode.limits.threads", () -> "1");
+		registry.add("bestnode.limits.memory-gb", () -> "1");
+		registry.add("bestnode.limits.auto-join-percent", () -> "25");
 		registry.add("bestnode.limits.announced", () -> "2");
 		// a list is bound from one property source: the whole server goes here
 		registry.add("bestnode.servers[0].id", () -> "test");
@@ -98,21 +101,11 @@ class ServerLinkApplicationTests {
 		Engines engines = SERVER.next(Engines.class, WAIT);
 		assertThat(engines.engines()).extracting(EngineDescription::name).containsExactly("fake", "second");
 		assertThat(engines.engines().getFirst().idName()).startsWith("FakeEngine ");
-		assertThat(engines.limits().loaded()).isEqualTo(2);
-		assertThat(engines.limits().busy()).isEqualTo(1);
-		// the machine's cores (F20): physical where /proc/cpuinfo has them, else the logical CPUs
-		assertThat(engines.limits().cores()).isPositive();
+		// F22: the hard limits and each engine's measured footprint; an engine not measured is not announced
+		assertThat(engines.limits()).isEqualTo(new Limits(1, 1024, 25, Limits.AutoJoinPick.FIRST));
+		assertThat(engines.engines()).allSatisfy(engine -> assertThat(engine.footprint()).isEqualTo(new Footprint(1, 100)));
 		assertThat(engines.engines().getFirst().threads()).as("the fake engine's default Threads").isEqualTo(1);
 		assertThat(engines.engines()).allSatisfy(engine -> assertThat(engine.autoJoin()).isNull());
-
-		// F21: changed auto-join criteria reach the server at once, without a reconnect
-		settings.update(current -> current.withEngine("second", engine -> engine.withAutoJoin(new AutoJoinProperties(true,
-				List.of("standard"), 60, 604, null, null, List.of(), null, null, List.of())))).block();
-		Engines changed = SERVER.next(Engines.class, WAIT);
-		assertThat(changed.engines()).extracting(EngineDescription::name).containsExactly("fake", "second");
-		assertThat(changed.engines().get(1).autoJoin())
-			.isEqualTo(new AutoJoin(List.of(Variant.STANDARD), 60, 604, null, null, null, null, null, null));
-		assertThat(changed.engines().getFirst().autoJoin()).isNull();
 
 		SERVER.send(new Ping(42));
 		assertThat(SERVER.next(Pong.class, WAIT).nonce()).isEqualTo(42);

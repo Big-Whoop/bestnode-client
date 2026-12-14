@@ -67,6 +67,8 @@ public final class ReactiveProcess implements RunningProcess {
 
 	private final Sinks.One<ProcessResult> outcome = Sinks.one();
 
+	private final Sinks.One<Long> pid = Sinks.one();
+
 	private final Sinks.Many<String> input = Sinks.many().unicast().onBackpressureBuffer();
 
 	private final Deque<String> tail = new ArrayDeque<>();
@@ -113,6 +115,12 @@ public final class ReactiveProcess implements RunningProcess {
 		return outcome.asMono();
 	}
 
+	/** The process's id, once it has started. */
+	@Override
+	public Mono<Long> pid() {
+		return pid.asMono();
+	}
+
 	@Override
 	public synchronized void send(String line) {
 		input.tryEmitNext(line + System.lineSeparator());
@@ -132,7 +140,9 @@ public final class ReactiveProcess implements RunningProcess {
 		}
 		LOG.info("Starting {}", request);
 		try {
-			return builder.start();
+			Process started = builder.start();
+			pid.tryEmitValue(started.pid());
+			return started;
 		}
 		catch (IOException ex) {
 			outcome.tryEmitError(ex);

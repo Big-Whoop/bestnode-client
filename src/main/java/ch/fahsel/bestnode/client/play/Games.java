@@ -11,11 +11,13 @@ import ch.fahsel.bestnode.client.engine.Fen;
 import ch.fahsel.bestnode.client.engine.UciCommands;
 import ch.fahsel.bestnode.client.engine.UciMove;
 import ch.fahsel.bestnode.client.engine.UciOption;
+import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.protocol.Assign;
 import ch.fahsel.bestnode.protocol.BestMove;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
+import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Info;
@@ -74,8 +76,17 @@ public class Games {
 	/** The most lines a tournament may ask for. */
 	static final int MAX_MULTI_PV = 8;
 
-	/** How often a reading waits for a free engine slot to be checked again. */
-	private static final Duration SLOT_POLL = Duration.ofMillis(250);
+	/** How long a footprint measurement searches (F22). */
+	static final Duration MEASURE_SEARCH = Duration.ofSeconds(3);
+
+	/** How long it waits for {@code bestmove} before the measurement fails. */
+	private static final Duration MEASURE_LIMIT = Duration.ofSeconds(10);
+
+	/** The memory added to the configured {@code Hash} where the peak cannot be read. */
+	private static final long ESTIMATED_OVERHEAD_MB = 64;
+
+	/** The usual default of {@code Hash} where neither the configuration nor the engine tells it. */
+	private static final long DEFAULT_HASH_MB = 16;
 
 	private final EngineLauncher launcher;
 
@@ -91,10 +102,17 @@ public class Games {
 	/** The UCI {@code id name} each engine reported when it was read last, by key (F23); kept in memory only. */
 	private final Map<String, String> idNames = new ConcurrentHashMap<>();
 
-	public Games(EngineLauncher launcher, EngineCatalog catalog, MachineLimits limits, PlayProperties properties) {
+	private final MachineLimits limits;
+
+	private final LocalMachine local;
+
+	public Games(EngineLauncher launcher, EngineCatalog catalog, MachineLimits limits, PlayProperties properties,
+			LocalMachine local) {
 		this.launcher = launcher;
 		this.catalog = catalog;
 		this.properties = properties;
+		this.limits = limits;
+		this.local = local;
 		this.machine = new Machine(limits);
 	}
 
@@ -104,7 +122,7 @@ public class Games {
 	 */
 	public Mono<EngineDescription> describe(String engineName) {
 		return read(engineName, true).map(info -> Descriptions.of(engineName, info,
-				catalog.engines().engine(engineName).orElse(null)));
+				catalog.engines().engine(engineName).orElse(null), limits.footprint(engineName).orElse(null)));
 	}
 
 	/**
@@ -146,22 +164,14 @@ public class Games {
 		return release != null && release.tryEmitValue(reason).isSuccess();
 	}
 
-	/** How many engines are loaded and busy now, against the limits. */
+	/** What the running games use now, against the limits (F22). */
 	public Load load() {
 		return machine.load();
 	}
 
-	/**
-	 * Reads an engine: it is loaded for the moment, so it waits for a free slot of {@code loaded} (F10) and holds it
-	 * until the engine has exited.
-	 */
+	/** Reads an engine: starts it, runs its handshake, reads what it reports and quits it. */
 	private Mono<EngineInfo> read(String engineName, boolean configured) {
-		Object reading = new Object();
-		Mono<Object> slot = Mono.fromSupplier(() -> machine.takeReading(reading))
-			.filter(Boolean::booleanValue)
-			.map(taken -> reading)
-			.repeatWhenEmpty(Integer.MAX_VALUE, ticks -> ticks.delayElements(SLOT_POLL));
-		return Mono.usingWhen(slot, held -> Mono.defer(() -> {
+		return Mono.defer(() -> {
 			Engine engine = launcher.launch(engineName);
 			// An engine that exits is reported once, below: run() ends first, and a question that learns of the
 			// exit later must not fail a second time.
@@ -171,7 +181,7 @@ public class Games {
 			return Flux.merge(engine.run().then(Mono.<EngineInfo>empty()), info)
 				.next()
 				.switchIfEmpty(Mono.error(() -> new EngineExitedException(engineName)));
-		}), held -> Mono.fromRunnable(() -> machine.releaseReading(held)))
+		})
 			.onErrorMap(error -> !(error instanceof EngineException),
 					error -> new EngineException(engineName + " cannot be started: " + error.getMessage(), error))
 			.doOnNext(info -> {
@@ -179,6 +189,96 @@ public class Games {
 					idNames.put(engineName, info.name());
 				}
 			});
+	}
+
+	/**
+	 * Measures what one process of the engine uses (F22): started with its configured options, MultiPV 1 and
+	 * pondering off, {@code go movetime 3000} from the start position, then {@code quit}. Threads are the larger of its
+	 * {@code Threads} (1 without the option) and the CPU time of the search over its wall time, rounded up (only for a
+	 * search of at least a second, a shorter one tells nothing); memory its
+	 * peak resident memory plus 10 %, rounded up to 10 MB, or its {@code Hash} plus 64 MB, estimated, where the peak
+	 * cannot be read. Fails with an {@link EngineException} when the engine cannot start, exits or does not answer
+	 * {@code bestmove} within 10 s.
+	 */
+	public Mono<Measured> measure(String engineName) {
+		return Mono.defer(() -> {
+			Engine engine = launcher.launch(engineName);
+			Mono<Measured> measured = engine.start(info -> measuring(engineName, info))
+				.flatMap(info -> engine.newGame()
+					.then(engine.pid())
+					.flatMap(pid -> local.usage(pid).flatMap(before -> {
+						long started = System.nanoTime();
+						return engine
+							.go("position startpos", "go movetime " + MEASURE_SEARCH.toMillis(), MEASURE_LIMIT)
+							.then(local.usage(pid))
+							.map(after -> Measured.of(info, catalog.engines().engine(engineName).orElse(null), before,
+									after, Duration.ofNanos(System.nanoTime() - started)));
+					})))
+				.flatMap(result -> quit(engine).thenReturn(result))
+				.onErrorMap(TimeoutException.class,
+						timeout -> new EngineException(engineName + " did not answer bestmove within "
+								+ MEASURE_LIMIT.toSeconds() + " s"))
+				.onErrorResume(EngineExitedException.class, exited -> Mono.empty());
+			return Flux.merge(engine.run().then(Mono.<Measured>empty()), measured)
+				.next()
+				.switchIfEmpty(Mono.error(() -> new EngineException(engineName + " exited during the measurement")));
+		})
+			.onErrorMap(error -> !(error instanceof EngineException),
+					error -> new EngineException(engineName + " cannot be measured: " + error.getMessage(), error));
+	}
+
+	/** The configured options with MultiPV 1 and pondering off, where the engine has them. */
+	private Map<String, String> measuring(String engineName, EngineInfo info) {
+		Map<String, String> options = new LinkedHashMap<>(options(engineName));
+		setting(info, options, "MultiPV", "1");
+		setting(info, options, "Ponder", "false");
+		return options;
+	}
+
+	/**
+	 * What one process of an engine used.
+	 *
+	 * @param threads the threads it searched with
+	 * @param memoryMb its memory, in MB
+	 * @param estimated whether the memory is estimated from {@code Hash}
+	 */
+	public record Measured(int threads, long memoryMb, boolean estimated) {
+
+		/** The share added to the measured peak. */
+		private static final double MARGIN = 1.1;
+
+		/** The step the memory is rounded up to, in MB. */
+		private static final long STEP_MB = 10;
+
+		/** How far above a whole thread the CPU time may go before it counts as one more (timer and I/O noise). */
+		private static final double NOISE = 0.05;
+
+		/**
+		 * The shortest search whose CPU time tells the threads: an engine that answers sooner, ignoring
+		 * {@code movetime}, spent its time mostly starting up.
+		 */
+		private static final Duration TELLING = Duration.ofSeconds(1);
+
+		static Measured of(EngineInfo info, EngineProperties.Engine configured, LocalMachine.ProcessUsage before,
+				LocalMachine.ProcessUsage after, Duration wall) {
+			long configuredThreads = Descriptions.value(info, configured, "Threads") == null ? 1
+					: Descriptions.value(info, configured, "Threads");
+			int threads = (int) Math.max(1, configuredThreads);
+			if (before.cpu() != null && after.cpu() != null && wall.compareTo(TELLING) >= 0) {
+				double used = (double) after.cpu().minus(before.cpu()).toNanos() / wall.toNanos();
+				threads = (int) Math.max(threads, Math.ceil(used - NOISE));
+			}
+			if (after.peakKb() != null) {
+				long mb = (long) Math.ceil(after.peakKb() / 1024.0 * MARGIN);
+				return new Measured(threads, roundUp(mb), false);
+			}
+			Long hash = Descriptions.value(info, configured, "Hash");
+			return new Measured(threads, roundUp((hash == null ? DEFAULT_HASH_MB : hash) + ESTIMATED_OVERHEAD_MB), true);
+		}
+
+		private static long roundUp(long mb) {
+			return Math.max(STEP_MB, (mb + STEP_MB - 1) / STEP_MB * STEP_MB);
+		}
 	}
 
 	/**
@@ -218,12 +318,12 @@ public class Games {
 						if (!engineNames.get().contains(assign.engine())) {
 							return Flux.just(end(assign, "this client does not announce " + assign.engine()));
 						}
-						Integer parallel = catalog.engines()
-							.engine(assign.engine())
-							.map(EngineProperties.Engine::parallel)
-							.orElse(null);
+						Optional<Footprint> footprint = limits.footprint(assign.engine());
+						if (footprint.isEmpty()) {
+							return Flux.just(end(assign, assign.engine() + " is not measured for its configuration"));
+						}
 						String over = machine.take(assign.gameId(), assign.color(), assign.pondering(), assign.engine(),
-								parallel);
+								footprint.get(), assign.joinedByItself());
 						if (over != null) {
 							LOG.warn("Game {}: refusing {} for {}: {}", assign.gameId(), assign.color().name().toLowerCase(),
 									assign.engine(), over);

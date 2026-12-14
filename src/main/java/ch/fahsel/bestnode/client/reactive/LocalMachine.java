@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.reactive;
 
 import java.awt.Desktop;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -14,6 +15,7 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystems;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -21,7 +23,9 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -31,6 +35,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
@@ -51,6 +56,9 @@ public final class LocalMachine implements AutoCloseable {
 
 	private final Scheduler scheduler = Schedulers.fromExecutorService(Executors.newVirtualThreadPerTaskExecutor(),
 			"bestnode-local");
+
+	/** The stamp of a command that is not a file. */
+	public static final String UNKNOWN = "unknown";
 
 	private final List<FileChannel> locks = Collections.synchronizedList(new ArrayList<>());
 
@@ -169,6 +177,100 @@ public final class LocalMachine implements AutoCloseable {
 				.thenComparing(entry -> entry.name().toLowerCase()));
 			return entries;
 		}).subscribeOn(scheduler);
+	}
+
+	/**
+	 * The size and modification time of the file a command runs, {@code unknown} where it is not a file; a bare name
+	 * is looked up on {@code PATH}, a relative path in the folder the engine runs in (F22: a footprint is stale once
+	 * the engine's file changed).
+	 */
+	public Mono<String> stamp(String command, Path workingDirectory) {
+		return Mono.fromCallable(() -> commandFile(command, workingDirectory).map(file -> {
+			try {
+				return Files.size(file) + " bytes, modified " + Files.getLastModifiedTime(file).toInstant();
+			}
+			catch (IOException ex) {
+				return UNKNOWN;
+			}
+		}).orElse(UNKNOWN)).subscribeOn(scheduler);
+	}
+
+	/**
+	 * What a process has used so far (F22): its CPU time and its peak resident memory, each where this machine tells
+	 * it; the peak from Linux's {@code /proc/<pid>/status} ({@code VmHWM}).
+	 */
+	public Mono<ProcessUsage> usage(long pid) {
+		return Mono.fromCallable(() -> {
+			Duration cpu = ProcessHandle.of(pid).flatMap(handle -> handle.info().totalCpuDuration()).orElse(null);
+			Path status = Path.of("/proc", Long.toString(pid), "status");
+			Long peakKb = null;
+			if (Files.isRegularFile(status)) {
+				try {
+					peakKb = peakKb(Files.readString(status));
+				}
+				catch (IOException ex) {
+					// the process has just exited: no peak
+					peakKb = null;
+				}
+			}
+			return new ProcessUsage(cpu, peakKb);
+		}).subscribeOn(scheduler);
+	}
+
+	/** The {@code VmHWM} of a {@code /proc/<pid>/status} text in kB, {@code null} when it has none. */
+	public static Long peakKb(String status) {
+		return status.lines()
+			.filter(line -> line.startsWith("VmHWM:"))
+			.map(line -> line.substring("VmHWM:".length()).replace("kB", "").strip())
+			.filter(value -> value.matches("[0-9]{1,15}"))
+			.map(Long::parseLong)
+			.findFirst()
+			.orElse(null);
+	}
+
+	private static Optional<Path> commandFile(String command, Path workingDirectory) {
+		if (command == null || command.isBlank()) {
+			return Optional.empty();
+		}
+		Path path;
+		try {
+			path = Path.of(command);
+		}
+		catch (InvalidPathException ex) {
+			return Optional.empty();
+		}
+		if (path.isAbsolute()) {
+			return Optional.of(path).filter(Files::isRegularFile);
+		}
+		if (path.getParent() != null) {
+			return Optional.of(workingDirectory == null ? path : workingDirectory.resolve(path)).filter(Files::isRegularFile);
+		}
+		String searched = System.getenv("PATH");
+		if (searched == null) {
+			return Optional.of(path).filter(Files::isRegularFile);
+		}
+		return Arrays.stream(searched.split(File.pathSeparator))
+			.filter(folder -> !folder.isBlank())
+			.flatMap(folder -> {
+				try {
+					return Stream.of(Path.of(folder).resolve(command));
+				}
+				catch (InvalidPathException ex) {
+					// e.g. a quoted entry on Windows
+					return Stream.empty();
+				}
+			})
+			.filter(Files::isRegularFile)
+			.findFirst();
+	}
+
+	/**
+	 * What a process has used.
+	 *
+	 * @param cpu its CPU time so far, {@code null} where this machine does not tell it
+	 * @param peakKb its peak resident memory in kB, {@code null} where this machine does not tell it
+	 */
+	public record ProcessUsage(Duration cpu, Long peakKb) {
 	}
 
 	/** The user's home folder. */

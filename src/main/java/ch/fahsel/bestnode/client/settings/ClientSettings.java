@@ -11,7 +11,7 @@ import java.util.function.UnaryOperator;
  * What the web UI edits, checked with the rules of startup: the engines, the limits and the servers.
  *
  * @param engines the engines, in configuration order
- * @param limits the limits of F09
+ * @param limits the hard limits (F22)
  * @param servers the servers
  */
 public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
@@ -77,6 +77,19 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 	public ClientSettings withoutServer(String id) {
 		server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
 		return new ClientSettings(engines, limits, servers.stream().filter(server -> !server.id().equals(id)).toList());
+	}
+
+	/**
+	 * With the engines in this order (F22), which must name every engine once.
+	 *
+	 * @throws IllegalArgumentException when it does not
+	 */
+	public ClientSettings withOrder(List<String> order) {
+		if (order.size() != engines.size() || order.stream().distinct().count() != order.size()
+				|| !order.stream().allMatch(name -> engine(name).isPresent())) {
+			throw new IllegalArgumentException("order must name every configured engine exactly once");
+		}
+		return new ClientSettings(order.stream().map(name -> engine(name).orElseThrow()).toList(), limits, servers);
 	}
 
 	public ClientSettings withLimits(LimitsProperties changed) {

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
-export type Page = 'status' | 'engines' | 'servers' | 'general';
+export type Page = 'status' | 'engines' | 'play' | 'servers' | 'general';
 
-const PAGES: Page[] = ['status', 'engines', 'servers', 'general'];
+const PAGES: Page[] = ['status', 'engines', 'play', 'servers', 'general'];
 
 /** The page a location hash names; the status page by default. */
 export function pageOf(hash: string): Page {

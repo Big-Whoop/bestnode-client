@@ -1,13 +1,14 @@
 package ch.fahsel.bestnode.client.settings;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.play.LimitsProperties;
+import ch.fahsel.bestnode.protocol.Limits;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/** The machine's cores from {@code /proc/cpuinfo}, and the budget of search threads and hash (F20). */
+/** The machine's cores from {@code /proc/cpuinfo}, and the hard limits on it (F22). */
 class HardwareTests {
 
 	@Test
@@ -32,17 +33,35 @@ class HardwareTests {
 	}
 
 	@Test
-	void theBudgetIsTheSmallerOfBusyTimesTheLargestAndTheSumOverTheEngines() {
-		var six = engine("sf", 6, Map.of("Threads", "1", "Hash", "256"));
-		var two = engine("lc0", 1, Map.of("Threads", "2"));
+	void emptyLimitsAreTheCoresSeventyFivePercentOfTheMemoryAndHalfForAutoJoin() {
+		LimitsProperties automatic = LimitsProperties.automatic();
 
-		assertThat(Budget.of(List.of(six, two), 8)).isEqualTo(new Budget(8, 6 * 256 + 16));
-		assertThat(Budget.of(List.of(six, two), 2)).isEqualTo(new Budget(4, 512));
-		assertThat(Budget.of(List.of(engine("x", null, Map.of())), 4)).isEqualTo(new Budget(4, 64));
-		assertThat(Budget.of(List.of(six.withEnabled(false)), 4)).isEqualTo(new Budget(0, 0));
+		assertThat(automatic.limits(16, 64 * 1024)).isEqualTo(new Limits(16, 48 * 1024, 50, Limits.AutoJoinPick.FIRST));
+		// rounded down to whole GB, at least 1 GB
+		assertThat(automatic.memoryMb(10_000)).isEqualTo(7 * 1024);
+		assertThat(automatic.memoryMb(0)).isEqualTo(1024);
+		assertThat(new LimitsProperties(null, 8, 12.34, 25, "round-robin").limits(16, 64 * 1024))
+			.isEqualTo(new Limits(8, Math.round(12.3 * 1024), 25, Limits.AutoJoinPick.ROUND_ROBIN));
 	}
 
-	private static EngineProperties.Engine engine(String name, Integer parallel, Map<String, String> options) {
-		return new EngineProperties.Engine(name, "/x", List.of(), null, options, true, parallel);
+	@Test
+	void limitsOutOfRangeAreNamedByTheirProperty() {
+		assertThatThrownBy(() -> new LimitsProperties(null, 0, null, null, null)).hasMessageContaining("threads");
+		assertThatThrownBy(() -> new LimitsProperties(null, null, 0.5, null, null)).hasMessageContaining("memory-gb");
+		assertThatThrownBy(() -> new LimitsProperties(null, null, null, 101, null))
+			.hasMessageContaining("auto-join-percent");
+		assertThatThrownBy(() -> new LimitsProperties(null, null, null, null, "best")).hasMessageContaining("auto-join-pick");
+	}
+
+	@Test
+	void limitsBeyondTheMachineAreRefused() {
+		var machine = new Hardware(8, 16, 32 * 1024);
+		ClientSettings fits = new ClientSettings(List.of(), new LimitsProperties(null, 16, 32.0, 0, null), List.of());
+		Settings.checkLimits(fits, machine);
+
+		assertThatThrownBy(() -> Settings.checkLimits(fits.withLimits(new LimitsProperties(null, 17, null, null, null)),
+				machine)).hasMessageContaining("bestnode.limits.threads must be at most this machine's 16 threads");
+		assertThatThrownBy(() -> Settings.checkLimits(fits.withLimits(new LimitsProperties(null, null, 32.1, null, null)),
+				machine)).hasMessageContaining("bestnode.limits.memory-gb must be at most this machine's 32.0 GB");
 	}
 }

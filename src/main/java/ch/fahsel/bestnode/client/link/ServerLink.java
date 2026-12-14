@@ -11,6 +11,7 @@ import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.EngineDescription;
 import ch.fahsel.bestnode.protocol.Engines;
+import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Hello;
@@ -34,8 +35,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,7 +57,7 @@ import tools.jackson.databind.json.JsonMapper;
  * lives from the connect until the user disconnects or the client gives up: it plays the seats the server assigns
  * with {@link Games} and keeps them, with their engines, across a lost connection. Each connection describes the
  * announced engines on the first connect (handshake, options, quit), sends {@code hello} and, after the server's
- * {@code hello}, the engines' descriptions with the client's limits (ADR 0019 of bestnode-server). It answers pings
+ * {@code hello}, the engines' descriptions and footprints with the client's hard limits (F22, ADR 0035 of bestnode-server). It answers pings
  * at once. A {@code bestmove} made while no connection holds its seat is kept and sent once the server has assigned
  * the seat again and the client has answered {@code ready}. Cancelling the table ends every engine process.
  * {@link Connections} decides when to connect (F10).
@@ -97,7 +98,9 @@ public class ServerLink {
 	 * @param events told when the server signed the client in and when it closed the connection
 	 */
 	public Mono<Void> connect(ServersProperties.Server server, Table table, Consumer<Event> events) {
-		return table.described().flatMap(descriptions -> connect(server, descriptions, table, events));
+		return settings.checkBinaries()
+			.then(table.described())
+			.flatMap(descriptions -> connect(server, descriptions, table, events));
 	}
 
 	/** The games played now, whenever they change. */
@@ -108,10 +111,9 @@ public class ServerLink {
 	private Mono<Void> connect(ServersProperties.Server server, List<EngineDescription> descriptions, Table table,
 			Consumer<Event> events) {
 		Limits limits = settings.limits();
-		LOG.info("Connecting to {} with {} engines ({}), {} loaded and {} busy at most, {} cores", server.url(),
-				descriptions.size(),
-				logged(descriptions),
-				limits.loaded(), limits.busy(), limits.cores());
+		LOG.info("Connecting to {} with {} engines ({}), at most {} threads and {} MB, auto-join {} %, pick {}",
+				server.url(), descriptions.size(), logged(descriptions), limits.threads(), limits.memoryMb(),
+				limits.autoJoinPercent(), limits.pickOrDefault().value());
 		var http = HttpClient.create()
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
 		return new ReactorNettyWebSocketClient(http).execute(server.url(),
@@ -122,19 +124,12 @@ public class ServerLink {
 			List<EngineDescription> descriptions, Limits limits, Table table, Consumer<Event> events) {
 		return Mono.defer(() -> {
 			var outbound = new Outbound();
-			// the engines as last sent on this connection, with their auto-join criteria at that moment (F21)
-			var sent = new AtomicReference<List<EngineDescription>>();
 			outbound.send(new Hello(Version.current(), SOFTWARE, server.name(), server.token()));
 			table.attach(outbound);
 			Mono<Void> sending = session.send(outbound.messages().map(message -> session.textMessage(encode(message))));
 			Mono<Void> receiving = session.receive()
 				.map(WebSocketMessage::getPayloadAsText)
-				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, table, events, sent))
-				.then();
-			// Auto-join criteria (F21) and display names (F23) changed in the web UI reach the server at once, in a new
-			// engines message; every other change of the engines waits for the next connect (F10).
-			Mono<Void> resending = settings.changes()
-				.doOnNext(changed -> announce(descriptions, limits, outbound, sent, false, server))
+				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, table, events))
 				.then();
 			// Once the last game has ended while draining, every engine has quit: the connection is closed.
 			Mono<Void> drained = table.played()
@@ -153,7 +148,7 @@ public class ServerLink {
 					events.accept(new Event.Closed(status));
 				})
 				.then();
-			return Mono.firstWithSignal(receiving, drained, resending.then(Mono.never()))
+			return Mono.firstWithSignal(receiving, drained)
 				.then(closed)
 				.doFinally(signal -> {
 					table.detach(outbound);
@@ -164,8 +159,7 @@ public class ServerLink {
 	}
 
 	private void receive(String text, ServersProperties.Server server, List<EngineDescription> descriptions,
-			Limits limits, Outbound outbound, Table table, Consumer<Event> events,
-			AtomicReference<List<EngineDescription>> sent) {
+			Limits limits, Outbound outbound, Table table, Consumer<Event> events) {
 		Message message;
 		try {
 			message = json.readValue(text, Message.class);
@@ -184,7 +178,7 @@ public class ServerLink {
 				LOG.info("Connected to {} ({})", server.url(), hello.software());
 				events.accept(new Event.SignedIn(hello.software(),
 						hello.protocol().major() + "." + hello.protocol().minor(), hello.name()));
-				announce(descriptions, limits, outbound, sent, true, server);
+				outbound.send(new Engines(withCriteria(descriptions), limits));
 				table.signedIn();
 			}
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
@@ -202,34 +196,15 @@ public class ServerLink {
 	 * The descriptions read on the first connection, each with its engine's auto-join criteria as configured now
 	 * (F21): the criteria are settings, not something the engine reports, so they are never kept with the description.
 	 */
-	/**
-	 * Sends the engines with their current auto-join criteria: always after the server's {@code hello}, otherwise only
-	 * once signed in and when the criteria differ from those last sent. One at a time, so that a change made while the
-	 * first {@code engines} is being built is not lost.
-	 */
-	private void announce(List<EngineDescription> descriptions, Limits limits, Outbound outbound,
-			AtomicReference<List<EngineDescription>> sent, boolean first, ServersProperties.Server server) {
-		synchronized (sent) {
-			List<EngineDescription> now = withCriteria(descriptions);
-			if (!first && (sent.get() == null || now.equals(sent.get()))) {
-				return;
-			}
-			if (!first) {
-				LOG.info("Sending the engines' auto-join criteria and names again to {}", server.url());
-			}
-			sent.set(now);
-			outbound.send(new Engines(now, limits));
-		}
-	}
-
 	private List<EngineDescription> withCriteria(List<EngineDescription> descriptions) {
 		var current = settings.current();
 		Map<String, ShownNames.Shown> shown = shownNames(descriptions);
 		return descriptions.stream()
 			.map(description -> new EngineDescription(description.name(), description.idName(), description.idAuthor(),
-					description.options(), description.parallel(), description.threads(), description.hashMb(),
+					description.options(), description.threads(), description.hashMb(),
 					current.engine(description.name()).map(EngineProperties.Engine::criteria).orElse(null),
-					Optional.ofNullable(shown.get(description.name())).map(ShownNames.Shown::name).orElse(null)))
+					Optional.ofNullable(shown.get(description.name())).map(ShownNames.Shown::name).orElse(null),
+					description.footprint()))
 			.toList();
 	}
 
@@ -257,17 +232,26 @@ public class ServerLink {
 	}
 
 	/**
-	 * The engines announced to the server: the first {@code bestnode.limits.announced} of the enabled engines, in
-	 * configuration order, or all of them; at least one.
+	 * The engines announced to the server: the first {@code bestnode.limits.announced} of the enabled engines whose
+	 * footprint is measured for their configuration (F22), in configuration order, or all of them; at least one.
 	 */
 	private List<String> announced() {
 		var current = settings.current();
-		List<String> names = current.engines().stream()
+		List<EngineProperties.Engine> enabled = current.engines().stream()
 			.filter(EngineProperties.Engine::enabled)
-			.map(EngineProperties.Engine::name)
 			.toList();
-		if (names.isEmpty()) {
+		if (enabled.isEmpty()) {
 			throw new IllegalArgumentException("no engine is enabled; enable one to play for a server");
+		}
+		List<String> unmeasured = enabled.stream().filter(engine -> !settings.measured(engine))
+			.map(EngineProperties.Engine::name).toList();
+		if (!unmeasured.isEmpty()) {
+			LOG.warn("Not announced, not measured for their configuration: {}", unmeasured);
+		}
+		List<String> names = enabled.stream().filter(settings::measured).map(EngineProperties.Engine::name).toList();
+		if (names.isEmpty()) {
+			throw new IllegalArgumentException(
+					"no enabled engine is measured; save the Play tab to measure the engines");
 		}
 		names.stream().filter(name -> name.contains("/")).findFirst().ifPresent(name -> {
 			throw new IllegalArgumentException(
@@ -324,7 +308,7 @@ public class ServerLink {
 
 		private Table(ServersProperties.Server server, Mono<Void> drain) {
 			this.drain = drain;
-			this.seated = new Seated(server, playing);
+			this.seated = new Seated(server, playing, engine -> settings.footprint(engine).orElse(null));
 		}
 
 		/**
@@ -519,17 +503,20 @@ public class ServerLink {
 	 * @param whiteMs white's clock as of the last {@code go}
 	 * @param blackMs black's clock as of the last {@code go}
 	 * @param url the game's page on the server
+	 * @param footprint what the engine's seat costs this client (F22), {@code null} when it is not measured
+	 * @param auto whether the engine's entry joined the tournament by itself (F22)
 	 * @param heldSince since when an admin's pause holds the game (F24), or {@code null}
 	 */
 	public record GameView(UUID gameId, Color color, String engine, String opponent, String tournament, String round,
 			TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url,
-			Instant heldSince) {
+			Footprint footprint, boolean auto, Instant heldSince) {
 
 		/** A game that is not held. */
 		public GameView(UUID gameId, Color color, String engine, String opponent, String tournament, String round,
-				TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url) {
+				TimeControl timeControl, Instant since, int moves, Long whiteMs, Long blackMs, String url,
+				Footprint footprint, boolean auto) {
 			this(gameId, color, engine, opponent, tournament, round, timeControl, since, moves, whiteMs, blackMs, url,
-					null);
+					footprint, auto, null);
 		}
 	}
 
@@ -547,11 +534,15 @@ public class ServerLink {
 
 		private final Map<String, GameView> games = new LinkedHashMap<>();
 
+		private final Function<String, Footprint> footprints;
+
 		private boolean draining;
 
-		Seated(ServersProperties.Server server, Sinks.Many<List<GameView>> playing) {
+		Seated(ServersProperties.Server server, Sinks.Many<List<GameView>> playing,
+				Function<String, Footprint> footprints) {
 			this.server = server;
 			this.playing = playing;
+			this.footprints = footprints;
 		}
 
 		/** Completes when no game is left after the drain. */
@@ -605,15 +596,16 @@ public class ServerLink {
 				case Assign assign -> games.putIfAbsent(seat, new GameView(assign.gameId(), assign.color(), assign.engine(),
 						assign.opponent(), assign.tournament(), assign.round(), assign.timeControl(), Instant.now(), 0,
 						assign.timeControl() == null ? null : assign.timeControl().initialMs(),
-						assign.timeControl() == null ? null : assign.timeControl().initialMs(), url(assign.gameId())));
+						assign.timeControl() == null ? null : assign.timeControl().initialMs(), url(assign.gameId()),
+						footprints.apply(assign.engine()), assign.joinedByItself()));
 				case Go go -> games.computeIfPresent(seat, (key, game) -> new GameView(game.gameId(), game.color(),
 						game.engine(), game.opponent(), game.tournament(), game.round(), game.timeControl(), game.since(),
-						go.moves().size(), go.whiteMs(), go.blackMs(), game.url()));
+						go.moves().size(), go.whiteMs(), go.blackMs(), game.url(), game.footprint(), game.auto()));
 				// held by an admin's pause until the next go or end (F24); the first hold's time stays
 				case Hold hold -> games.computeIfPresent(seat, (key, game) -> game.heldSince() != null ? game
 						: new GameView(game.gameId(), game.color(), game.engine(), game.opponent(), game.tournament(),
 								game.round(), game.timeControl(), game.since(), game.moves(), game.whiteMs(),
-								game.blackMs(), game.url(), Instant.now()));
+								game.blackMs(), game.url(), game.footprint(), game.auto(), Instant.now()));
 				case End end -> games.remove(seat);
 				default -> {
 					return;

@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class ShownNamesTests {
 
 	private static EngineProperties.Engine engine(String key, String command, String displayName) {
-		return new EngineProperties.Engine(key, command, List.of(), null, Map.of(), true, null, null, displayName);
+		return new EngineProperties.Engine(key, command, List.of(), null, Map.of(), true, null, displayName, null);
 	}
 
 	private static Map<String, ShownNames.Shown> shown(List<EngineProperties.Engine> engines,

@@ -24,9 +24,6 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("bestnode")
 public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue Uci uci) {
 
-	/** The most games one engine may play at once (F20), as the server allows by default. */
-	public static final int MAX_PARALLEL = 64;
-
 	/** The longest name an engine is shown under (F23), as the server accepts it. */
 	public static final int MAX_DISPLAY_NAME = 40;
 
@@ -50,10 +47,6 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 			}
 			if (engine.command() == null || engine.command().isBlank()) {
 				throw new IllegalArgumentException("bestnode.engines[" + i + "].command must not be blank");
-			}
-			if (engine.parallel() != null && (engine.parallel() < 1 || engine.parallel() > MAX_PARALLEL)) {
-				throw new IllegalArgumentException("bestnode.engines[" + i + "].parallel must be 1 to " + MAX_PARALLEL
-						+ " or empty: " + engine.parallel());
 			}
 			if (!names.add(engine.name())) {
 				throw new IllegalArgumentException(
@@ -112,13 +105,13 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	 * @param options the UCI options to set, by name; a name with spaces or underscores is written in brackets,
 	 *        {@code "[Skill Level]": 10}
 	 * @param enabled whether it plays; a disabled engine is neither announced nor started for a game (F10)
-	 * @param parallel how many games it may play at once, 1 to 64; {@code null} for no cap of its own (F20)
 	 * @param autoJoin which tournaments it joins by itself, or {@code null} for none (F21)
 	 * @param displayName the name its owner gave it, or {@code null} to show it under its UCI name (F23)
+	 * @param footprint what one process of it used when it was last measured, or {@code null} before (F22)
 	 */
 	public record Engine(String name, String command, @DefaultValue List<String> arguments, Path workingDirectory,
-			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled, Integer parallel,
-			AutoJoinProperties autoJoin, String displayName) {
+			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled,
+			AutoJoinProperties autoJoin, String displayName, FootprintProperties footprint) {
 
 		@ConstructorBinding
 		public Engine {
@@ -128,38 +121,40 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 			options = Collections.unmodifiableMap(new LinkedHashMap<>(options));
 		}
 
-		/** An engine without a cap of its own on parallel games that joins no tournament by itself. */
+		/** An engine that joins no tournament by itself and was never measured. */
 		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
 				Map<String, String> options, boolean enabled) {
 			this(name, command, arguments, workingDirectory, options, enabled, null, null, null);
 		}
 
-		/** An engine that joins no tournament by itself. */
+		/** An engine without a display name that was never measured. */
 		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
-				Map<String, String> options, boolean enabled, Integer parallel) {
-			this(name, command, arguments, workingDirectory, options, enabled, parallel, null, null);
-		}
-
-		/** An engine without a display name: it is shown under its UCI name (F23). */
-		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
-				Map<String, String> options, boolean enabled, Integer parallel, AutoJoinProperties autoJoin) {
-			this(name, command, arguments, workingDirectory, options, enabled, parallel, autoJoin, null);
+				Map<String, String> options, boolean enabled, AutoJoinProperties autoJoin) {
+			this(name, command, arguments, workingDirectory, options, enabled, autoJoin, null, null);
 		}
 
 		public Engine withEnabled(boolean changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, changed, parallel, autoJoin, displayName);
+			return new Engine(name, command, arguments, workingDirectory, options, changed, autoJoin, displayName,
+					footprint);
 		}
 
 		public Engine withOptions(Map<String, String> changed) {
-			return new Engine(name, command, arguments, workingDirectory, changed, enabled, parallel, autoJoin, displayName);
+			return new Engine(name, command, arguments, workingDirectory, changed, enabled, autoJoin, displayName,
+					footprint);
 		}
 
 		public Engine withDisplayName(String changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, enabled, parallel, autoJoin, changed);
+			return new Engine(name, command, arguments, workingDirectory, options, enabled, autoJoin, changed, footprint);
 		}
 
 		public Engine withAutoJoin(AutoJoinProperties changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, enabled, parallel, changed, displayName);
+			return new Engine(name, command, arguments, workingDirectory, options, enabled, changed, displayName,
+					footprint);
+		}
+
+		public Engine withFootprint(FootprintProperties changed) {
+			return new Engine(name, command, arguments, workingDirectory, options, enabled, autoJoin, displayName,
+					changed);
 		}
 
 		/** The criteria it sends to a server, or {@code null} when it joins nothing by itself (F21). */

@@ -18,8 +18,6 @@ export interface EngineView {
   idAuthor: string | null;
   /** What a tournament may ask of it: `MultiPV 500`, `Ponder`, `Chess960`; empty until the engine was read. */
   capabilities?: string[];
-  /** Games at once (F20); null for no cap of its own. */
-  parallel: number | null;
   /** The games it plays now. */
   games: number;
   /** The engine's own defaults of `Threads` and `Hash` (MB), once it was read; null otherwise. */
@@ -27,6 +25,27 @@ export interface EngineView {
   defaultHashMb?: number | null;
   /** When it joins tournaments by itself (F21); off when never set. */
   autoJoin?: AutoJoin;
+  /** Where the measurement of what one of its games uses stands (F22). */
+  footprint: FootprintView;
+}
+
+/** What one game of an engine uses, as the client measured it (F22). */
+export interface FootprintView {
+  /** stale: measured for another configuration or file; missing: never measured. */
+  state: 'measured' | 'measuring' | 'stale' | 'missing' | 'failed';
+  threads: number | null;
+  memoryMb: number | null;
+  measuredAt: string | null;
+  /** The memory is the configured Hash plus 64 MB, not a measurement (not Linux). */
+  estimated: boolean;
+  /** Why the last measurement failed. */
+  failure: string | null;
+}
+
+/** What one game of an engine costs, as the server learns it. */
+export interface Footprint {
+  threads: number;
+  memoryMb: number;
 }
 
 /** An engine's auto-join criteria (F21): an empty list or null means any. */
@@ -39,7 +58,6 @@ export interface AutoJoin {
   ponder: 'any' | 'on' | 'off' | null;
   formats: string[];
   maxGames: number | null;
-  maxTournaments: number | null;
   owners: string[];
 }
 
@@ -51,20 +69,35 @@ export interface ServerView {
   connectTimeout: string;
 }
 
-/** The limits as set; null means automatic (F20). */
+export type AutoJoinPick = 'first' | 'round-robin' | 'random';
+
+/** The hard limits as set; null means automatic (F22). */
 export interface Limits {
   announced: number | null;
-  loaded: number | null;
-  busy: number | null;
+  threads: number | null;
+  memoryGb: number | null;
+  autoJoinPercent: number | null;
+  autoJoinPick: AutoJoinPick | null;
 }
 
-/** The machine (F20) and the limits that apply on it, automatic ones resolved. */
+/** The machine (F20) and the hard limits that apply on it, automatic ones resolved (F22). */
 export interface MachineView {
   physicalCores: number | null;
   logicalCpus: number;
   memoryMb: number;
-  loaded: number;
-  busy: number;
+  threads: number;
+  limitMemoryMb: number;
+  autoJoinPercent: number;
+  autoJoinPick: AutoJoinPick;
+  shareThreads: number;
+  shareMemoryMb: number;
+}
+
+/** The measurement that runs (F22). */
+export interface Measuring {
+  engine: string;
+  number: number;
+  total: number;
 }
 
 export interface Settings {
@@ -74,6 +107,10 @@ export interface Settings {
   servers: ServerView[];
   ui: { port: number; address: string; loopback: boolean };
   machine: MachineView;
+  /** The measurement that runs, null while none does (F22). */
+  measuring: Measuring | null;
+  /** The configuration is locked because the client is connected (F22). */
+  locked: boolean;
 }
 
 export type OptionType = 'check' | 'spin' | 'combo' | 'button' | 'string';
@@ -137,15 +174,24 @@ export interface GameView {
   whiteMs: number | null;
   blackMs: number | null;
   url: string;
+  /** What the engine's seat costs this client (F22), null when not measured. */
+  footprint: Footprint | null;
+  /** The engine's entry joined the tournament by itself (F22). */
+  auto: boolean;
   /** Since when an admin's pause on the server holds the game (F24); the engine stays loaded. */
   heldSince?: string | null;
 }
 
+/** What the running games use, against the limits (F22). */
 export interface Load {
-  loaded: number;
-  busy: number;
-  maxLoaded: number;
-  maxBusy: number;
+  threads: number;
+  memoryMb: number;
+  autoThreads: number;
+  autoMemoryMb: number;
+  maxThreads: number;
+  maxMemoryMb: number;
+  shareThreads: number;
+  shareMemoryMb: number;
 }
 
 export interface LogLine {
