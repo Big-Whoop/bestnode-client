@@ -72,6 +72,8 @@ describe('footprints', () => {
     expect(machineText(container)).toBe('a container with 2 CPUs (the host has 16 cores)');
     expect(machineText({ ...container, physicalCores: 2 })).toBe('a container with 2 CPUs');
     expect(automatic(container)).toEqual({ threads: 2, memoryGb: 3, percent: 50 });
+    // a small container: all but 1 GB
+    expect(automatic({ ...container, memoryMb: 3072 })).toEqual({ threads: 2, memoryGb: 2, percent: 50 });
     expect(limitsProblems({ threads: '3', memoryGb: '4.1', autoJoinPercent: '' }, container)).toEqual({
       threads: 'More than the container allows (2 CPUs).',
       memoryGb: 'More than the container allows (4 GB).',

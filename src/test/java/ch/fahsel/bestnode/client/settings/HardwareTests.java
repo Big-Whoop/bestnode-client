@@ -40,6 +40,9 @@ class HardwareTests {
 		// rounded down to whole GB, at least 1 GB
 		assertThat(automatic.memoryMb(10_000)).isEqualTo(7 * 1024);
 		assertThat(automatic.memoryMb(0)).isEqualTo(1024);
+		// a small container: all but 1 GB, not 75 % (F31)
+		assertThat(automatic.memoryMb(3 * 1024)).isEqualTo(2 * 1024);
+		assertThat(automatic.memoryMb(2 * 1024)).isEqualTo(1024);
 		assertThat(new LimitsProperties(null, 8, 12.34, 25, "round-robin").limits(16, 64 * 1024))
 			.isEqualTo(new Limits(8, Math.round(12.3 * 1024), 25, Limits.AutoJoinPick.ROUND_ROBIN));
 	}

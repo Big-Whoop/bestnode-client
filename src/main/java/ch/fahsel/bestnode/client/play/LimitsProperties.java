@@ -68,12 +68,16 @@ public record LimitsProperties(Integer announced, Integer threads, Double memory
 		return threads != null ? threads : cores;
 	}
 
-	/** The memory in MB on a machine with this much: as set, else 75 % of it rounded down to whole GB, at least 1 GB. */
+	/**
+	 * The memory in MB on a machine with this much: as set, else the smaller of 75 % of it and all but 1 GB (room for
+	 * the client and the system on a small machine or container, F31), rounded down to whole GB, at least 1 GB.
+	 */
 	public long memoryMb(long machineMb) {
 		if (memoryGb != null) {
 			return Math.round(memoryGb * MB_PER_GB);
 		}
-		return Math.max(1, (long) (machineMb * AUTOMATIC_MEMORY_SHARE / MB_PER_GB)) * MB_PER_GB;
+		double automatic = Math.min(machineMb * AUTOMATIC_MEMORY_SHARE, machineMb - (double) MB_PER_GB);
+		return Math.max(1, (long) (automatic / MB_PER_GB)) * MB_PER_GB;
 	}
 
 	/** The auto-join share in percent: as set, else {@value #AUTOMATIC_PERCENT}. */

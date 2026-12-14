@@ -15,6 +15,8 @@ PublishPort=127.0.0.1:8357:8357
 #Environment=BESTNODE_UPDATE_CHECK=false
 # how much of the machine the engines may use; the client's hard limits stay within it
 #PodmanArgs=--cpus=8 --memory=16g
+# a small init as PID 1 reaps what engines leave behind
+RunInit=true
 ReadOnly=true
 Tmpfs=/tmp:size=256m,mode=1777
 DropCapability=ALL

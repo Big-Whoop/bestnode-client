@@ -5,6 +5,7 @@
 - **Decided by:** Peter, merging the F31 spec ([bestnode-server PR 117](https://github.com/Big-Whoop/bestnode-server/pull/117)) with its recommendations
 - **Builds on:** server [0049](https://github.com/Big-Whoop/bestnode-server/blob/main/docs/decisions/0049-container-images.md)
   (the images), [1003](1003-web-ui-on-the-client.md) (the UI's start key), [1005](1005-launcher-is-its-own-program.md) (the launcher)
+- **Amends:** [1002](1002-local-machine-wrapper.md) (one file write outside `LocalMachine`, below)
 
 ## Context
 
@@ -27,6 +28,10 @@ has, the kernel's OOM killer may pick the client's JVM instead of the engine, wh
   inside what the container allows. A hard limit above it is refused at start with both numbers.
 - Every engine process the process executor starts gets `oom_score_adj` 1000: when memory runs out the kernel kills
   an engine first, never the client. An engine killed with SIGKILL is logged with that likely cause.
+- That write is done by `ReactiveProcess` itself, right after `ProcessBuilder.start()` and before the pid is handed
+  on, on its own virtual-thread scheduler, not through `LocalMachine` as the spec first said (an exception to 1002).
+  The score belongs to starting the process, and it must be set before anyone can send the engine a `setoption name
+  Hash`: through `LocalMachine` it would be a second, unordered step that an engine allocating at once could beat.
 - Self-update stays on in the container, as on a desktop: the launcher installs into the volume, and a newer image's
   bundled jar always wins over the volume's. `BESTNODE_UPDATE_CHECK=false` makes the image exactly what runs.
 

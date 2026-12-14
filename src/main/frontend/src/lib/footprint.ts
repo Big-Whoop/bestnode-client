@@ -60,12 +60,15 @@ export function limitsFormOf(limits: Limits): LimitsForm {
   };
 }
 
-/** What the client takes where a limit is empty: the physical cores, 75 % of the memory in whole GB, 50 %. */
+/**
+ * What the client takes where a limit is empty: the physical cores, the smaller of 75 % of the memory and all but
+ * 1 GB in whole GB (at least 1), 50 %.
+ */
 export function automatic(machine: MachineView): { threads: number; memoryGb: number; percent: number } {
   return {
     // fewer CPUs than cores where a container or a control group limits them (F31)
     threads: Math.min(machine.physicalCores ?? machine.logicalCpus, machine.logicalCpus),
-    memoryGb: Math.max(1, Math.floor((machine.memoryMb * 0.75) / 1024)),
+    memoryGb: Math.max(1, Math.floor(Math.min(machine.memoryMb * 0.75, machine.memoryMb - 1024) / 1024)),
     percent: AUTOMATIC_PERCENT,
   };
 }

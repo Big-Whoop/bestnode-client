@@ -199,7 +199,7 @@ for number in 1 2; do
   name="$(container "bestnode-smoke-$number[-_]client")"
   client "$number" POST /api/servers "{\"id\":\"smoke\",\"url\":\"ws://$address:$server_port/ws/client\",\"name\":\"smoke-$number\"}" > /dev/null
   client "$number" POST /api/servers/smoke/authorize
-  until_ok 60 "client $number asked for no approval" eval "'$engine' logs '$name' 2>&1 | grep -q 'with the code'"
+  until_ok 60 "client $number asked for no approval" eval "logs=\"\$('$engine' logs '$name' 2>&1)\"; grep -q 'with the code' <<< \"\$logs\""
   code="$("$engine" logs "$name" 2>&1 | sed -n 's/.*with the code \([A-Z0-9-]*\):.*/\1/p' | tail -n 1)"
   site POST "/api/client-authorizations/$code/approve" "{\"name\":\"smoke-$number\"}"
   until_ok 60 "client $number did not connect" \

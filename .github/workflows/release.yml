@@ -404,7 +404,8 @@ jobs:
           digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
           echo "DIGEST=$digest" >> "$GITHUB_ENV"
       - name: Sign the index
-        run: cosign sign --yes "$IMAGE@$DIGEST"
+        # the index and each architecture's image, so that a pinned per-architecture digest verifies too
+        run: cosign sign --yes --recursive "$IMAGE@$DIGEST"
       - name: The signature verifies as the README says
         run: |
           # a tag or a dispatch from main: both are this repository's release workflow
