@@ -5,9 +5,10 @@
  * index.css, ADR 0024 in bestnode-server). A name is the colour family and its OKLCH lightness in percent. Slate
  * (neutrals tinted towards the server board's blue), mist (near white), blue (running), indigo (the accent), and
  * green, amber and red for success, warnings and errors at matching lightness and chroma; no pure black or white.
- * Only the server's colours that this UI uses are here. The theme tokens below take only these names. A colour
- * outside the palette needs a reason in its pull request and an entry here (in the server's palette too);
- * palette.test.ts fails on a colour literal anywhere else.
+ * Only the server's colours that this UI uses are here. The theme tokens below take only these names;
+ * palette.test.ts fails on a colour literal anywhere else. The palette is Peter's (ADR 0036 in bestnode-server):
+ * no colour here is changed, added or removed without his consent to that one change, asked as a single explicit
+ * question; palette.test.ts holds the approved list.
  */
 :root {
   --slate-20: #0a152c;

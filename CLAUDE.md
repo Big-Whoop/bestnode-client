@@ -40,8 +40,10 @@ server**, and **only `ui` serves HTTP** (ADR 1003).
 **Conventions.** Constructor injection only; configuration through `@ConfigurationProperties` records named
 `*Properties`, never `@Value`; host names and URLs only in configuration; no deprecated API; no generic
 exceptions; no `System.out`; loggers are `private static final Logger LOG`; test classes end in `Tests`;
-no `@Disabled`; in the web UI only the named colours of the palette in `index.css`, the server's (ADR 1004): a
-new colour needs a reason in its pull request (checked by `palette.test.ts`).
+no `@Disabled`; in the web UI only the named colours of the palette in `index.css`, the server's (ADR 1004). The
+palette is Peter's (server ADR 0036): a colour is changed, added or removed only with his consent, asked as a
+single explicit question about that one change, never inferred from a mockup, a list of questions or a spec;
+without it, pick an existing name (checked by `palette.test.ts`, which holds the approved palette).
 
 All of the above are ArchUnit rules except "state lives in the subscription", "host names and URLs only in
 configuration" and, in the client, "starts only programs from its own configuration", which reviews check, and
