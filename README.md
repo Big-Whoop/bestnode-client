@@ -75,6 +75,41 @@ traffic can take the key, so use this only in a trusted network (home LAN, VPN).
 | `bestnode.ui.open-browser` | `true` | without a desktop the client only logs the address |
 | `bestnode.ui.allowed-hosts` | none | further host names beyond loopback |
 
+## Setup and the engine catalogue
+
+With an empty settings file the browser opens on the setup wizard (`#/setup`; General → *Run setup again* later):
+the server and the sign-in, how much of this computer BestNode may use, engines from the catalogue, and whether the
+client connects at start and starts at login. A link `http://localhost:8357/#/setup?server=https://…` only fills in
+the server's address; nothing is sent to it before *Sign in*.
+
+The catalogue (`src/main/resources/catalogue/engines.yaml`, server ADR 0039) offers free engines pinned by URL,
+SHA-256 and size: Stockfish 19 (GPL-3.0), Reckless 0.9.0 (AGPL-3.0), PlentyChess 8.0.0 (GPL-3.0) and Viridithas
+20.0.0 (MIT). The client picks the fastest build its processor runs, downloads it at the user's click straight from
+the project's release page, checks it, unpacks the program into `~/.bestnode/engines/<id>/<version>/`, writes it
+into the settings and only then tests it with the measurement; a build that dies of an illegal instruction makes way
+for the next. BestNode passes on no engine; each stays under its licence, linked on the Engines tab.
+
+Downloads reach only `bestnode.catalogue.allowed-hosts` (default `github.com`, `objects.githubusercontent.com`,
+`release-assets.githubusercontent.com`); a firewall must let the client reach them for the catalogue. A proxy is
+taken from the Java system properties `https.proxyHost` and `https.proxyPort`.
+
+- `bestnode.connect-at-start: <server id>` connects to that server after start, as Connect does.
+- Start at login writes one entry: `~/.config/autostart/bestnode-client.desktop` (Linux),
+  `~/Library/LaunchAgents/ch.fahsel.bestnode.client.plist` (macOS), or the value `BestNode client` under
+  `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` (Windows). Only for a client started by its
+  installer or AppImage. Headless Linux can use a systemd user unit instead:
+
+  ```ini
+  # ~/.config/systemd/user/bestnode-client.service, then: systemctl --user enable --now bestnode-client
+  [Unit]
+  Description=BestNode client
+  [Service]
+  ExecStart=/usr/bin/java -jar %h/bestnode/bestnode-client.jar --bestnode.ui.open-browser=false
+  Restart=on-failure
+  [Install]
+  WantedBy=default.target
+  ```
+
 ## Configuration
 
 `src/main/resources/application.yml` holds the technical settings (UCI timeouts, the process environment,

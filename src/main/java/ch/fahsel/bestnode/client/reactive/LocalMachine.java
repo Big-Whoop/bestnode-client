@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -271,6 +272,175 @@ public final class LocalMachine implements AutoCloseable {
 	 * @param peakKb its peak resident memory in kB, {@code null} where this machine does not tell it
 	 */
 	public record ProcessUsage(Duration cpu, Long peakKb) {
+	}
+
+	/**
+	 * What this system tells about its processor (F25): Linux's {@code /proc/cpuinfo}, on Windows and macOS the answers
+	 * of the system's own calls through the Foreign Function API. No program is started for it.
+	 */
+	public Mono<ProcessorReport> processor() {
+		return Mono.fromCallable(() -> {
+			String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+			if (os.startsWith("windows")) {
+				return NativeProcessor.windows(System.getenv("PROCESSOR_IDENTIFIER"));
+			}
+			if (os.startsWith("mac")) {
+				return NativeProcessor.macos();
+			}
+			Path cpuinfo = Path.of("/proc/cpuinfo");
+			return Files.isRegularFile(cpuinfo) ? ProcessorReport.ofCpuinfo(Files.readString(cpuinfo))
+					: new ProcessorReport(null, Set.of(), false, null, null, null);
+		}).subscribeOn(scheduler);
+	}
+
+	/**
+	 * Whether the client starts when the user logs in (F25), and whether that can be set here: only for a client
+	 * started by its installer's launcher, on Linux, Windows and macOS.
+	 */
+	public Mono<LoginItem> loginItem() {
+		return Mono.fromCallable(this::readLoginItem).subscribeOn(scheduler);
+	}
+
+	/**
+	 * Writes or removes the one entry the system reads at login (F25); no program is started. Emits where it stands
+	 * afterwards.
+	 *
+	 * @throws LoginItemRefusedException in the Mono when the entry cannot be set here or the system refused it
+	 */
+	public Mono<LoginItem> loginItem(boolean on) {
+		return Mono.fromCallable(() -> {
+			LoginItem now = readLoginItem();
+			if (!now.available()) {
+				throw new LoginItemRefusedException(now.reason());
+			}
+			LoginItems.Platform platform = LoginItems.Platform.of(System.getProperty("os.name", "")).orElseThrow();
+			Path launcher = LoginItems.launcher(System.getenv(), System.getProperty("jpackage.app-path")).orElseThrow();
+			Optional<Path> file = LoginItems.file(platform, home(), System.getenv());
+			try {
+				if (file.isEmpty()) {
+					LoginItems.windows(on ? LoginItems.content(platform, launcher) : null);
+				}
+				else if (on) {
+					createParent(file.get());
+					Files.writeString(file.get(), LoginItems.content(platform, launcher));
+				}
+				else {
+					Files.deleteIfExists(file.get());
+				}
+			}
+			catch (LoginItems.LoginItemException ex) {
+				throw new LoginItemRefusedException(ex.getMessage());
+			}
+			return readLoginItem();
+		}).subscribeOn(scheduler);
+	}
+
+	private LoginItem readLoginItem() {
+		Optional<LoginItems.Platform> platform = LoginItems.Platform.of(System.getProperty("os.name", ""));
+		if (platform.isEmpty()) {
+			return new LoginItem(false, false, "this system has no login entries the client knows", null);
+		}
+		Optional<Path> launcher = LoginItems.launcher(System.getenv(), System.getProperty("jpackage.app-path"));
+		Optional<Path> file = LoginItems.file(platform.get(), home(), System.getenv());
+		String where = file.map(Path::toString)
+			.orElse("HKEY_CURRENT_USER\\" + LoginItems.RUN_KEY + " \"" + LoginItems.RUN_VALUE + "\"");
+		boolean set;
+		try {
+			set = LoginItems.exists(platform.get(), file);
+		}
+		catch (LoginItems.LoginItemException ex) {
+			return new LoginItem(false, false, ex.getMessage(), where);
+		}
+		if (launcher.isEmpty()) {
+			return new LoginItem(false, set, "only for a client installed with its installer or AppImage; this one runs "
+					+ "from a jar", where);
+		}
+		return new LoginItem(true, set, null, where);
+	}
+
+	/**
+	 * Whether the client starts at login (F25).
+	 *
+	 * @param available whether it can be set here
+	 * @param enabled whether the entry exists
+	 * @param reason why it cannot be set, {@code null} when it can
+	 * @param location the file or registry value of the entry
+	 */
+	public record LoginItem(boolean available, boolean enabled, String reason, String location) {
+	}
+
+	/** The login entry cannot be set here, or the system refused it (F25). */
+	public static final class LoginItemRefusedException extends IllegalStateException {
+
+		private static final long serialVersionUID = 1L;
+
+		public LoginItemRefusedException(String message) {
+			super(message);
+		}
+	}
+
+	/** Appends the chunks to the file, creating it and its folders (F25: a download, written as it arrives). */
+	public Mono<Void> append(Path file, List<byte[]> chunks) {
+		return Mono.fromCallable(() -> {
+			createParent(file);
+			try (var out = Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+				for (byte[] chunk : chunks) {
+					out.write(chunk);
+				}
+			}
+			return file;
+		}).subscribeOn(scheduler).then();
+	}
+
+	/**
+	 * Deletes a file or a folder with everything in it; links are deleted, never followed. Nothing happens when it
+	 * does not exist.
+	 */
+	public Mono<Void> deleteTree(Path path) {
+		return Mono.fromCallable(() -> {
+			if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+				try (Stream<Path> paths = Files.walk(path)) {
+					for (Path each : paths.sorted(Comparator.reverseOrder()).toList()) {
+						Files.deleteIfExists(each);
+					}
+				}
+			}
+			return path;
+		}).subscribeOn(scheduler).then();
+	}
+
+	/** The bytes of the files under a folder, 0 when it does not exist. */
+	public Mono<Long> size(Path folder) {
+		return Mono.fromCallable(() -> {
+			if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+				return 0L;
+			}
+			try (Stream<Path> paths = Files.walk(folder)) {
+				long total = 0;
+				for (Path each : paths.filter(each -> Files.isRegularFile(each, LinkOption.NOFOLLOW_LINKS)).toList()) {
+					total += Files.size(each);
+				}
+				return total;
+			}
+		}).subscribeOn(scheduler);
+	}
+
+	/**
+	 * Takes the entry out of the archive into the target file, makes it executable for the user where the file
+	 * system has POSIX permissions, and deletes the archive (F25). Emits the target.
+	 *
+	 * @see Archives
+	 */
+	public Mono<Path> unpack(Path archive, Archives.Kind kind, String entry, Path target) {
+		return Mono.fromCallable(() -> {
+			createParent(target);
+			Archives.extract(archive, kind, entry, target);
+			Files.deleteIfExists(archive);
+			if (Files.getFileStore(target).supportsFileAttributeView("posix")) {
+				Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwxr-xr-x"));
+			}
+			return target;
+		}).subscribeOn(scheduler);
 	}
 
 	/** The user's home folder. */

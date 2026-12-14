@@ -1,6 +1,8 @@
 package ch.fahsel.bestnode.client.ui;
 
+import ch.fahsel.bestnode.client.catalogue.Installs;
 import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
+import ch.fahsel.bestnode.client.engine.CatalogueEntry;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
@@ -13,6 +15,7 @@ import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
 import ch.fahsel.bestnode.client.settings.Hardware;
 import ch.fahsel.bestnode.client.settings.Measurements;
+import ch.fahsel.bestnode.client.settings.Processor;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
@@ -24,7 +27,8 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.security.SecureRandom;
+import ch.fahsel.bestnode.client.settings.Share;
+import java.util.Arrays;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,13 +73,14 @@ class UiApi {
 
 	private static final Duration LOAD_INTERVAL = Duration.ofMillis(500);
 
+	/** The wizard's auto-join: standard chess, any time, MultiPV, pondering, format and owner (F25). */
+	private static final AutoJoinProperties BROADEST = new AutoJoinProperties(true, List.of("standard"), null, null,
+			null, "any", List.of(), null, List.of());
+
+	/** How often the catalogue's progress is sent at most (F25). */
+	private static final Duration CATALOGUE_INTERVAL = Duration.ofMillis(250);
+
 	/** The length of a new engine's key (F23). */
-	static final int KEY_LENGTH = 8;
-
-	private static final String KEY_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-	private static final SecureRandom RANDOM = new SecureRandom();
-
 	private final Settings settings;
 
 	private final EngineOptions options;
@@ -92,8 +97,18 @@ class UiApi {
 
 	private final Measurements measurements;
 
+	private final Installs installs;
+
+	private final SetupProperties setup;
+
+	private final Quit quit;
+
 	UiApi(Settings settings, EngineOptions options, LocalMachine machine, LogTail log, UiProperties properties,
-			Connections connections, Games games, Measurements measurements) {
+			Connections connections, Games games, Measurements measurements, Installs installs, SetupProperties setup,
+			Quit quit) {
+		this.installs = installs;
+		this.setup = setup;
+		this.quit = quit;
 		this.games = games;
 		this.measurements = measurements;
 		this.settings = settings;
@@ -118,6 +133,20 @@ class UiApi {
 			.PUT("/api/engines/{name}", this::changeEngine)
 			.DELETE("/api/engines/{name}", this::removeEngine)
 			.POST("/api/engines/{name}/enabled", this::enableEngine)
+			.POST("/api/engines/{name}/update", this::updateEngine)
+			.POST("/api/engines/{name}/previous", this::previousEngine)
+			.GET("/api/catalogue", request -> installs.view().flatMap(UiApi::ok))
+			.GET("/api/catalogue/{id}/size", request -> installs.size(request.pathVariable("id"))
+				.flatMap(bytes -> ok(new SizeView(bytes))))
+			.POST("/api/catalogue/install", this::install)
+			.POST("/api/catalogue/cancel", request -> Mono.fromRunnable(installs::cancel)
+				.then(ServerResponse.accepted().build()))
+			.GET("/api/setup", this::setupView)
+			.PUT("/api/setup/share", this::saveShare)
+			.PUT("/api/setup/play", this::savePlaySetup)
+			.PUT("/api/login-item", this::saveLoginItem)
+			.PUT("/api/servers/{id}/connect-at-start", this::saveConnectAtStart)
+			.POST("/api/quit", request -> Mono.fromRunnable(quit::ask).then(ServerResponse.accepted().build()))
 			.GET("/api/engines/{name}/options", this::knownOptions)
 			.POST("/api/engines/{name}/options/read", this::readOptions)
 			.PUT("/api/engines/{name}/options", this::saveOptions)
@@ -126,6 +155,7 @@ class UiApi {
 			.DELETE("/api/servers/{id}", this::removeServer)
 			.POST("/api/servers/{id}/connect", this::connect)
 			.POST("/api/servers/{id}/authorize", this::authorize)
+			.POST("/api/servers/{id}/sign-in", this::signIn)
 			.POST("/api/disconnect", this::disconnect)
 			.POST("/api/games/{gameId}/{color}/release", this::release)
 			.PUT("/api/play", this::savePlay)
@@ -150,28 +180,16 @@ class UiApi {
 			.bodyValue(content);
 	}
 
-	/** Adds an engine under a new key of {@value #KEY_LENGTH} random characters (F23), and answers with the key. */
+	/** Adds an engine under a new key of {@value ClientSettings#KEY_LENGTH} random characters (F23), and answers with the key. */
 	private Mono<ServerResponse> addEngine(ServerRequest request) {
 		var key = new AtomicReference<String>();
 		return unlocked().then(request.bodyToMono(EngineBody.class)).flatMap(body -> settings.update(current -> {
-			key.set(newKey(current));
+			key.set(current.newEngineKey());
 			EngineProperties.Engine engine = body.engine(key.get(), true, Map.of());
 			checkDisplayName(current, engine);
 			return current.withEngine(engine);
 		})).doOnNext(changed -> measure(changed, key.get()))
 			.flatMap(changed -> created(new AddedView(key.get(), view(changed))));
-	}
-
-	/** A key no engine of this client has: {@value #KEY_LENGTH} characters {@code [a-z0-9]} (F23). */
-	private static String newKey(ClientSettings current) {
-		String key;
-		do {
-			key = RANDOM.ints(KEY_LENGTH, 0, KEY_CHARACTERS.length())
-				.mapToObj(index -> String.valueOf(KEY_CHARACTERS.charAt(index)))
-				.collect(Collectors.joining());
-		}
-		while (current.engine(key).isPresent());
-		return key;
 	}
 
 	/**
@@ -206,7 +224,7 @@ class UiApi {
 				EngineProperties.Engine was = current.engine(name)
 					.orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 				EngineProperties.Engine changed = body
-					.engine(name, body.enabled() == null ? was.enabled() : body.enabled(), was.options())
+					.engine(name, body.enabled() == null ? was.enabled() : body.enabled(), was.options(), was)
 					.withAutoJoin(was.autoJoin())
 					// stale by its digest if the command, arguments or folder changed (F22)
 					.withFootprint(was.footprint());
@@ -229,12 +247,99 @@ class UiApi {
 
 	private Mono<ServerResponse> removeEngine(ServerRequest request) {
 		String name = request.pathVariable("name");
-		return unlocked().then(settings.update(current -> current.withoutEngine(name)))
+		boolean files = request.queryParam("files").map(Boolean::parseBoolean).orElse(false);
+		var removed = new AtomicReference<EngineProperties.Engine>();
+		return unlocked().then(settings.update(current -> {
+			removed.set(current.engine(name).orElse(null));
+			return current.withoutEngine(name);
+		}))
 			.doOnNext(changed -> {
 				options.forget(name);
 				games.forget(name);
 			})
+			// a catalogue engine's files, when its owner asked for that (F25)
+			.flatMap(changed -> files && removed.get() != null && removed.get().catalogue() != null
+					? installs.deleteFiles(removed.get().catalogue().id()).thenReturn(changed) : Mono.just(changed))
 			.flatMap(changed -> ok(view(changed)));
+	}
+
+	/** What the setup wizard starts from (F25). */
+	private Mono<ServerResponse> setupView(ServerRequest request) {
+		return Mono.zip(machine.hostName(), machine.loginItem()).flatMap(found -> {
+			ClientSettings current = settings.current();
+			return ok(new SetupView(found.getT1(),
+					setup.defaultServer() == null ? null : setup.defaultServer().toString(),
+					current.engines().isEmpty() && current.servers().isEmpty(), current.connectAtStart(),
+					Share.of(current.limits(), settings.hardware()).orElse(null),
+					Arrays.stream(Share.values())
+						.collect(Collectors.toMap(share -> share.name().toLowerCase(Locale.ROOT),
+								share -> share.limits(current.limits(), settings.hardware()))),
+					found.getT2()));
+		});
+	}
+
+	/** Step 2: sets the hard limits to one of the three choices (F25). */
+	private Mono<ServerResponse> saveShare(ServerRequest request) {
+		return unlocked().then(request.bodyToMono(ShareBody.class)).flatMap(body -> {
+			if (body.share() == null) {
+				throw new IllegalArgumentException("share must be little, half or most");
+			}
+			return settings.update(current -> current.withLimits(body.share().limits(current.limits(),
+					settings.hardware())));
+		}).flatMap(changed -> ok(view(changed)));
+	}
+
+	/**
+	 * Step 4 (F25): auto-join with the broadest criteria for the engines named, connect at start, start at login. The
+	 * wizard connects afterwards with Connect, which waits for the measurements.
+	 */
+	private Mono<ServerResponse> savePlaySetup(ServerRequest request) {
+		return unlocked().then(request.bodyToMono(PlaySetupBody.class)).flatMap(body -> settings.update(current -> {
+			ClientSettings changed = current;
+			for (String key : body.autoJoin() == null ? List.<String>of() : body.autoJoin()) {
+				changed = changed.withEngine(key, engine -> engine.withAutoJoin(BROADEST));
+			}
+			return changed.withConnectAtStart(body.connectAtStart());
+		}).flatMap(changed -> body.startAtLogin() == null ? Mono.just(changed)
+				: machine.loginItem(body.startAtLogin()).thenReturn(changed)))
+			.flatMap(changed -> ok(view(changed)));
+	}
+
+	/** Starts the client at login, or no longer (F25). */
+	private Mono<ServerResponse> saveLoginItem(ServerRequest request) {
+		return request.bodyToMono(EnabledBody.class).flatMap(body -> machine.loginItem(body.enabled())).flatMap(UiApi::ok);
+	}
+
+	/** Connects to this server after start, or to none (F25); one server at most. */
+	private Mono<ServerResponse> saveConnectAtStart(ServerRequest request) {
+		String id = request.pathVariable("id");
+		return request.bodyToMono(EnabledBody.class)
+			.flatMap(body -> settings.update(current -> {
+				current.server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+				return current.withConnectAtStart(body.enabled() ? id : id.equals(current.connectAtStart()) ? null
+						: current.connectAtStart());
+			}))
+			.flatMap(changed -> ok(view(changed)));
+	}
+
+	/** Installs catalogue engines (F25); the progress comes as {@code catalogue} events. */
+	private Mono<ServerResponse> install(ServerRequest request) {
+		return unlocked().then(request.bodyToMono(InstallBody.class))
+			.flatMap(body -> installs.install(body.ids() == null ? List.of() : body.ids()))
+			.then(ServerResponse.accepted().build());
+	}
+
+	/** Updates a catalogue engine to the catalogue's version (F25). */
+	private Mono<ServerResponse> updateEngine(ServerRequest request) {
+		String name = request.pathVariable("name");
+		return unlocked().then(Mono.fromRunnable(() -> installs.update(name))).then(ServerResponse.accepted().build());
+	}
+
+	/** Switches a catalogue engine back to its previous version (F25). */
+	private Mono<ServerResponse> previousEngine(ServerRequest request) {
+		String name = request.pathVariable("name");
+		return unlocked().then(Mono.fromRunnable(() -> installs.stepBack(name)))
+			.then(ServerResponse.accepted().build());
 	}
 
 	private Mono<ServerResponse> enableEngine(ServerRequest request) {
@@ -338,7 +443,9 @@ class UiApi {
 	private Mono<Void> idle() {
 		return Mono.defer(() -> measurements.measuring()
 				? Mono.error(new SettingsConflictException("the engines are being measured; wait until that ends"))
-				: Mono.empty());
+				: installs.busy()
+						? Mono.error(new SettingsConflictException("engines are being installed; wait until that ends"))
+						: Mono.empty());
 	}
 
 	/** Whether the client is connected or on its way to or from a server (F22). */
@@ -384,6 +491,12 @@ class UiApi {
 	private Mono<ServerResponse> connect(ServerRequest request) {
 		String id = request.pathVariable("id");
 		return idle().then(Mono.fromRunnable(() -> connections.connect(id))).then(ServerResponse.accepted().build());
+	}
+
+	/** Asks the server for a new token, approved in the browser, and saves it without connecting (F25). */
+	private Mono<ServerResponse> signIn(ServerRequest request) {
+		String id = request.pathVariable("id");
+		return Mono.fromRunnable(() -> connections.signIn(id)).then(ServerResponse.accepted().build());
 	}
 
 	/** Asks the server for a new token, approved in the browser, and connects with it (F05). */
@@ -435,6 +548,10 @@ class UiApi {
 				Flux.interval(Duration.ZERO, LOAD_INTERVAL).map(tick -> games.load()).distinctUntilChanged()
 					.map(load -> event("load", load)),
 				log.added().map(line -> event("logline", line)),
+				installs.changes()
+					.sample(CATALOGUE_INTERVAL)
+					.concatMap(tick -> installs.view())
+					.map(catalogue -> event("catalogue", catalogue)),
 				Flux.interval(HEARTBEAT).map(tick -> ServerSentEvent.<Object>builder().comment("heartbeat").build()));
 		return current.concatWith(changes);
 	}
@@ -459,17 +576,20 @@ class UiApi {
 					info.map(UiApi::capabilities).orElse(List.of()), games.games(engine.name()),
 					info.map(known -> spinDefault(known, "Threads")).orElse(null),
 					info.map(known -> spinDefault(known, "Hash")).orElse(null),
-					engine.autoJoin() == null ? AutoJoinProperties.off() : engine.autoJoin(), measurements.view(engine));
+					engine.autoJoin() == null ? AutoJoinProperties.off() : engine.autoJoin(), measurements.view(engine),
+					engine.catalogue());
 		}).toList();
 		List<ServerView> servers = current.servers().stream()
 			.map(server -> new ServerView(server.id(), server.url().toString(), server.name(), server.token() != null,
 					format(server.connectTimeout())))
 			.toList();
 		Hardware hardware = settings.hardware();
+		Processor processor = settings.processor();
 		Limits limits = current.limits().limits(hardware.cores(), hardware.memoryMb());
 		var machineView = new MachineView(hardware.physicalCores(), hardware.logicalCpus(), hardware.memoryMb(),
 				limits.threads(), limits.memoryMb(), limits.autoJoinPercent(), limits.pickOrDefault().value(),
-				limits.autoJoined().threads(), limits.autoJoined().memoryMb());
+				limits.autoJoined().threads(), limits.autoJoined().memoryMb(), processor.name(), processor.os().label(),
+				processor.arch().label(), List.copyOf(processor.features()));
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
 				machineView, measurements.progress(), locked());
@@ -512,6 +632,7 @@ class UiApi {
 		return switch (error) {
 			case SettingsNotFoundException ex -> UiGuard.problem(HttpStatus.NOT_FOUND, ex.getMessage());
 			case SettingsConflictException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
+			case LocalMachine.LoginItemRefusedException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
 			case EngineException ex -> UiGuard.problem(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
 			case IllegalArgumentException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, ex.getMessage());
 			case ServerWebInputException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, "the request cannot be read");
@@ -541,6 +662,12 @@ class UiApi {
 			Boolean enabled) {
 
 		EngineProperties.Engine engine(String key, boolean enabledByDefault, Map<String, String> options) {
+			return engine(key, enabledByDefault, options, null);
+		}
+
+		/** With the catalogue entry of the engine it changes, kept only while the command stays the same (F25). */
+		EngineProperties.Engine engine(String key, boolean enabledByDefault, Map<String, String> options,
+				EngineProperties.Engine was) {
 			String shown = displayName == null || displayName.isBlank() ? null : displayName.strip();
 			String problem = shown == null ? null : EngineProperties.displayNameProblem(shown);
 			if (problem != null) {
@@ -550,7 +677,8 @@ class UiApi {
 					: arguments.stream().filter(argument -> !argument.isBlank()).toList();
 			Path directory = workingDirectory == null || workingDirectory.isBlank() ? null : path(workingDirectory.strip());
 			return new EngineProperties.Engine(key, command == null ? null : command.strip(), cleanArguments, directory,
-					options, enabled == null ? enabledByDefault : enabled, null, shown, null);
+					options, enabled == null ? enabledByDefault : enabled, null, shown, null,
+					was != null && command != null && command.strip().equals(was.command()) ? was.catalogue() : null);
 		}
 	}
 
@@ -625,9 +753,14 @@ class UiApi {
 	 * @param autoJoinPick the pick that applies
 	 * @param shareThreads the auto-join share of the threads
 	 * @param shareMemoryMb the auto-join share of the memory, in MB
+	 * @param processor the processor's name, {@code null} where the system does not tell it (F25)
+	 * @param os the operating system, {@code linux}, {@code windows}, {@code macos} or {@code other}
+	 * @param arch the architecture, {@code x86-64}, {@code arm64} or {@code other}
+	 * @param features the instruction set levels and features (F25)
 	 */
 	record MachineView(Integer physicalCores, int logicalCpus, long memoryMb, int threads, long limitMemoryMb,
-			int autoJoinPercent, String autoJoinPick, int shareThreads, long shareMemoryMb) {
+			int autoJoinPercent, String autoJoinPick, int shareThreads, long shareMemoryMb, String processor, String os,
+			String arch, List<String> features) {
 	}
 
 	/**
@@ -640,12 +773,47 @@ class UiApi {
 	 * @param shownName the name it is shown and announced under
 	 * @param collidesWith the default name it shares with another engine of this client, {@code null} if none
 	 * @param idName its UCI {@code id name} when it was read last, {@code null} before
+	 * @param catalogue the catalogue entry it was installed from, {@code null} for an engine added by hand (F25)
 	 */
 	record EngineView(String key, String displayName, String shownName, String collidesWith, String idName,
 			boolean enabled, String command, List<String> arguments, String workingDirectory,
 			Map<String, String> options, String idAuthor, List<String> capabilities, int games,
 			Long defaultThreads, Long defaultHashMb, AutoJoinProperties autoJoin,
-			Measurements.FootprintView footprint) {
+			Measurements.FootprintView footprint, CatalogueEntry catalogue) {
+	}
+
+	/**
+	 * What the setup wizard starts from (F25).
+	 *
+	 * @param hostName this computer's name, proposed as the client's name on the server
+	 * @param defaultServer the server's site proposed when the link names none, {@code null} for none
+	 * @param firstRun whether the settings have no engine and no server, so that the wizard opens by itself
+	 * @param connectAtStart the server connected to after start, {@code null} for none
+	 * @param share the choice the saved limits are, {@code null} when they are none
+	 * @param shares each choice's limits on this machine
+	 * @param loginItem whether the client starts at login, and whether that can be set
+	 */
+	record SetupView(String hostName, String defaultServer, boolean firstRun, String connectAtStart, Share share,
+			Map<String, LimitsProperties> shares, LocalMachine.LoginItem loginItem) {
+	}
+
+	record ShareBody(Share share) {
+	}
+
+	/**
+	 * @param autoJoin the keys of the engines that join tournaments by themselves with the broadest criteria
+	 * @param connectAtStart the server to connect to after start, {@code null} for none
+	 * @param startAtLogin whether the client starts at login, {@code null} to leave it
+	 */
+	record PlaySetupBody(List<String> autoJoin, String connectAtStart, Boolean startAtLogin) {
+	}
+
+	/** Which catalogue engines to install (F25). */
+	record InstallBody(List<String> ids) {
+	}
+
+	/** The bytes of files. */
+	record SizeView(long bytes) {
 	}
 
 	/** The engine's default of a spin option such as {@code Threads}, {@code null} when it has none (F20). */

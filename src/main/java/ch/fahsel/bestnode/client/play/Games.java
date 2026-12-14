@@ -204,6 +204,11 @@ public class Games {
 		return Mono.defer(() -> {
 			Engine engine = launcher.launch(engineName);
 			Mono<Measured> measured = engine.start(info -> measuring(engineName, info))
+				.doOnNext(info -> {
+					if (info.name() != null) {
+						idNames.put(engineName, info.name());
+					}
+				})
 				.flatMap(info -> engine.newGame()
 					.then(engine.pid())
 					.flatMap(pid -> local.usage(pid).flatMap(before -> {
@@ -221,7 +226,12 @@ public class Games {
 				.onErrorResume(EngineExitedException.class, exited -> Mono.empty());
 			return Flux.merge(engine.run().then(Mono.<Measured>empty()), measured)
 				.next()
-				.switchIfEmpty(Mono.error(() -> new EngineException(engineName + " exited during the measurement")));
+				// with its exit code, which tells an illegal instruction (F25)
+				.switchIfEmpty(engine.exitCode()
+					.map(Optional::of)
+					.defaultIfEmpty(Optional.empty())
+					.flatMap(code -> Mono.error(new EngineExitedException(
+							engineName + " exited during the measurement", code.orElse(null)))));
 		})
 			.onErrorMap(error -> !(error instanceof EngineException),
 					error -> new EngineException(engineName + " cannot be measured: " + error.getMessage(), error));

@@ -45,6 +45,7 @@ final class SettingsYaml {
 		putIfSet(limits, "auto-join-pick", settings.limits().autoJoinPick());
 		bestnode.put("limits", limits);
 		bestnode.put("servers", settings.servers().stream().map(SettingsYaml::server).toList());
+		putIfSet(bestnode, "connect-at-start", settings.connectAtStart());
 		return "# Written by the BestNode client's web UI. It may be edited by hand while the client is not running;\n"
 				+ "# comments are not kept.\n" + YAML.writeValueAsString(Map.of("bestnode", bestnode));
 	}
@@ -69,6 +70,15 @@ final class SettingsYaml {
 		}
 		if (engine.footprint() != null) {
 			map.put("footprint", footprint(engine.footprint()));
+		}
+		if (engine.catalogue() != null) {
+			Map<String, Object> catalogue = new LinkedHashMap<>();
+			catalogue.put("id", engine.catalogue().id());
+			catalogue.put("version", engine.catalogue().version());
+			putIfSet(catalogue, "build", engine.catalogue().build());
+			putIfSet(catalogue, "previous", engine.catalogue().previous());
+			putIfSet(catalogue, "previous-version", engine.catalogue().previousVersion());
+			map.put("catalogue", catalogue);
 		}
 		return map;
 	}

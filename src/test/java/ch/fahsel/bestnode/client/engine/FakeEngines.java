@@ -63,11 +63,11 @@ public final class FakeEngines {
 		}
 	}
 
-	private static String java() {
+	public static String java() {
 		return ProcessHandle.current().info().command().orElse("java");
 	}
 
-	private static String chesslib() {
+	public static String chesslib() {
 		return Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
 			.filter(entry -> entry.contains("chesslib"))
 			.findFirst()

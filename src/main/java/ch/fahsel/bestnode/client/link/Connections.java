@@ -125,14 +125,32 @@ public class Connections implements SmartLifecycle {
 		start(server, true);
 	}
 
+	/**
+	 * Signs in on the server with this id without connecting (F25's setup wizard): asks for a new token, which the
+	 * user approves in the browser, and saves it; the state is then offline with the account. A server without
+	 * accounts takes the client by its name.
+	 *
+	 * @throws SettingsNotFoundException when there is none
+	 * @throws SettingsConflictException when the client is connected or connecting
+	 */
+	public synchronized void signIn(String id) {
+		ServersProperties.Server server = settings.current().server(id)
+			.orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+		start(server, true, true);
+	}
+
 	private void start(ServersProperties.Server server, boolean authorize) {
+		start(server, authorize, false);
+	}
+
+	private void start(ServersProperties.Server server, boolean authorize, boolean signInOnly) {
 		if (state.get().active()) {
 			throw new SettingsConflictException("the client is " + state.get().phase().name().toLowerCase()
 					+ " to " + state.get().server() + "; only one server at a time");
 		}
 		drain.set(Sinks.empty());
 		set(new ConnectionState(server.id(), ConnectionState.Phase.CONNECTING, clock.instant(), null, null, null, null));
-		emit(new Command(server, true, authorize));
+		emit(new Command(server, true, authorize, signInOnly));
 	}
 
 	/**
@@ -158,7 +176,7 @@ public class Connections implements SmartLifecycle {
 		LOG.info("Disconnecting from {}", current.server());
 		set(ConnectionState.offline(current.server(), clock.instant(),
 				current.phase() == ConnectionState.Phase.AUTHORIZING ? "the authorization was cancelled" : "disconnected"));
-		emit(new Command(null, false, false));
+		emit(new Command(null, false, false, false));
 	}
 
 	/** Whether the client is connected, connecting or disconnecting to the server with this id. */
@@ -186,7 +204,16 @@ public class Connections implements SmartLifecycle {
 			return Flux.empty();
 		}
 		if (command.authorize()) {
-			return authorized(command.server()).flatMapMany(server -> run(new Command(server, true, false)));
+			return authorized(command.server()).flatMapMany(approved -> {
+				if (command.signInOnly()) {
+					String id = approved.server().id();
+					LOG.info("Signed in on {} as {}", id, approved.account());
+					update(id, current -> ConnectionState.offline(id, clock.instant(), null)
+						.withAccount(approved.account()));
+					return Flux.empty();
+				}
+				return run(new Command(approved.server(), true, false, false));
+			});
 		}
 		// Each attempt yields the server to try next, or nothing; expand loops without nesting the attempts. The
 		// games outlive each attempt and end with the last one, or with a disconnect.
@@ -206,7 +233,7 @@ public class Connections implements SmartLifecycle {
 	 * The server with a token the user approved in the browser, written to the settings file; the server as it is
 	 * when it takes clients without a token (no accounts); empty when the authorization ended without one.
 	 */
-	private Mono<ServersProperties.Server> authorized(ServersProperties.Server server) {
+	private Mono<Approved> authorized(ServersProperties.Server server) {
 		String id = server.id();
 		String name = server.name() != null ? server.name() : "client";
 		return authorization.authorize(server, name, code -> update(id, current -> current.active()
@@ -217,7 +244,7 @@ public class Connections implements SmartLifecycle {
 					.orElse(current))
 				.doOnNext(changed -> LOG.info("{} approved this client as {}; its token is in {}", id, token.name(),
 						settings.file()))
-				.flatMap(changed -> Mono.justOrEmpty(changed.server(id))))
+				.flatMap(changed -> Mono.justOrEmpty(changed.server(id)).map(stored -> new Approved(stored, token.name()))))
 			.doOnNext(approved -> update(id, current -> new ConnectionState(id, ConnectionState.Phase.CONNECTING,
 					clock.instant(), null, null, null, null)))
 			.switchIfEmpty(Mono.defer(() -> {
@@ -226,7 +253,8 @@ public class Connections implements SmartLifecycle {
 							"the server gives no tokens; set the client's name to connect"));
 					return Mono.empty();
 				}
-				return Mono.just(server); // no accounts: the server takes the client by its name
+				// no accounts: the server takes the client by its name
+				return Mono.just(new Approved(server, server.name()));
 			}).filter(ignored -> state.get().active() && id.equals(state.get().server())))
 			.onErrorResume(error -> {
 				LOG.warn("Authorizing with {} ended: {}", id, error.getMessage());
@@ -368,7 +396,14 @@ public class Connections implements SmartLifecycle {
 	}
 
 	/** Connect (after asking for a token first, with {@code authorize}) or disconnect. */
-	private record Command(ServersProperties.Server server, boolean connect, boolean authorize) {
+	/**
+	 * @param signInOnly whether the authorization ends it, without connecting (F25)
+	 */
+	private record Command(ServersProperties.Server server, boolean connect, boolean authorize, boolean signInOnly) {
+	}
+
+	/** A server the client may connect to, and the name it plays under there. */
+	private record Approved(ServersProperties.Server server, String account) {
 	}
 
 	/**

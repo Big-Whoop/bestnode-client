@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
+import ch.fahsel.bestnode.client.engine.CatalogueEntry;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.FootprintProperties;
 import ch.fahsel.bestnode.protocol.Limits;
@@ -60,29 +61,52 @@ class SettingsFileTests {
 		options.put("Book", "007");
 		EngineProperties.Engine unmeasured = new EngineProperties.Engine("stockfish", "/usr/games/stockfish", List.of("--x", "a b"),
 				Path.of("/opt/sf"), options, true, new AutoJoinProperties(true, List.of("standard"), 60, 604, null,
-						"off", List.of(), null, List.of("peter", "anna")), "Stockfish (ryzen tuned)", null);
+						"off", List.of(), null, List.of("peter", "anna")), "Stockfish (ryzen tuned)", null, null);
 		var stockfish = unmeasured.withFootprint(new FootprintProperties(2, 290, Instant.parse("2026-12-14T03:00:00Z"),
 				false, "1234 bytes, modified 2026-12-01T10:00:00Z", FootprintProperties.setup(unmeasured)));
-		var komodo = new EngineProperties.Engine("komodo", "/opt/komodo", List.of(), null, Map.of(), false);
+		var komodo = new EngineProperties.Engine("komodo", "/opt/komodo", List.of(), null, Map.of(), false)
+			.withCatalogue("/opt/komodo", new CatalogueEntry("komodo", "15", "avx2", "/opt/komodo-14", "14"));
 		var server = new ServersProperties.Server("homelab", URI.create("wss://bestnode.example.org/ws/client"), "ryzen",
 				TOKEN, Duration.ofMillis(2500));
 		settings.update(current -> current.withEngine(stockfish).withEngine(komodo).withServer(server)
-			.withLimits(new LimitsProperties(3, 12, 24.5, 25, "round-robin"))).block();
+			.withLimits(new LimitsProperties(3, 12, 24.5, 25, "round-robin"))
+			.withConnectAtStart("homelab")).block();
 
 		Binder binder = binder(settings.file());
 		var engines = binder.bindOrCreate("bestnode", EngineProperties.class);
 		var servers = binder.bindOrCreate("bestnode", ServersProperties.class);
 		var limits = binder.bindOrCreate("bestnode.limits", LimitsProperties.class);
+		var start = binder.bindOrCreate("bestnode", StartProperties.class);
 		assertThat(engines.engines()).containsExactly(stockfish, komodo);
 		assertThat(engines.engines().getFirst().options().keySet()).containsExactly("Hash", "Skill Level", "UCI_Elo",
 				"EvalFile", "Book");
 		assertThat(servers.servers()).containsExactly(server);
 		assertThat(limits).isEqualTo(new LimitsProperties(3, 12, 24.5, 25, "round-robin"));
+		assertThat(start.connectAtStart()).isEqualTo("homelab");
+		assertThat(engines.engines().get(1).catalogue())
+			.isEqualTo(new CatalogueEntry("komodo", "15", "avx2", "/opt/komodo-14", "14"));
 		assertThat(Files.readString(settings.file())).contains("'[Skill Level]': 10").contains("Hash: 256")
 			.contains("auto-join:").contains("display-name: Stockfish (ryzen tuned)").contains("memory-mb: 290")
 			.contains("auto-join-pick: round-robin");
 		assertThat(engines.engines().getFirst().footprint()).isEqualTo(stockfish.footprint());
 		assertThat(engines.engines().get(1).autoJoin()).isNull();
+	}
+
+	@Test
+	void connectAtStartMustNameAServer() {
+		assertThatThrownBy(() -> settings().current().withConnectAtStart("nowhere"))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessage("bestnode.connect-at-start names no server: nowhere");
+	}
+
+	@Test
+	void removingTheServerEndsConnectingAtStart() {
+		var server = new ServersProperties.Server("homelab", URI.create("wss://bestnode.example.org/ws/client"), "ryzen",
+				null, Duration.ofSeconds(10));
+		ClientSettings settings = settings().current().withServer(server).withConnectAtStart("homelab");
+		assertThat(settings.withoutServer("homelab").connectAtStart()).isNull();
+		var renamed = new ServersProperties.Server("lab", server.url(), "ryzen", null, Duration.ofSeconds(10));
+		assertThat(settings.withServer("homelab", renamed).connectAtStart()).isEqualTo("lab");
 	}
 
 	@Test
@@ -152,7 +176,7 @@ class SettingsFileTests {
 	void theClientDoesNotStartWithLimitsBeyondTheMachine() {
 		assertThatThrownBy(() -> new Settings(new SettingsProperties(folder.resolve("client.yaml")),
 				new EngineProperties(List.of(), UCI), new LimitsProperties(null, null, 40.0, null, null),
-				new ServersProperties(List.of()), machine, () -> HARDWARE, new StandardEnvironment()))
+				new ServersProperties(List.of()), new StartProperties(null), machine, () -> HARDWARE, new StandardEnvironment()))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageStartingWith("bestnode.limits.memory-gb must be at most this machine's 31.3 GB");
 	}
@@ -232,7 +256,7 @@ class SettingsFileTests {
 
 	private Settings settings() {
 		return new Settings(new SettingsProperties(folder.resolve("client.yaml")), new EngineProperties(List.of(), UCI),
-				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), machine, () -> HARDWARE,
+				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null), machine, () -> HARDWARE,
 				new StandardEnvironment());
 	}
 

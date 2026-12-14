@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pageOf } from '@/lib/router';
+import { hashParam, pageOf } from '@/lib/router';
 
 describe('the pages', () => {
   it('are named by the hash', () => {
@@ -8,5 +8,12 @@ describe('the pages', () => {
     expect(pageOf('#/play')).toBe('play');
     expect(pageOf('')).toBe('status');
     expect(pageOf('#/nonsense')).toBe('status');
+  });
+
+  it('take parameters after the page (F25)', () => {
+    expect(pageOf('#/setup?server=https%3A%2F%2Fexample.org')).toBe('setup');
+    expect(hashParam('#/setup?server=https%3A%2F%2Fexample.org', 'server')).toBe('https://example.org');
+    expect(hashParam('#/setup?server=https://example.org', 'server')).toBe('https://example.org');
+    expect(hashParam('#/setup', 'server')).toBeNull();
   });
 });
