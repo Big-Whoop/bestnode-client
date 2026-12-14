@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ConnectionState, GameView, Load, LogLine, Settings } from '@/lib/types';
+import type { CatalogueView, ConnectionState, GameView, Load, LogLine, Settings } from '@/lib/types';
 
 export interface Live {
   settings: Settings | null;
@@ -7,6 +7,8 @@ export interface Live {
   games: GameView[];
   load: Load | null;
   log: LogLine[];
+  /** The catalogue as last sent, null until a job was asked for (F25). */
+  catalogue: CatalogueView[] | null;
   /** false while the event stream is down; true once it delivers. */
   online: boolean;
   /** true when the client answered 401: this browser has not been let in. */
@@ -23,6 +25,7 @@ export function useLive(): [Live, (settings: Settings) => void] {
     games: [],
     load: null,
     log: [],
+    catalogue: null,
     online: false,
     locked: false,
   });
@@ -38,6 +41,7 @@ export function useLive(): [Live, (settings: Settings) => void] {
     on<GameView[]>('games', (current, games) => ({ ...current, games }));
     on<Load>('load', (current, load) => ({ ...current, load }));
     on<LogLine[]>('log', (current, log) => ({ ...current, log }));
+    on<CatalogueView[]>('catalogue', (current, catalogue) => ({ ...current, catalogue }));
     on<LogLine>('logline', (current, line) => ({ ...current, log: [...current.log, line].slice(-MAX_LOG) }));
     source.onerror = () => {
       setLive((current) => ({ ...current, online: false }));

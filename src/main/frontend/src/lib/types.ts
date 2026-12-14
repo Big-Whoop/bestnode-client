@@ -27,6 +27,73 @@ export interface EngineView {
   autoJoin?: AutoJoin;
   /** Where the measurement of what one of its games uses stands (F22). */
   footprint: FootprintView;
+  /** The catalogue entry it was installed from (F25); null for an engine added by hand. */
+  catalogue?: CatalogueEntry | null;
+}
+
+/** What a catalogue engine was installed from (F25). */
+export interface CatalogueEntry {
+  id: string;
+  version: string;
+  build: string | null;
+  /** The command of the version before the last update, null before one. */
+  previous: string | null;
+  previousVersion: string | null;
+}
+
+export type InstallState = 'queued' | 'downloading' | 'unpacking' | 'testing' | 'done' | 'failed';
+
+/** A catalogue engine's last job (F25). */
+export interface InstallView {
+  order: number;
+  id: string;
+  kind: 'install' | 'update' | 'step-back';
+  state: InstallState;
+  build: string | null;
+  bytes: number;
+  total: number;
+  key: string | null;
+  failure: string | null;
+}
+
+/** A catalogue engine as this machine sees it (F25). */
+export interface CatalogueView {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  licence: string;
+  licenceUrl: string;
+  source: string;
+  recommended: boolean;
+  /** The build this machine would get; null when none runs here. */
+  build: string | null;
+  size: number;
+  installedKey: string | null;
+  installedVersion: string | null;
+  updatable: boolean;
+  job: InstallView | null;
+}
+
+export type Share = 'little' | 'half' | 'most';
+
+/** Whether the client starts at login (F25). */
+export interface LoginItem {
+  available: boolean;
+  enabled: boolean;
+  reason: string | null;
+  location: string | null;
+}
+
+/** What the setup wizard starts from (F25). */
+export interface SetupView {
+  hostName: string;
+  defaultServer: string | null;
+  firstRun: boolean;
+  connectAtStart: string | null;
+  share: Share | null;
+  shares: Record<Share, { threads: number; memoryGb: number | null; autoJoinPercent: number }>;
+  loginItem: LoginItem;
 }
 
 /** What one game of an engine uses, as the client measured it (F22). */
@@ -91,6 +158,12 @@ export interface MachineView {
   autoJoinPick: AutoJoinPick;
   shareThreads: number;
   shareMemoryMb: number;
+  /** The processor's name, null where the system does not tell it (F25). */
+  processor?: string | null;
+  os?: 'linux' | 'windows' | 'macos' | 'other';
+  arch?: 'x86-64' | 'arm64' | 'other';
+  /** Instruction set levels and features: x86-64-v3, avx512-vnni, arm64-dotprod … (F25). */
+  features?: string[];
 }
 
 /** The measurement that runs (F22). */
@@ -105,6 +178,8 @@ export interface Settings {
   engines: EngineView[];
   limits: Limits;
   servers: ServerView[];
+  /** The server the client connects to after start, null for none (F25). */
+  connectAtStart?: string | null;
   ui: { port: number; address: string; loopback: boolean };
   machine: MachineView;
   /** The measurement that runs, null while none does (F22). */

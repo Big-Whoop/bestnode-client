@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input } from '@/components/ui/field';
@@ -61,6 +62,21 @@ export function ServersPage({
                       <>as {server.name ?? '(token)'}</>
                     )}
                     {server.tokenSet ? ', with token' : ', no token yet'}, timeout {server.connectTimeout}
+                  </div>
+                  <div className="mt-1">
+                    <Switch
+                      checked={settings.connectAtStart === server.id}
+                      label="Connect whenever the client starts"
+                      onCheckedChange={(enabled) =>
+                        api
+                          .connectAtStart(server.id, enabled)
+                          .then((next) => {
+                            onSaved(next);
+                            setError(null);
+                          })
+                          .catch((e: Error) => setError(e.message))
+                      }
+                    />
                   </div>
                   {holds(server.id) && connection?.phase === 'AUTHORIZING' && connection.authorization && (
                     <Approval authorization={connection.authorization} loopback={settings.ui.loopback} />

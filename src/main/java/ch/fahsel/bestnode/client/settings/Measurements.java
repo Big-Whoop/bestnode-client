@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.client.settings;
 
+import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.FootprintProperties;
 import ch.fahsel.bestnode.client.play.Games;
@@ -37,7 +38,7 @@ public class Measurements implements SmartLifecycle {
 
 	private final Clock clock;
 
-	private final Sinks.Many<List<String>> requests = Sinks.many().unicast().onBackpressureBuffer();
+	private final Sinks.Many<Request> requests = Sinks.many().unicast().onBackpressureBuffer();
 
 	private final Sinks.Many<Instant> changed = Sinks.many().multicast().directBestEffort();
 
@@ -66,9 +67,26 @@ public class Measurements implements SmartLifecycle {
 		if (engines.isEmpty()) {
 			return;
 		}
+		ask(new Request(List.copyOf(engines), null));
+	}
+
+	/**
+	 * Measures one engine after those asked for before, like {@link #measure(List)}, and tells how it ended: fails
+	 * with the measurement's own error, an {@link ch.fahsel.bestnode.client.engine.EngineExitedException} with the
+	 * exit code among them (F25).
+	 */
+	public Mono<Void> measureNow(String engine) {
+		return Mono.defer(() -> {
+			Sinks.One<Void> done = Sinks.one();
+			ask(new Request(List.of(engine), done));
+			return done.asMono();
+		});
+	}
+
+	private void ask(Request request) {
 		pending.incrementAndGet();
 		synchronized (requests) {
-			requests.tryEmitNext(List.copyOf(engines));
+			requests.tryEmitNext(request);
 		}
 	}
 
@@ -150,25 +168,34 @@ public class Measurements implements SmartLifecycle {
 		return Integer.MIN_VALUE + 2000;
 	}
 
-	private Mono<Void> measureAll(List<String> engines) {
+	private Mono<Void> measureAll(Request request) {
+		List<String> engines = request.engines();
 		return Flux.range(0, engines.size())
-			.concatMap(index -> measureOne(engines.get(index), index + 1, engines.size()))
+			.concatMap(index -> measureOne(engines.get(index), index + 1, engines.size(), request.done()))
 			.onErrorResume(error -> {
 				LOG.error("Measuring the engines failed: {}", error.getMessage(), error);
 				return Mono.empty();
 			})
 			.then()
 			.doFinally(signal -> {
+				if (request.done() != null) {
+					// does nothing when it was told already
+					request.done()
+						.tryEmitError(new EngineException("the measurement of " + engines + " ended without a result"));
+				}
 				progress.set(null);
 				pending.decrementAndGet();
 				changed();
 			});
 	}
 
-	private Mono<Void> measureOne(String name, int number, int total) {
+	private Mono<Void> measureOne(String name, int number, int total, Sinks.One<Void> done) {
 		return Mono.defer(() -> {
 			EngineProperties.Engine engine = settings.current().engine(name).orElse(null);
 			if (engine == null) {
+				if (done != null) {
+					done.tryEmitError(new SettingsNotFoundException("no engine named " + name));
+				}
 				return Mono.empty();
 			}
 			String setup = FootprintProperties.setup(engine);
@@ -185,9 +212,17 @@ public class Measurements implements SmartLifecycle {
 									measured.memoryMb(), clock.instant(), measured.estimated(), binary, setup))));
 				}))
 				.then()
+				.doOnSuccess(measured -> {
+					if (done != null) {
+						done.tryEmitEmpty();
+					}
+				})
 				.onErrorResume(error -> {
 					LOG.warn("Measuring {} failed: {}", name, error.getMessage());
 					failures.put(name, error.getMessage());
+					if (done != null) {
+						done.tryEmitError(error);
+					}
 					return settings.update(current -> current.withEngine(name, configured -> configured.withFootprint(null)))
 						.then()
 						.onErrorResume(gone -> Mono.empty());
@@ -197,6 +232,15 @@ public class Measurements implements SmartLifecycle {
 
 	private void changed() {
 		changed.tryEmitNext(clock.instant());
+	}
+
+	/**
+	 * Engines to measure, one after another.
+	 *
+	 * @param engines the engines
+	 * @param done told how the measurement of the one engine ended, {@code null} when nobody waits for it
+	 */
+	private record Request(List<String> engines, Sinks.One<Void> done) {
 	}
 
 	/**

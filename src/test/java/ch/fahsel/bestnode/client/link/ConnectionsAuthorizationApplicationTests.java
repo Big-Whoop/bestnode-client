@@ -95,6 +95,19 @@ class ConnectionsAuthorizationApplicationTests {
 	}
 
 	@Test
+	void signsInWithoutConnectingForTheSetupWizard() {
+		SERVER.giveTokens("bn_" + "s".repeat(43));
+		int connected = SERVER.connections();
+		connections.signIn("site");
+
+		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.OFFLINE
+				&& "peter/box-3".equals(connections.state().account()));
+		assertThat(connections.state().reason()).isNull();
+		assertThat(settings.current().server("site").orElseThrow().token()).isEqualTo("bn_" + "s".repeat(43));
+		assertThat(SERVER.connections()).isEqualTo(connected);
+	}
+
+	@Test
 	void aDeniedCodeLeavesTheClientOfflineAndSaysSo() {
 		SERVER.giveTokens("access_denied");
 		connections.authorize("site");

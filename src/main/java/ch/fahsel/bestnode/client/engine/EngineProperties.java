@@ -108,10 +108,11 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 	 * @param autoJoin which tournaments it joins by itself, or {@code null} for none (F21)
 	 * @param displayName the name its owner gave it, or {@code null} to show it under its UCI name (F23)
 	 * @param footprint what one process of it used when it was last measured, or {@code null} before (F22)
+	 * @param catalogue the catalogue entry it was installed from, or {@code null} for an engine added by hand (F25)
 	 */
 	public record Engine(String name, String command, @DefaultValue List<String> arguments, Path workingDirectory,
 			@DefaultValue Map<String, String> options, @DefaultValue("true") boolean enabled,
-			AutoJoinProperties autoJoin, String displayName, FootprintProperties footprint) {
+			AutoJoinProperties autoJoin, String displayName, FootprintProperties footprint, CatalogueEntry catalogue) {
 
 		@ConstructorBinding
 		public Engine {
@@ -124,37 +125,49 @@ public record EngineProperties(@DefaultValue List<Engine> engines, @DefaultValue
 		/** An engine that joins no tournament by itself and was never measured. */
 		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
 				Map<String, String> options, boolean enabled) {
-			this(name, command, arguments, workingDirectory, options, enabled, null, null, null);
+			this(name, command, arguments, workingDirectory, options, enabled, null, null, null, null);
 		}
 
 		/** An engine without a display name that was never measured. */
 		public Engine(String name, String command, List<String> arguments, Path workingDirectory,
 				Map<String, String> options, boolean enabled, AutoJoinProperties autoJoin) {
-			this(name, command, arguments, workingDirectory, options, enabled, autoJoin, null, null);
+			this(name, command, arguments, workingDirectory, options, enabled, autoJoin, null, null, null);
+		}
+
+		/** An engine without a display name that was never measured, installed from the catalogue (F25). */
+		public Engine(String name, String command, Map<String, String> options, CatalogueEntry catalogue) {
+			this(name, command, List.of(), null, options, true, null, null, null, catalogue);
 		}
 
 		public Engine withEnabled(boolean changed) {
 			return new Engine(name, command, arguments, workingDirectory, options, changed, autoJoin, displayName,
-					footprint);
+					footprint, catalogue);
 		}
 
 		public Engine withOptions(Map<String, String> changed) {
 			return new Engine(name, command, arguments, workingDirectory, changed, enabled, autoJoin, displayName,
-					footprint);
+					footprint, catalogue);
 		}
 
 		public Engine withDisplayName(String changed) {
-			return new Engine(name, command, arguments, workingDirectory, options, enabled, autoJoin, changed, footprint);
+			return new Engine(name, command, arguments, workingDirectory, options, enabled, autoJoin, changed, footprint,
+					catalogue);
 		}
 
 		public Engine withAutoJoin(AutoJoinProperties changed) {
 			return new Engine(name, command, arguments, workingDirectory, options, enabled, changed, displayName,
-					footprint);
+					footprint, catalogue);
 		}
 
 		public Engine withFootprint(FootprintProperties changed) {
 			return new Engine(name, command, arguments, workingDirectory, options, enabled, autoJoin, displayName,
-					changed);
+					changed, catalogue);
+		}
+
+		/** With another command and catalogue entry: an update or a step back of a catalogue engine (F25). */
+		public Engine withCatalogue(String changedCommand, CatalogueEntry changed) {
+			return new Engine(name, changedCommand, arguments, workingDirectory, options, enabled, autoJoin, displayName,
+					null, changed);
 		}
 
 		/** The criteria it sends to a server, or {@code null} when it joins nothing by itself (F21). */

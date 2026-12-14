@@ -42,15 +42,28 @@ class ArchitectureTests {
 				call -> call.getTargetOwner().isEquivalentTo(Runtime.class) && call.getName().equals("exec")))
 		.because("only the process executor can end a process tree on cancel");
 
-	/** The connection to the server lives in one package. */
+	/**
+	 * The connection to the server lives in one package; the downloads of catalogue engines in another, which uses
+	 * nothing but Reactor Netty's HTTP client (server ADR 0039).
+	 */
 	@ArchTest
 	static final ArchRule ONLY_LINK_TALKS_TO_THE_SERVER = noClasses().that()
-		.resideOutsideOfPackage("ch.fahsel.bestnode.client.link..")
+		.resideOutsideOfPackages("ch.fahsel.bestnode.client.link..", "ch.fahsel.bestnode.client.catalogue..")
 		.should()
 		.dependOnClassesThat()
 		.resideInAnyPackage("org.springframework.web.reactive.socket..",
 				"org.springframework.web.reactive.function.client..", "reactor.netty.http.client..")
 		.because("one place owns the connection, its authentication and its reconnects");
+
+	/** Only the catalogue downloads engines, with Reactor Netty's HTTP client, never a WebSocket or WebClient. */
+	@ArchTest
+	static final ArchRule ONLY_THE_CATALOGUE_DOWNLOADS_ENGINES = noClasses().that()
+		.resideInAPackage("ch.fahsel.bestnode.client.catalogue..")
+		.should()
+		.dependOnClassesThat()
+		.resideInAnyPackage("org.springframework.web.reactive.socket..",
+				"org.springframework.web.reactive.function.client..", "ch.fahsel.bestnode.client.link..")
+		.because("the catalogue requests only its own URLs and never talks to a server (server ADR 0039)");
 
 	/** The client serves HTTP only for its web UI, and only from one package (ADR 1003). */
 	@ArchTest

@@ -1,0 +1,350 @@
+# The engines the client offers to download (F25, server ADR 0039). Changed only by a reviewed pull request that
+# downloads every build, checks its SHA-256 and size, and runs CatalogueTests. Builds are tried in this order: the
+# first whose system, architecture and instruction sets fit is downloaded; one that dies of an illegal instruction
+# makes way for the next. Engines are downloaded straight from their projects' release pages; BestNode passes on
+# nothing (no mirror). Licences checked against each project's LICENSE file at the pinned tag on 2026-12-14.
+catalogue: 1
+engines:
+  - id: stockfish
+    name: Stockfish
+    version: "19"
+    description: The strongest chess engine, open source since 2008. Picks its processor features by itself.
+    licence: GPL-3.0-only
+    licence-url: https://github.com/official-stockfish/Stockfish/blob/sf_19/Copying.txt
+    source: https://github.com/official-stockfish/Stockfish/tree/sf_19
+    recommended: true
+    id-name: Stockfish 19
+    options: { Threads: "1", Hash: "128" }
+    builds:
+      - name: universal
+        os: [linux]
+        arch: [x86-64]
+        requires: []
+        archive: tar.gz
+        url: https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz
+        sha256: 9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f
+        size: 81388977
+        executable: stockfish/stockfish-linux-x86-64-universal
+      - name: universal
+        os: [linux]
+        arch: [arm64]
+        requires: []
+        archive: tar.gz
+        url: https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz
+        sha256: fe26cfd1d9db4c8af3d21e24d9ff34cacb31c1f940085a7583da11796f2bac01
+        size: 80181250
+        executable: stockfish/stockfish-linux-arm64-universal
+      - name: universal
+        os: [windows]
+        arch: [x86-64]
+        requires: []
+        archive: zip
+        url: https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip
+        sha256: 3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7
+        size: 81431614
+        executable: stockfish/stockfish-windows-x86-64-universal.exe
+      - name: universal
+        os: [windows]
+        arch: [arm64]
+        requires: []
+        archive: zip
+        url: https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-arm64-universal.zip
+        sha256: 8372ad3f0d7276deb2c70f801f541ec7db463219fc6d9c7592864e542aa4f401
+        size: 80190536
+        executable: stockfish/stockfish-windows-arm64-universal.exe
+      - name: universal
+        os: [macos]
+        arch: [arm64, x86-64]
+        requires: []
+        archive: tar.gz
+        url: https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-macos-universal.tar.gz
+        sha256: a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77
+        size: 82323876
+        executable: stockfish/stockfish-macos-universal
+  - id: reckless
+    name: Reckless
+    version: 0.9.0
+    description: A young engine written in Rust that plays close to the top.
+    licence: AGPL-3.0-only
+    licence-url: https://github.com/codedeliveryservice/Reckless/blob/v0.9.0/LICENSE
+    source: https://github.com/codedeliveryservice/Reckless/tree/v0.9.0
+    recommended: true
+    id-name: Reckless
+    options: { Threads: "1", Hash: "128" }
+    builds:
+      - name: avx512
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v4]
+        archive: none
+        url: https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-avx512
+        sha256: 0da69d9b7086bf5efe98602554769d83abe72adb2c2e92f189dc2af45e3dcd70
+        size: 65024880
+        executable: reckless-linux-avx512
+      - name: avx2
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        archive: none
+        url: https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-avx2
+        sha256: 09ba1634faaffec55d237a7efecfb27d5152f6f1400f24dd63af9bde00a054f6
+        size: 65004440
+        executable: reckless-linux-avx2
+      - name: generic
+        os: [linux]
+        arch: [x86-64]
+        requires: []
+        archive: none
+        url: https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-generic
+        sha256: a165c726227593a0364e4d52d9a5a635f1b6e2481d559f043b4563957fda8685
+        size: 64964984
+        executable: reckless-linux-generic
+      - name: avx512
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v4]
+        archive: none
+        url: https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-windows-avx512.exe
+        sha256: f486cf26b746b4385180db0a26318b143725a7c70490a49fa22f8bbc40d0673f
+        size: 64681472
+        executable: reckless-windows-avx512.exe
+      - name: avx2
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        archive: none
+        url: https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-windows-avx2.exe
+        sha256: b74ead5648cfa7a7a9f51d04566cf00f56dcf90dacd1252990906223bf1891b8
+        size: 64664576
+        executable: reckless-windows-avx2.exe
+      - name: generic
+        os: [windows]
+        arch: [x86-64]
+        requires: []
+        archive: none
+        url: https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-windows-generic.exe
+        sha256: 26f4eb1382fb1b3fff5fa599545ec38a9e6375bf48df3f3038b7cb5a7e685c34
+        size: 64625664
+        executable: reckless-windows-generic.exe
+      - name: macos
+        os: [macos]
+        arch: [arm64, x86-64]
+        requires: []
+        archive: none
+        url: https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-macos
+        sha256: b50eeea3519e7da0e583a255d9d9f86096c513384818e7f01b983c14026a6a0b
+        size: 65329264
+        executable: reckless-macos
+  - id: plentychess
+    name: PlentyChess
+    version: 8.0.0
+    description: A strong engine in C++ with builds for every processor generation.
+    licence: GPL-3.0-only
+    licence-url: https://github.com/Yoshie2000/PlentyChess/blob/b-v8.0.0/LICENSE
+    source: https://github.com/Yoshie2000/PlentyChess/tree/b-v8.0.0
+    recommended: false
+    id-name: PlentyChess
+    options: { Threads: "1", Hash: "128" }
+    builds:
+      - name: avx512vbmi2
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v4, avx512-vbmi2]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx512vbmi2
+        sha256: 73737b1fb3b84f1d7c921fcee9a967f5414af4feebc08205fca5f616e8231602
+        size: 53576224
+        executable: PlentyChess-8.0.0-linux-avx512vbmi2
+      - name: avx512
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v4]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx512
+        sha256: b1d56cebe5a0b54b1006f94cb49709829b56bd008a94430b778f50c43142104a
+        size: 53581184
+        executable: PlentyChess-8.0.0-linux-avx512
+      - name: bmi2
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        avoid: [slow-pext]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-bmi2
+        sha256: 42ecf34dfb60c628921b67704cc0364b4444f5dfccfac7ea1d644ec5da27d904
+        size: 53602208
+        executable: PlentyChess-8.0.0-linux-bmi2
+      - name: avx2
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx2
+        sha256: bd3e811ee696cb602d716c48601b3298dd1944624d71ed6f1e1db86c0f0980ee
+        size: 53608928
+        executable: PlentyChess-8.0.0-linux-avx2
+      - name: ssse3
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v2]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-ssse3
+        sha256: 9440bedfd5373c5dc00b01e90b4a7acfb50057207b756f60690ccf2ba796d37f
+        size: 53544488
+        executable: PlentyChess-8.0.0-linux-ssse3
+      - name: generic
+        os: [linux]
+        arch: [x86-64]
+        requires: []
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-generic
+        sha256: 60e552dfc6274f5bbf1ada171f721ec5e7c08019a031844c542d4e12c91f6f64
+        size: 53545768
+        executable: PlentyChess-8.0.0-linux-generic
+      - name: avx512vbmi2
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v4, avx512-vbmi2]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-windows-avx512vbmi2.exe
+        sha256: 93a132013f7a208a202442d702dc1daf2bc04e0201b5580509e6c4703ea5a552
+        size: 53929984
+        executable: PlentyChess-8.0.0-windows-avx512vbmi2.exe
+      - name: avx512
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v4]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-windows-avx512.exe
+        sha256: 9bfb9608cdf089fe59c9adbbb99558032540f318f5bb2f4d98ff0edfbcee3329
+        size: 53935104
+        executable: PlentyChess-8.0.0-windows-avx512.exe
+      - name: bmi2
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        avoid: [slow-pext]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-windows-bmi2.exe
+        sha256: 4515ea009c81c633dc10837869967848117f68ac19283ce8cc086dc0da684d62
+        size: 53932544
+        executable: PlentyChess-8.0.0-windows-bmi2.exe
+      - name: avx2
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-windows-avx2.exe
+        sha256: 64a3b305da9c17eab8d628f699d41149e0013ffd6d4cc10cceb5808d98a292e2
+        size: 53943296
+        executable: PlentyChess-8.0.0-windows-avx2.exe
+      - name: ssse3
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v2]
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-windows-ssse3.exe
+        sha256: a95688cb63dc01d914d525a9611a5b853c81a5b1d75456ce374d6e1c25715343
+        size: 55205376
+        executable: PlentyChess-8.0.0-windows-ssse3.exe
+      - name: generic
+        os: [windows]
+        arch: [x86-64]
+        requires: []
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-windows-generic.exe
+        sha256: a29fb8be1edb4bc961290bda03d06acc38a4ed35c2cf9ab235c7c8db0da38ad6
+        size: 55205376
+        executable: PlentyChess-8.0.0-windows-generic.exe
+      - name: neon
+        os: [linux]
+        arch: [arm64]
+        requires: []
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-neon
+        sha256: 8d996c32ea3252c0cb46e336b7a1d9cd0ce5a8888ed6f91a027bda66e271e814
+        size: 53519432
+        executable: PlentyChess-8.0.0-linux-neon
+      - name: neon
+        os: [macos]
+        arch: [arm64]
+        requires: []
+        archive: none
+        url: https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-macos-neon
+        sha256: 50c626206b8cff74c11c830bf583560abb96f9ea6b3f0a3c490f98dc46770b21
+        size: 53909160
+        executable: PlentyChess-8.0.0-macos-neon
+  - id: viridithas
+    name: Viridithas
+    version: 20.0.0
+    description: A strong engine written in Rust; needs a processor from about 2013 on (AVX2).
+    licence: MIT
+    licence-url: https://github.com/cosmobobak/viridithas/blob/v20.0.0/LICENSE
+    source: https://github.com/cosmobobak/viridithas/tree/v20.0.0
+    recommended: false
+    id-name: Viridithas
+    options: { Threads: "1", Hash: "128" }
+    builds:
+      - name: x86-64-v4
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v4]
+        archive: none
+        url: https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-x86-64-v4
+        sha256: 226d650fc73a7a7c6cef56a495e55a1e8ea8b68d89fc2257c3c2c968c729ab17
+        size: 57814624
+        executable: viridithas-20-linux-x86-64-v4
+      - name: x86-64-v3
+        os: [linux]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        archive: none
+        url: https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-x86-64-v3
+        sha256: eb53de2fde546f3ba294407e3e8986dc3859bb1818f2ef4cf2fd85d077779973
+        size: 57800608
+        executable: viridithas-20-linux-x86-64-v3
+      - name: dotprod
+        os: [linux]
+        arch: [arm64]
+        requires: [arm64-dotprod]
+        archive: none
+        url: https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-aarch64-dotprod
+        sha256: aa1b92ceb9183fa693607ed19b91e024b659ecec8a449884bdaa2ada0efc373e
+        size: 56430832
+        executable: viridithas-20-linux-aarch64-dotprod
+      - name: generic
+        os: [linux]
+        arch: [arm64]
+        requires: []
+        archive: none
+        url: https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-aarch64-generic
+        sha256: d8870b63517c7033754728b53130a0749cbc96d46d83fbbb2b4a448191044ea9
+        size: 56430832
+        executable: viridithas-20-linux-aarch64-generic
+      - name: x86-64-v4
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v4]
+        archive: none
+        url: https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-win-x86-64-v4.exe
+        sha256: b31bcce42ccd5c52d73276e51f921267e4c5fc8df7fd89ded3b4e1db948077ee
+        size: 56553984
+        executable: viridithas-20-win-x86-64-v4.exe
+      - name: x86-64-v3
+        os: [windows]
+        arch: [x86-64]
+        requires: [x86-64-v3]
+        archive: none
+        url: https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-win-x86-64-v3.exe
+        sha256: c7fa86b2b46fe1c34b0ea3715ad3b4a61d3d984ec63d50b1d6b4f187332fbc51
+        size: 56549376
+        executable: viridithas-20-win-x86-64-v3.exe
+      - name: aarch64
+        os: [macos]
+        arch: [arm64]
+        requires: []
+        archive: none
+        url: https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-macos-aarch64
+        sha256: 9ab84379f0241d94f926666eef8385ab032c585bb3055f27a3fbae423b75fd41
+        size: 56911872
+        executable: viridithas-20-macos-aarch64
