@@ -46,6 +46,11 @@ jobs:
       - env:
           VERSION: ${{ steps.version.outputs.version }}
         run: ./gradlew build catalogueCheck "-Pbestnode.version=$VERSION"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: build/reports/tests/
       - env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |

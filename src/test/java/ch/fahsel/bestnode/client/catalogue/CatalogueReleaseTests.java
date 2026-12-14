@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
@@ -21,7 +22,8 @@ import org.junit.jupiter.api.io.TempDir;
  * Acceptance criterion 14 of F25: every Linux build of this machine's architecture is downloaded from its project's
  * release page and checked against its SHA-256 and size, and each one this processor runs answers {@code uci} with
  * its {@code id-name}. It needs the network and minutes, so it runs on the release workflow and when the catalogue
- * changes ({@code ./gradlew catalogueCheck}), not in {@code build}.
+ * changes ({@code ./gradlew catalogueCheck}), not in {@code build}. Every build is checked before it fails, and a
+ * build that answers with another name shows what it wrote, so one run tells everything that is wrong.
  */
 @Tag("catalogue-release")
 class CatalogueReleaseTests {
@@ -42,6 +44,7 @@ class CatalogueReleaseTests {
 		try (LocalMachine machine = new LocalMachine()) {
 			Downloads downloads = new Downloads(machine, properties);
 			int ran = 0;
+			List<String> wrong = new ArrayList<>();
 			for (CatalogueEngine engine : engines) {
 				for (CatalogueEngine.Build build : engine.builds()) {
 					if (!build.os().contains("linux") || !build.arch().contains(here.arch().label())) {
@@ -54,17 +57,27 @@ class CatalogueReleaseTests {
 					machine.unpack(archive, build.archiveKind(), build.executable(), program).block(Duration.ofMinutes(1));
 					assertThat(program).as(engine.id() + " " + build.name()).isExecutable();
 					if (build.fits(here)) {
-						assertThat(idName(program)).as(engine.id() + " " + build.name()).startsWith(engine.idName());
+						String output = uciOutput(program);
+						String name = idName(output);
+						if (!name.startsWith(engine.idName())) {
+							List<String> lines = output.lines().toList();
+							String head = lines.size() <= 21 ? output
+									: String.join(System.lineSeparator(), lines.subList(0, 20)) + System.lineSeparator()
+											+ "..." + System.lineSeparator() + lines.getLast();
+							wrong.add("%s %s answered id name \"%s\", expected \"%s\"; it wrote:%n%s".formatted(engine.id(),
+									build.name(), name, engine.idName(), head));
+						}
 						ran++;
 					}
 					Files.delete(program);
 				}
 			}
+			assertThat(wrong).as("builds that did not answer uci with their name on " + here).isEmpty();
 			assertThat(ran).as("builds this processor ran").isPositive();
 		}
 	}
 
-	private static String idName(Path program) throws IOException, InterruptedException {
+	private static String uciOutput(Path program) throws IOException, InterruptedException {
 		// the output goes to a file, so a build that never answers is ended by the time limit instead of a read
 		Path output = Files.createTempFile(program.getParent(), "uci", ".txt");
 		Process process = new ProcessBuilder(program.toString()).redirectErrorStream(true)
@@ -73,11 +86,22 @@ class CatalogueReleaseTests {
 		try (OutputStream in = process.getOutputStream()) {
 			in.write("uci\nquit\n".getBytes(StandardCharsets.UTF_8));
 		}
-		if (!process.waitFor(30, TimeUnit.SECONDS)) {
-			process.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+		String exit;
+		if (process.waitFor(30, TimeUnit.SECONDS)) {
+			exit = "exit value " + process.exitValue();
 		}
+		else {
+			process.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+			exit = "no exit within 30 s";
+		}
+		List<String> lines = Files.readAllLines(output, StandardCharsets.UTF_8);
+		Files.delete(output);
+		return String.join(System.lineSeparator(), lines) + System.lineSeparator() + "(" + exit + ")";
+	}
+
+	private static String idName(String output) {
 		String name = "";
-		for (String line : Files.readAllLines(output, StandardCharsets.UTF_8)) {
+		for (String line : output.lines().toList()) {
 			if (line.startsWith("id name ")) {
 				name = line.substring("id name ".length());
 			}
@@ -85,7 +109,6 @@ class CatalogueReleaseTests {
 				break;
 			}
 		}
-		Files.delete(output);
 		return name;
 	}
 }

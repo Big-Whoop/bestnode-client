@@ -84,6 +84,11 @@ tasks.register<Test>("catalogueCheck") {
     useJUnitPlatform {
         includeTags("catalogue-release")
     }
+    // the log shows which builds failed and what they wrote, not only the line of the assertion
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
     // it checks the upstream downloads, not our code: never up to date, never from the build cache
     outputs.upToDateWhen { false }
     outputs.cacheIf { false }

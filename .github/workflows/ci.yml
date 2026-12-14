@@ -68,7 +68,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if git diff --name-only "$BASE...$HEAD" | grep -qx 'src/main/resources/catalogue/engines.yaml'; then
+          # the catalogue itself or the test that checks it
+          if git diff --name-only "$BASE...$HEAD" \
+              | grep -qxE 'src/main/resources/catalogue/engines.yaml|src/test/java/.*/CatalogueReleaseTests.java'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - run: ./gradlew catalogueCheck
