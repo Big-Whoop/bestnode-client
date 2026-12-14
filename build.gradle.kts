@@ -60,6 +60,9 @@ dependencies {
     implementation(libs.bestnode.protocol)
     // the settings file the web UI writes (F10)
     implementation("tools.jackson.dataformat:jackson-dataformat-yaml")
+    // the session D-Bus on Linux: the tray icon as a StatusNotifierItem and the desktop portal (F29, ADR 1008)
+    implementation(libs.dbus.java.core)
+    implementation(libs.dbus.java.transport)
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("io.projectreactor:reactor-test")

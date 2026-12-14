@@ -23,6 +23,7 @@ import org.springframework.web.reactive.function.server.HandlerStrategies;
 import org.springframework.web.reactive.function.server.RouterFunctions;
 import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 import tools.jackson.databind.json.JsonMapper;
@@ -59,6 +60,9 @@ public class UiServer implements SmartLifecycle {
 	private volatile boolean started;
 
 	private volatile int port = -1;
+
+	/** Where the web UI listens, once it does. */
+	private final Sinks.One<URI> address = Sinks.one();
 
 	public UiServer(UiProperties properties, SelfPlayProperties selfPlay, Settings settings, LocalMachine machine,
 			ApplicationExit exit, UiApi api, JsonMapper json) {
@@ -144,10 +148,31 @@ public class UiServer implements SmartLifecycle {
 		});
 	}
 
+	/** The web UI's address on this machine, with the start's key where it needs one, once it listens. */
+	public Mono<URI> address() {
+		return address.asMono();
+	}
+
+	/**
+	 * Opens the web UI in the default browser, on the setup wizard while nothing is set up (F25), else on the page the
+	 * fragment names (F29's tray icon); emits false when no browser can be opened.
+	 *
+	 * @param fragment {@code #/servers?ask=disconnect}, or empty for the start page
+	 */
+	public Mono<Boolean> open(String fragment) {
+		return address().flatMap(local -> machine.browse(URI.create(local + (firstRun() ? "#/setup" : fragment)))
+			.doOnNext(opened -> {
+				if (!opened) {
+					LOG.info("No browser can be opened on this machine; the web UI is at {}", local);
+				}
+			}));
+	}
+
 	private Mono<Void> listening(DisposableServer bound, Path keyFile) {
 		port = bound.port();
 		// on loopback the UI needs no key (Peter, 2026-12-12); beyond it the browser comes in with this start's key
 		URI local = URI.create("http://localhost:" + port + "/" + (access.keyNeeded() ? "?key=" + access.key() : ""));
+		address.tryEmitValue(local);
 		Mono<List<String>> names = properties.loopback() ? Mono.just(List.of())
 				: Mono.zip(machine.hostName(), machine.addresses()).map(found -> {
 					List<String> all = new ArrayList<>(found.getT2());

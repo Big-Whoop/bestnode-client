@@ -16,9 +16,10 @@ import java.util.stream.Collectors;
  * @param limits the hard limits (F22)
  * @param servers the servers
  * @param connectAtStart the id of the server the client connects to after it started, {@code null} for none (F25)
+ * @param tray whether the client shows its icon in the tray or menu bar (F29)
  */
 public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
-		List<ServersProperties.Server> servers, String connectAtStart) {
+		List<ServersProperties.Server> servers, String connectAtStart, boolean tray) {
 
 	/** The length of an engine's key (F23). */
 	public static final int KEY_LENGTH = 8;
@@ -36,6 +37,12 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 		if (id != null && servers.stream().noneMatch(server -> server.id().equals(id))) {
 			throw new IllegalArgumentException("bestnode.connect-at-start names no server: " + id);
 		}
+	}
+
+	/** Settings with the tray icon shown. */
+	public ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
+			List<ServersProperties.Server> servers, String connectAtStart) {
+		this(engines, limits, servers, connectAtStart, true);
 	}
 
 	/** Settings that connect to no server by themselves. */
@@ -71,20 +78,20 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 		}
 		List<EngineProperties.Engine> changed = new ArrayList<>(engines);
 		changed.add(engine);
-		return new ClientSettings(changed, limits, servers, connectAtStart);
+		return new ClientSettings(changed, limits, servers, connectAtStart, tray);
 	}
 
 	/** With the engine of this name changed in place. */
 	public ClientSettings withEngine(String name, UnaryOperator<EngineProperties.Engine> change) {
 		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 		return new ClientSettings(engines.stream().map(engine -> engine.name().equals(name) ? change.apply(engine) : engine)
-			.toList(), limits, servers, connectAtStart);
+			.toList(), limits, servers, connectAtStart, tray);
 	}
 
 	public ClientSettings withoutEngine(String name) {
 		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 		return new ClientSettings(engines.stream().filter(engine -> !engine.name().equals(name)).toList(), limits,
-				servers, connectAtStart);
+				servers, connectAtStart, tray);
 	}
 
 	/** With the server added at the end. */
@@ -94,7 +101,7 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 		}
 		List<ServersProperties.Server> changed = new ArrayList<>(servers);
 		changed.add(server);
-		return new ClientSettings(engines, limits, changed, connectAtStart);
+		return new ClientSettings(engines, limits, changed, connectAtStart, tray);
 	}
 
 	/** With the server of this id replaced. */
@@ -105,13 +112,13 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 		}
 		return new ClientSettings(engines, limits,
 				servers.stream().map(existing -> existing.id().equals(id) ? server : existing).toList(),
-				id.equals(connectAtStart) ? server.id() : connectAtStart);
+				id.equals(connectAtStart) ? server.id() : connectAtStart, tray);
 	}
 
 	public ClientSettings withoutServer(String id) {
 		server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
 		return new ClientSettings(engines, limits, servers.stream().filter(server -> !server.id().equals(id)).toList(),
-				id.equals(connectAtStart) ? null : connectAtStart);
+				id.equals(connectAtStart) ? null : connectAtStart, tray);
 	}
 
 	/**
@@ -125,15 +132,20 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 			throw new IllegalArgumentException("order must name every configured engine exactly once");
 		}
 		return new ClientSettings(order.stream().map(name -> engine(name).orElseThrow()).toList(), limits, servers,
-				connectAtStart);
+				connectAtStart, tray);
 	}
 
 	public ClientSettings withLimits(LimitsProperties changed) {
-		return new ClientSettings(engines, changed, servers, connectAtStart);
+		return new ClientSettings(engines, changed, servers, connectAtStart, tray);
 	}
 
 	/** Connecting after start to the server of this id, or to none with {@code null} (F25). */
 	public ClientSettings withConnectAtStart(String serverId) {
-		return new ClientSettings(engines, limits, servers, serverId);
+		return new ClientSettings(engines, limits, servers, serverId, tray);
+	}
+
+	/** With the tray icon shown or not (F29). */
+	public ClientSettings withTray(boolean shown) {
+		return new ClientSettings(engines, limits, servers, connectAtStart, shown);
 	}
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Logo } from '@/components/Logo';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -7,7 +7,7 @@ import { updateLine } from '@/lib/update';
 import type { UpdateView } from '@/lib/types';
 import { describe, tone } from '@/lib/connection';
 import { useLive } from '@/lib/live';
-import { usePage, type Page } from '@/lib/router';
+import { hashParam, usePage, type Page } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { EnginesPage } from '@/pages/EnginesPage';
 import { GeneralPage } from '@/pages/GeneralPage';
@@ -64,6 +64,13 @@ export function App() {
   const [live, replaceSettings] = useLive();
   const { settings, connection, games } = live;
   const [quitting, setQuitting] = useState<'ask' | 'done' | null>(null);
+  // Quit in the tray icon's menu while games run opens the UI with the question (F29); the games come with the live data
+  useEffect(() => {
+    if (hashParam(window.location.hash, 'ask') === 'quit') {
+      window.history.replaceState(null, '', '#/status');
+      setQuitting('ask');
+    }
+  }, []);
 
   if (live.locked) {
     return (

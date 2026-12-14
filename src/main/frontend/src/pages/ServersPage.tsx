@@ -6,6 +6,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { ErrorText, Field, Input } from '@/components/ui/field';
 import { api } from '@/lib/api';
 import { active, describe, disconnectAction, heldGames, heldWarning, tokenRefused } from '@/lib/connection';
+import { hashParam } from '@/lib/router';
 import { serverEndpoint } from '@/lib/setup';
 import type { Authorization, ConnectionState, GameView, ServerView, Settings } from '@/lib/types';
 
@@ -33,6 +34,13 @@ export function ServersPage({
       setDisconnecting(true);
     }
   };
+  // Disconnect in the tray icon's menu while games run opens this page with the question (F29)
+  useEffect(() => {
+    if (hashParam(window.location.hash, 'ask') === 'disconnect') {
+      window.history.replaceState(null, '', '#/servers');
+      setDisconnecting(true);
+    }
+  }, []);
   return (
     <Card>
       <CardHeader>

@@ -46,6 +46,10 @@ final class SettingsYaml {
 		bestnode.put("limits", limits);
 		bestnode.put("servers", settings.servers().stream().map(SettingsYaml::server).toList());
 		putIfSet(bestnode, "connect-at-start", settings.connectAtStart());
+		if (!settings.tray()) {
+			// shown is the default; only switching it off is written (F29)
+			bestnode.put("tray", Map.of("enabled", false));
+		}
 		return "# Written by the BestNode client's web UI. It may be edited by hand while the client is not running;\n"
 				+ "# comments are not kept.\n" + YAML.writeValueAsString(Map.of("bestnode", bestnode));
 	}

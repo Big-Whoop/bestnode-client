@@ -10,11 +10,12 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Sinks;
 
 /**
- * Quit client in the web UI (F25): ends the client a moment after it was asked, so that the answer still reaches
- * the browser. The shutdown closes the context, which quits the engines and disconnects as Disconnect does.
+ * Quit client in the web UI (F25) and in the tray icon's menu (F29): ends the client a moment after it was asked, so
+ * that the answer still reaches the browser. The shutdown closes the context, which quits the engines and disconnects
+ * as Disconnect does.
  */
 @Component
-class Quit implements SmartLifecycle {
+public class Quit implements SmartLifecycle {
 
 	private static final Logger LOG = LoggerFactory.getLogger(Quit.class);
 
@@ -23,7 +24,7 @@ class Quit implements SmartLifecycle {
 
 	private final ApplicationExit exit;
 
-	private final Sinks.Many<Boolean> asked = Sinks.many().unicast().onBackpressureBuffer();
+	private final Sinks.Many<String> asked = Sinks.many().unicast().onBackpressureBuffer();
 
 	private volatile Disposable running;
 
@@ -33,15 +34,24 @@ class Quit implements SmartLifecycle {
 
 	/** Ends the client shortly. */
 	void ask() {
+		ask("web UI");
+	}
+
+	/**
+	 * Ends the client shortly.
+	 *
+	 * @param where where Quit was chosen, for the log
+	 */
+	public void ask(String where) {
 		synchronized (asked) {
-			asked.tryEmitNext(true);
+			asked.tryEmitNext(where);
 		}
 	}
 
 	@Override
 	public void start() {
-		running = asked.asFlux().next().delayElement(GRACE).subscribe(quit -> {
-			LOG.info("Quit client was pressed in the web UI");
+		running = asked.asFlux().next().delayElement(GRACE).subscribe(where -> {
+			LOG.info("Quit client was chosen in the {}", where);
 			exit.exit(0);
 		}, error -> LOG.error("Quitting failed: {}", error.getMessage(), error));
 	}

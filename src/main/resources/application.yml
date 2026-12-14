@@ -20,6 +20,9 @@ bestnode:
     address: 127.0.0.1       # 0.0.0.0 makes the UI reachable from other machines: plain HTTP, trusted networks only
     open-browser: true
     allowed-hosts: []        # further host names the UI answers to when bound beyond loopback
+  # The client's icon in the tray, the panel (Linux) or the menu bar (macOS) (F29); also on the General tab.
+  tray:
+    enabled: true
   # The engines the client offers to download (F25): catalogue/engines.yaml in the jar, changed only with a client
   # release. Downloads go only to these hosts, at the user's click, straight from each engine's release page.
   catalogue:

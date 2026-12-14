@@ -21,6 +21,8 @@ jobs:
     # for approval before any workflow of an outside contributor runs, and a run whose .github/ changed is not approved.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'bestnode-client-bld' }}
     timeout-minutes: 30
+    outputs:
+      tray: ${{ steps.tray.outputs.changed }}
     steps:
       - name: Not from a fork
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -82,3 +84,70 @@ jobs:
           fi
       - run: ./gradlew catalogueCheck
         if: steps.catalogue.outputs.changed == 'true'
+      # F29: a pull request that changes the tray icon hands the jar to the tray job, which shows the icon on GitHub's
+      # Windows and macOS runners (free for this public repository) and keeps a screenshot of it.
+      - name: Tray icon changed?
+        id: tray
+        if: github.event_name == 'pull_request' && steps.changes.outputs.docs_only != 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --name-only "$BASE...$HEAD" | grep -qE '/tray/|/reactive/(AwtTray|TrayIcons|TrayImages|TrayView)\.java$|^\.github/workflows/ci\.yml$'; then
+            mkdir -p tray-jar
+            find build/libs -name 'bestnode-client-*.jar' ! -name '*-plain.jar' -exec cp {} tray-jar/bestnode-client.jar \;
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.tray.outputs.changed == 'true'
+        with:
+          name: tray-jar
+          path: tray-jar/
+          retention-days: 7
+
+  tray:
+    needs: build
+    if: needs.build.outputs.tray == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tray-jar
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: The client shows its icon
+        run: |
+          # as the installers start it: on macOS in the menu bar only, without a Dock icon (F29, ADR 1008)
+          java -Dapple.awt.UIElement=true -jar bestnode-client.jar --bestnode.ui.open-browser=false \
+            --bestnode.update.check=false --bestnode.settings-file="$RUNNER_TEMP/client.yaml" > client.log 2>&1 &
+          for i in $(seq 1 60); do
+            if grep -q 'The BestNode icon is in the' client.log; then shown=1; break; fi
+            if grep -q 'No tray icon' client.log; then break; fi
+            sleep 2
+          done
+          sleep 3
+          case "${{ runner.os }}" in
+            macOS) screencapture -x tray.png || true ;;
+            Windows) powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i = New-Object System.Drawing.Bitmap \$b.Width, \$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location, [System.Drawing.Point]::Empty, \$b.Size); \$i.Save('tray.png')" || true ;;
+          esac
+          kill %1 || true
+          cat client.log
+          [ "${shown:-}" = 1 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tray-${{ runner.os }}
+          path: |
+            tray.png
+            client.log
+          retention-days: 30

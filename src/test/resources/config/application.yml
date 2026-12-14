@@ -1,0 +1,4 @@
+# Tests start the client's context on developers' desktops too: no tray icon there (F29).
+bestnode:
+  tray:
+    enabled: false

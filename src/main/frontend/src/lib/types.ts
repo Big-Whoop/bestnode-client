@@ -224,6 +224,8 @@ export interface Settings {
   measuring: Measuring | null;
   /** The configuration is locked because the client is connected (F22). */
   locked: boolean;
+  /** The client shows its icon in the tray or menu bar (F29). */
+  tray?: boolean;
 }
 
 export type OptionType = 'check' | 'spin' | 'combo' | 'button' | 'string';

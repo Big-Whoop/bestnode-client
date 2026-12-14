@@ -55,14 +55,15 @@ public class Settings implements EngineCatalog, MachineLimits {
 	 *         does not start
 	 */
 	public Settings(SettingsProperties properties, EngineProperties engines, LimitsProperties limits,
-			ServersProperties servers, StartProperties start, LocalMachine machine, HardwareSource hardware,
+			ServersProperties servers, StartProperties start, TrayProperties tray, LocalMachine machine, HardwareSource hardware,
 			Environment environment) {
 		this.file = properties.settingsFile().toAbsolutePath().normalize();
 		this.uci = engines.uci();
 		this.machine = machine;
 		this.hardware = hardware;
 		warnAboutLegacy(environment, engines.engines().size());
-		ClientSettings initial = new ClientSettings(engines.engines(), limits, servers.servers(), start.connectAtStart());
+		ClientSettings initial = new ClientSettings(engines.engines(), limits, servers.servers(), start.connectAtStart(),
+				tray.enabled());
 		checkLimits(initial, hardware.hardware());
 		this.current = new AtomicReference<>(initial);
 		changes.tryEmitNext(initial);
