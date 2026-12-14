@@ -1,0 +1,65 @@
+name: nightly
+
+# Every night, and on demand: when main changed since the last release in more than documentation, the next version
+# is released through release.yml. The client runs at 02:00 UTC, the server at 03:30 UTC, so that a server release
+# that needs a newer client (its minimum protocol) finds the client released the same night (F28).
+# Version: the minor goes up when the protocol's MAJOR.MINOR changed since the last release, else the patch.
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only say what would be released
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Next version
+        id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          protocol_at() { git show "$1:gradle/libs.versions.toml" | sed -n 's/^bestnode-protocol = "\(.*\)"$/\1/p' | cut -d. -f1,2; }
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ -z "$last" ]; then
+            echo "no release yet: release the first version by hand"; exit 0
+          fi
+          git fetch -q origin "refs/tags/$last:refs/tags/$last"
+          # documentation alone (docs/, top-level Markdown) is no reason for a release
+          changed=$(git diff --name-only "$last" HEAD | grep -Ev '^docs/|^[^/]+\.md$' || true)
+          if [ -z "$changed" ]; then
+            echo "nothing but documentation changed since $last"; exit 0
+          fi
+          IFS=. read -r major minor patch <<< "${last#v}"
+          if [ "$(protocol_at "$last")" != "$(protocol_at HEAD)" ]; then
+            next="$major.$((minor + 1)).0"
+            why="the protocol changed ($(protocol_at "$last") -> $(protocol_at HEAD))"
+          else
+            next="$major.$minor.$((patch + 1))"
+            why="$(echo "$changed" | wc -l) files changed"
+          fi
+          echo "$last -> $next: $why"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+      - name: Release
+        if: steps.next.outputs.version != '' && !inputs.dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f "version=$VERSION"

@@ -17,7 +17,13 @@ themselves within a day, the others show it.
 
 ## Starting it
 
-Either of (the dispatch from main comes with client PR #33):
+**Every night by itself:** `.github/workflows/nightly.yml` runs at 02:00 UTC (and on *Actions → nightly → Run
+workflow*, optionally as a dry run). When `main` changed since the last release in more than documentation (`docs/`,
+top-level Markdown), it dispatches `release.yml` with the next version: the minor goes up when the protocol's
+`MAJOR.MINOR` in `gradle/libs.versions.toml` changed since the last release, else the patch. The server's nightly
+runs at 03:30 UTC, so that a server release that needs this client finds it.
+
+By hand, either of (the dispatch from main comes with client PR #33):
 
 - **From main, without a tag:** *Actions → release → Run workflow* on `main`, with the version (`0.9.1`). The release
   creates the tag `v0.9.1` on that commit. It is refused from another branch and when the tag exists already.
