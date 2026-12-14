@@ -1,5 +1,7 @@
 package ch.fahsel.bestnode.client.engine;
 
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+
 /**
  * {@code bestnode.engines[].catalogue}: the catalogue entry an engine was installed from (F25), so that the client
  * knows its version, can offer an update and can step back to the previous version.
@@ -12,6 +14,7 @@ package ch.fahsel.bestnode.client.engine;
  */
 public record CatalogueEntry(String id, String version, String build, String previous, String previousVersion) {
 
+	@ConstructorBinding
 	public CatalogueEntry {
 		if (id == null || id.isBlank() || version == null || version.isBlank()) {
 			throw new IllegalArgumentException("bestnode.engines[].catalogue needs an id and a version");

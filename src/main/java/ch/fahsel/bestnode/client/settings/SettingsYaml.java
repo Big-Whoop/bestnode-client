@@ -45,6 +45,7 @@ final class SettingsYaml {
 		putIfSet(limits, "auto-join-pick", settings.limits().autoJoinPick());
 		bestnode.put("limits", limits);
 		bestnode.put("servers", settings.servers().stream().map(SettingsYaml::server).toList());
+		putIfSet(bestnode, "connect-at-start", settings.connectAtStart());
 		return "# Written by the BestNode client's web UI. It may be edited by hand while the client is not running;\n"
 				+ "# comments are not kept.\n" + YAML.writeValueAsString(Map.of("bestnode", bestnode));
 	}

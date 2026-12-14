@@ -27,6 +27,8 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import ch.fahsel.bestnode.client.settings.Share;
+import java.util.Arrays;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -71,6 +73,10 @@ class UiApi {
 
 	private static final Duration LOAD_INTERVAL = Duration.ofMillis(500);
 
+	/** The wizard's auto-join: standard chess, any time, MultiPV, pondering, format and owner (F25). */
+	private static final AutoJoinProperties BROADEST = new AutoJoinProperties(true, List.of("standard"), null, null,
+			null, "any", List.of(), null, List.of());
+
 	/** How often the catalogue's progress is sent at most (F25). */
 	private static final Duration CATALOGUE_INTERVAL = Duration.ofMillis(250);
 
@@ -93,9 +99,16 @@ class UiApi {
 
 	private final Installs installs;
 
+	private final SetupProperties setup;
+
+	private final Quit quit;
+
 	UiApi(Settings settings, EngineOptions options, LocalMachine machine, LogTail log, UiProperties properties,
-			Connections connections, Games games, Measurements measurements, Installs installs) {
+			Connections connections, Games games, Measurements measurements, Installs installs, SetupProperties setup,
+			Quit quit) {
 		this.installs = installs;
+		this.setup = setup;
+		this.quit = quit;
 		this.games = games;
 		this.measurements = measurements;
 		this.settings = settings;
@@ -126,6 +139,12 @@ class UiApi {
 			.GET("/api/catalogue/{id}/size", request -> installs.size(request.pathVariable("id"))
 				.flatMap(bytes -> ok(new SizeView(bytes))))
 			.POST("/api/catalogue/install", this::install)
+			.GET("/api/setup", this::setupView)
+			.PUT("/api/setup/share", this::saveShare)
+			.PUT("/api/setup/play", this::savePlaySetup)
+			.PUT("/api/login-item", this::saveLoginItem)
+			.PUT("/api/servers/{id}/connect-at-start", this::saveConnectAtStart)
+			.POST("/api/quit", request -> Mono.fromRunnable(quit::ask).then(ServerResponse.accepted().build()))
 			.GET("/api/engines/{name}/options", this::knownOptions)
 			.POST("/api/engines/{name}/options/read", this::readOptions)
 			.PUT("/api/engines/{name}/options", this::saveOptions)
@@ -237,6 +256,65 @@ class UiApi {
 			// a catalogue engine's files, when its owner asked for that (F25)
 			.flatMap(changed -> files && removed.get() != null && removed.get().catalogue() != null
 					? installs.deleteFiles(removed.get().catalogue().id()).thenReturn(changed) : Mono.just(changed))
+			.flatMap(changed -> ok(view(changed)));
+	}
+
+	/** What the setup wizard starts from (F25). */
+	private Mono<ServerResponse> setupView(ServerRequest request) {
+		return Mono.zip(machine.hostName(), machine.loginItem()).flatMap(found -> {
+			ClientSettings current = settings.current();
+			return ok(new SetupView(found.getT1(),
+					setup.defaultServer() == null ? null : setup.defaultServer().toString(),
+					current.engines().isEmpty() && current.servers().isEmpty(), current.connectAtStart(),
+					Share.of(current.limits(), settings.hardware()).orElse(null),
+					Arrays.stream(Share.values())
+						.collect(Collectors.toMap(share -> share.name().toLowerCase(Locale.ROOT),
+								share -> share.limits(current.limits(), settings.hardware()))),
+					found.getT2()));
+		});
+	}
+
+	/** Step 2: sets the hard limits to one of the three choices (F25). */
+	private Mono<ServerResponse> saveShare(ServerRequest request) {
+		return unlocked().then(request.bodyToMono(ShareBody.class)).flatMap(body -> {
+			if (body.share() == null) {
+				throw new IllegalArgumentException("share must be little, half or most");
+			}
+			return settings.update(current -> current.withLimits(body.share().limits(current.limits(),
+					settings.hardware())));
+		}).flatMap(changed -> ok(view(changed)));
+	}
+
+	/**
+	 * Step 4 (F25): auto-join with the broadest criteria for the engines named, connect at start, start at login. The
+	 * wizard connects afterwards with Connect, which waits for the measurements.
+	 */
+	private Mono<ServerResponse> savePlaySetup(ServerRequest request) {
+		return unlocked().then(request.bodyToMono(PlaySetupBody.class)).flatMap(body -> settings.update(current -> {
+			ClientSettings changed = current;
+			for (String key : body.autoJoin() == null ? List.<String>of() : body.autoJoin()) {
+				changed = changed.withEngine(key, engine -> engine.withAutoJoin(BROADEST));
+			}
+			return changed.withConnectAtStart(body.connectAtStart());
+		}).flatMap(changed -> body.startAtLogin() == null ? Mono.just(changed)
+				: machine.loginItem(body.startAtLogin()).thenReturn(changed)))
+			.flatMap(changed -> ok(view(changed)));
+	}
+
+	/** Starts the client at login, or no longer (F25). */
+	private Mono<ServerResponse> saveLoginItem(ServerRequest request) {
+		return request.bodyToMono(EnabledBody.class).flatMap(body -> machine.loginItem(body.enabled())).flatMap(UiApi::ok);
+	}
+
+	/** Connects to this server after start, or to none (F25); one server at most. */
+	private Mono<ServerResponse> saveConnectAtStart(ServerRequest request) {
+		String id = request.pathVariable("id");
+		return request.bodyToMono(EnabledBody.class)
+			.flatMap(body -> settings.update(current -> {
+				current.server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+				return current.withConnectAtStart(body.enabled() ? id : id.equals(current.connectAtStart()) ? null
+						: current.connectAtStart());
+			}))
 			.flatMap(changed -> ok(view(changed)));
 	}
 
@@ -529,6 +607,7 @@ class UiApi {
 		return switch (error) {
 			case SettingsNotFoundException ex -> UiGuard.problem(HttpStatus.NOT_FOUND, ex.getMessage());
 			case SettingsConflictException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
+			case LocalMachine.LoginItemRefusedException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
 			case EngineException ex -> UiGuard.problem(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
 			case IllegalArgumentException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, ex.getMessage());
 			case ServerWebInputException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, "the request cannot be read");
@@ -676,6 +755,32 @@ class UiApi {
 			Map<String, String> options, String idAuthor, List<String> capabilities, int games,
 			Long defaultThreads, Long defaultHashMb, AutoJoinProperties autoJoin,
 			Measurements.FootprintView footprint, CatalogueEntry catalogue) {
+	}
+
+	/**
+	 * What the setup wizard starts from (F25).
+	 *
+	 * @param hostName this computer's name, proposed as the client's name on the server
+	 * @param defaultServer the server's site proposed when the link names none, {@code null} for none
+	 * @param firstRun whether the settings have no engine and no server, so that the wizard opens by itself
+	 * @param connectAtStart the server connected to after start, {@code null} for none
+	 * @param share the choice the saved limits are, {@code null} when they are none
+	 * @param shares each choice's limits on this machine
+	 * @param loginItem whether the client starts at login, and whether that can be set
+	 */
+	record SetupView(String hostName, String defaultServer, boolean firstRun, String connectAtStart, Share share,
+			Map<String, LimitsProperties> shares, LocalMachine.LoginItem loginItem) {
+	}
+
+	record ShareBody(Share share) {
+	}
+
+	/**
+	 * @param autoJoin the keys of the engines that join tournaments by themselves with the broadest criteria
+	 * @param connectAtStart the server to connect to after start, {@code null} for none
+	 * @param startAtLogin whether the client starts at login, {@code null} to leave it
+	 */
+	record PlaySetupBody(List<String> autoJoin, String connectAtStart, Boolean startAtLogin) {
 	}
 
 	/** Which catalogue engines to install (F25). */

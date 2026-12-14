@@ -15,9 +15,10 @@ import java.util.stream.Collectors;
  * @param engines the engines, in configuration order
  * @param limits the hard limits (F22)
  * @param servers the servers
+ * @param connectAtStart the id of the server the client connects to after it started, {@code null} for none (F25)
  */
 public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
-		List<ServersProperties.Server> servers) {
+		List<ServersProperties.Server> servers, String connectAtStart) {
 
 	/** The length of an engine's key (F23). */
 	public static final int KEY_LENGTH = 8;
@@ -30,6 +31,17 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 	public ClientSettings {
 		engines = EngineProperties.checked(engines);
 		servers = new ServersProperties(servers).servers();
+		connectAtStart = connectAtStart == null || connectAtStart.isBlank() ? null : connectAtStart.strip();
+		String id = connectAtStart;
+		if (id != null && servers.stream().noneMatch(server -> server.id().equals(id))) {
+			throw new IllegalArgumentException("bestnode.connect-at-start names no server: " + id);
+		}
+	}
+
+	/** Settings that connect to no server by themselves. */
+	public ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
+			List<ServersProperties.Server> servers) {
+		this(engines, limits, servers, null);
 	}
 
 	/** A key no engine of this client has: {@value #KEY_LENGTH} characters {@code [a-z0-9]} (F23). */
@@ -59,20 +71,20 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 		}
 		List<EngineProperties.Engine> changed = new ArrayList<>(engines);
 		changed.add(engine);
-		return new ClientSettings(changed, limits, servers);
+		return new ClientSettings(changed, limits, servers, connectAtStart);
 	}
 
 	/** With the engine of this name changed in place. */
 	public ClientSettings withEngine(String name, UnaryOperator<EngineProperties.Engine> change) {
 		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 		return new ClientSettings(engines.stream().map(engine -> engine.name().equals(name) ? change.apply(engine) : engine)
-			.toList(), limits, servers);
+			.toList(), limits, servers, connectAtStart);
 	}
 
 	public ClientSettings withoutEngine(String name) {
 		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 		return new ClientSettings(engines.stream().filter(engine -> !engine.name().equals(name)).toList(), limits,
-				servers);
+				servers, connectAtStart);
 	}
 
 	/** With the server added at the end. */
@@ -82,7 +94,7 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 		}
 		List<ServersProperties.Server> changed = new ArrayList<>(servers);
 		changed.add(server);
-		return new ClientSettings(engines, limits, changed);
+		return new ClientSettings(engines, limits, changed, connectAtStart);
 	}
 
 	/** With the server of this id replaced. */
@@ -92,12 +104,14 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 			throw new SettingsConflictException("a server with the id " + server.id() + " exists");
 		}
 		return new ClientSettings(engines, limits,
-				servers.stream().map(existing -> existing.id().equals(id) ? server : existing).toList());
+				servers.stream().map(existing -> existing.id().equals(id) ? server : existing).toList(),
+				id.equals(connectAtStart) ? server.id() : connectAtStart);
 	}
 
 	public ClientSettings withoutServer(String id) {
 		server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
-		return new ClientSettings(engines, limits, servers.stream().filter(server -> !server.id().equals(id)).toList());
+		return new ClientSettings(engines, limits, servers.stream().filter(server -> !server.id().equals(id)).toList(),
+				id.equals(connectAtStart) ? null : connectAtStart);
 	}
 
 	/**
@@ -110,10 +124,16 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 				|| !order.stream().allMatch(name -> engine(name).isPresent())) {
 			throw new IllegalArgumentException("order must name every configured engine exactly once");
 		}
-		return new ClientSettings(order.stream().map(name -> engine(name).orElseThrow()).toList(), limits, servers);
+		return new ClientSettings(order.stream().map(name -> engine(name).orElseThrow()).toList(), limits, servers,
+				connectAtStart);
 	}
 
 	public ClientSettings withLimits(LimitsProperties changed) {
-		return new ClientSettings(engines, changed, servers);
+		return new ClientSettings(engines, changed, servers, connectAtStart);
+	}
+
+	/** Connecting after start to the server of this id, or to none with {@code null} (F25). */
+	public ClientSettings withConnectAtStart(String serverId) {
+		return new ClientSettings(engines, limits, servers, serverId);
 	}
 }

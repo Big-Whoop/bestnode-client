@@ -168,13 +168,19 @@ public class UiServer implements SmartLifecycle {
 			}
 		})
 			.then(machine.replace(keyFile, local::toString))
-			.then(properties.openBrowser() ? machine.browse(local) : Mono.just(true))
+			.then(properties.openBrowser() ? machine.browse(firstRun() ? URI.create(local + "#/setup") : local)
+					: Mono.just(true))
 			.doOnNext(opened -> {
 				if (!opened) {
 					LOG.info("No browser can be opened on this machine; open the address above");
 				}
 			})
 			.then();
+	}
+
+	/** Whether the settings have no engine and no server: the browser opens on the setup wizard then (F25). */
+	private boolean firstRun() {
+		return settings.current().engines().isEmpty() && settings.current().servers().isEmpty();
 	}
 
 	private Mono<Void> handOver(Path keyFile) {

@@ -78,6 +78,59 @@ class UiApplicationTests {
 	}
 
 	@Test
+	void theSetupWizardStartsFromWhatTheClientKnows() {
+		client.get().uri("/api/setup").exchange().expectStatus().isOk().expectBody()
+			.jsonPath("$.hostName").isNotEmpty()
+			.jsonPath("$.firstRun").isEqualTo(false)
+			.jsonPath("$.shares.little.autoJoinPercent").isEqualTo(50)
+			.jsonPath("$.shares.most.memoryGb").doesNotExist()
+			.jsonPath("$.loginItem.available").isEqualTo(false)
+			.jsonPath("$.loginItem.reason").value(reason -> assertThat((String) reason).contains("from a jar"));
+		client.get().uri("/api/catalogue").exchange().expectStatus().isOk().expectBody()
+			.jsonPath("$[0].id").isEqualTo("stockfish")
+			.jsonPath("$[0].licence").isEqualTo("GPL-3.0-only")
+			.jsonPath("$[0].installedKey").doesNotExist();
+	}
+
+	@Test
+	void stepTwoSetsTheLimitsToAChoice() {
+		var before = settings.current().limits();
+		try {
+			change("PUT", "/api/setup/share", "{\"share\": \"most\"}").expectStatus().isOk();
+			assertThat(settings.current().limits().threads()).isEqualTo(settings.hardware().cores());
+			assertThat(settings.current().limits().autoJoinPercent()).isEqualTo(50);
+			client.get().uri("/api/setup").exchange().expectBody().jsonPath("$.share").isEqualTo("most");
+			change("PUT", "/api/setup/share", "{\"share\": \"all\"}").expectStatus().isBadRequest();
+		}
+		finally {
+			settings.update(current -> current.withLimits(before)).block(Duration.ofSeconds(10));
+		}
+	}
+
+	@Test
+	void connectsAtStartToOneServerAtMost() {
+		change("POST", "/api/servers", "{\"id\": \"lab\", \"url\": \"wss://bestnode.example.org/ws/client\", "
+				+ "\"name\": \"box\", \"connectTimeout\": \"10s\"}").expectStatus().is2xxSuccessful();
+		try {
+			change("PUT", "/api/servers/lab/connect-at-start", "{\"enabled\": true}").expectStatus().isOk();
+			assertThat(settings.current().connectAtStart()).isEqualTo("lab");
+			change("PUT", "/api/servers/none/connect-at-start", "{\"enabled\": true}").expectStatus().isNotFound();
+			change("PUT", "/api/servers/lab/connect-at-start", "{\"enabled\": false}").expectStatus().isOk();
+			assertThat(settings.current().connectAtStart()).isNull();
+			change("PUT", "/api/servers/lab/connect-at-start", "{\"enabled\": true}").expectStatus().isOk();
+		}
+		finally {
+			change("DELETE", "/api/servers/lab", null).expectStatus().isOk();
+		}
+		assertThat(settings.current().connectAtStart()).isNull();
+	}
+
+	@Test
+	void startAtLoginIsRefusedForTheJar() {
+		change("PUT", "/api/login-item", "{\"enabled\": true}").expectStatus().is4xxClientError();
+	}
+
+	@Test
 	void needsNoKeyOnLoopback() {
 		client.get().uri("/api/settings").exchange().expectStatus().isOk();
 		client.get().uri("/").exchange().expectStatus().isOk().expectBody(String.class)
