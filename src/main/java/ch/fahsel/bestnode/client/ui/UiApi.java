@@ -159,6 +159,7 @@ class UiApi {
 			.POST("/api/disconnect", this::disconnect)
 			.POST("/api/games/{gameId}/{color}/release", this::release)
 			.PUT("/api/play", this::savePlay)
+			.POST("/api/play/measure", this::measureAgain)
 			.GET("/api/files", this::files)
 			.GET("/api/events", request -> ServerResponse.ok()
 				.contentType(MediaType.TEXT_EVENT_STREAM)
@@ -375,7 +376,8 @@ class UiApi {
 
 	/**
 	 * Saves the Play tab (F22): the limits, the pick, the engines' order and their auto-join criteria, all or nothing,
-	 * then measures every enabled engine one after another. Chess960 is refused for an engine whose options were read
+	 * then measures the enabled engines whose footprint is stale or missing, one after another; an engine unchanged since
+	 * it was measured keeps its footprint. Chess960 is refused for an engine whose options were read
 	 * and lack {@code UCI_Chess960}.
 	 */
 	private Mono<ServerResponse> savePlay(ServerRequest request) {
@@ -410,6 +412,18 @@ class UiApi {
 			});
 		}).doOnNext(changed -> measurements.measureEnabled())
 			.flatMap(changed -> ServerResponse.accepted().contentType(MediaType.APPLICATION_JSON).bodyValue(view(changed)));
+	}
+
+	/**
+	 * Measures every enabled engine again, also those whose footprint is current (F22): for an engine whose use changed
+	 * without a change the client sees, such as a new network file it loads.
+	 */
+	private Mono<ServerResponse> measureAgain(ServerRequest request) {
+		return unlocked().then(idle())
+			.then(Mono.fromRunnable(measurements::measureEnabledAgain))
+			.then(Mono.defer(() -> ServerResponse.accepted()
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(view(settings.current()))));
 	}
 
 	/**

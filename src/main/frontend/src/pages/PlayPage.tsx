@@ -228,6 +228,11 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
     setError(null);
   };
 
+  const measureAgain = () => {
+    setError(null);
+    api.measureAgain().catch((e: Error) => setError(e.message));
+  };
+
   const save = () => {
     setError(null);
     api
@@ -353,8 +358,9 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
         </CardHeader>
         <CardContent className="space-y-2">
           <p className="text-muted-foreground text-sm">
-            <i>Footprint</i> is what one game of the engine uses, measured by the client when the page is saved: it loads each engine once, one
-            after another, lets it search briefly and notes its threads and memory. <i>At once</i> is how many of its games fit the limits, all
+            <i>Footprint</i> is what one game of the engine uses, measured by the client when the page is saved: it loads each engine whose
+            command, options or file changed since its last measurement, one after another, lets it search briefly and notes its threads and
+            memory. Unchanged engines keep their footprint; <i>Measure all again</i> measures every enabled engine anew. <i>At once</i> is how many of its games fit the limits, all
             and auto-joined. With <i>Auto-join</i> on, the server enters the engine by itself when a tournament with auto-join starts with a
             free slot and fits its row. Empty cells mean any. The row <i>All engines</i> sets a column for every engine.
           </p>
@@ -592,10 +598,18 @@ export function PlayPage({ settings, server }: { settings: Settings; server: str
           <ErrorText error={error} />
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={busy || errorList.length > 0} onClick={save}>
-              Save and measure engines
+              Save and measure changed engines
             </Button>
             <Button variant="outline" disabled={busy || !dirty} onClick={discard}>
               Discard changes
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy || dirty}
+              title="Measures every enabled engine again, also those unchanged since they were measured"
+              onClick={measureAgain}
+            >
+              Measure all again
             </Button>
             <span className="text-muted-foreground text-sm">
               {measuring
