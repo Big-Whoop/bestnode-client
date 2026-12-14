@@ -416,7 +416,13 @@ public class ServerLink {
 				held.remove(seat);
 				sentHere.remove(seat);
 			}
-			return seated.admit(message, seats);
+			boolean admitted = seated.admit(message, seats);
+			// A game held while the client drains would never end: its seat is released, the game continues later
+			// with a fresh engine (F24). The seat has taken the hold by now: the seats read synchronously.
+			if (message instanceof Hold hold && seated.draining()) {
+				games.release(hold.gameId(), hold.color(), "disconnected by the client's owner");
+			}
+			return admitted;
 		}
 
 		/**
