@@ -1,4 +1,4 @@
-import type { AutoJoin, FilesView, OptionsView, Settings } from '@/lib/types';
+import type { AutoJoin, AutoJoinPick, FilesView, OptionsView, Settings } from '@/lib/types';
 
 /** An error the client answered, with its message. */
 export class ApiError extends Error {
@@ -42,8 +42,16 @@ export interface EngineBody {
   arguments: string[];
   workingDirectory: string | null;
   enabled?: boolean;
-  /** Games at once (F20); null for no cap of its own. */
-  parallel: number | null;
+}
+
+/** The Play tab as it is saved (F22): all or nothing; the client measures the engines afterwards. */
+export interface PlayBody {
+  limits: { threads: number | null; memoryGb: number | null; autoJoinPercent: number | null };
+  autoJoinPick: AutoJoinPick;
+  /** Every engine's key once, in the order they are listed and announced. */
+  order: string[];
+  /** The auto-join criteria by engine key. */
+  autoJoin: Record<string, AutoJoin>;
 }
 
 export interface ServerBody {
@@ -69,14 +77,14 @@ export const api = {
   readOptions: (key: string) => call<OptionsView>('POST', `/api/engines/${enc(key)}/options/read`, {}),
   saveOptions: (key: string, options: Record<string, string>) =>
     call<OptionsView>('PUT', `/api/engines/${enc(key)}/options`, { options }),
-  saveAutoJoin: (key: string, body: AutoJoin) => call<Settings>('PUT', `/api/engines/${enc(key)}/auto-join`, body),
+  /** Answers 202 at once; the measurement's progress comes as settings events. */
+  savePlay: (body: PlayBody) => call<void>('PUT', '/api/play', body),
   addServer: (body: ServerBody) => call<Settings>('POST', '/api/servers', body),
   changeServer: (id: string, body: ServerBody) => call<Settings>('PUT', `/api/servers/${enc(id)}`, body),
   removeServer: (id: string) => call<Settings>('DELETE', `/api/servers/${enc(id)}`),
   connect: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/connect`, {}),
   authorize: (id: string) => call<void>('POST', `/api/servers/${enc(id)}/authorize`, {}),
   disconnect: (when: 'now' | 'after-games') => call<void>('POST', '/api/disconnect', { when }),
-  changeLimits: (loaded: number | null, busy: number | null) => call<Settings>('PUT', '/api/limits', { loaded, busy }),
   files: (path: string | null, executables: boolean) =>
     call<FilesView>(
       'GET',

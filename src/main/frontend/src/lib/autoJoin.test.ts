@@ -29,7 +29,6 @@ describe('the auto-join form', () => {
     maxSecondsPerSide: 604,
     maxMultiPv: 3,
     ponder: 'off' as const,
-    maxTournaments: 2,
     owners: ['peter', 'anna'],
   };
 
@@ -39,11 +38,11 @@ describe('the auto-join form', () => {
   });
 
   it('finds values out of range', () => {
-    const form = { ...formOf(criteria), minTime: '5:00', maxTime: '1:00', maxMultiPv: '9', maxTournaments: '0' };
+    const form = { ...formOf(criteria), minTime: '5:00', maxTime: '1:00', maxMultiPv: '9', maxGames: '0' };
     expect(problems(form)).toEqual({
       maxTime: 'At least the shortest time.',
       maxMultiPv: 'A whole number from 1 to 8.',
-      maxTournaments: 'A whole number from 1 to 16.',
+      maxGames: 'A whole number from 1 to 100000.',
     });
     expect(problems(formOf(criteria))).toEqual({});
     expect(problems({ ...formOf(criteria), minTime: 'soon' }).minTime).toBeDefined();
@@ -52,8 +51,8 @@ describe('the auto-join form', () => {
   it('sums the criteria up in one line', () => {
     expect(summary(undefined)).toBe('Auto-join off');
     expect(summary(criteria)).toBe(
-      'Auto-join: Standard · 1:00–10:04 per side · MultiPV ≤ 3 · only without pondering · 2 tournaments at once · by peter, anna',
+      'Auto-join: Standard · 1:00–10:04 per side · MultiPV ≤ 3 · only without pondering · by peter, anna',
     );
-    expect(summary({ ...AUTO_JOIN_OFF, enabled: true })).toBe('Auto-join: 1 tournament at once');
+    expect(summary({ ...AUTO_JOIN_OFF, enabled: true })).toBe('Auto-join: any tournament');
   });
 });
