@@ -22,9 +22,11 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** ADR 1007: on Linux the client asks the XDG desktop portal on the session bus to open the web UI. */
+@Timeout(30)
 class DesktopPortalTests {
 
 	@TempDir
