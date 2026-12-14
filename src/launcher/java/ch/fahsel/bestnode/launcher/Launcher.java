@@ -37,6 +37,12 @@ import java.util.stream.Stream;
  * The folder of a version {@code <app>/<version>/} holds {@value #JAR}, {@value #VERIFIED} (its SHA-256, written by the
  * client after it checked the download against the signed manifest), {@value #RUNTIME} (the Java feature version it
  * needs), and the markers {@value #TRIED}, {@value #STARTED} and {@value #BROKEN} (the reason).
+ * <p>
+ * Which version runs is the client's choice, never the launcher's: {@code <app>/}{@value #CURRENT} names it (written
+ * by the client when it installs a version, goes back, or undoes one). A downloaded version that was not chosen is
+ * not started. When the chosen version cannot run, the launcher takes the newest one that started before, then the
+ * installation's own jar. A version that ends before it wrote {@value #STARTED}, also by a Quit in its first minutes,
+ * counts as broken (client ADR 1005).
  */
 public final class Launcher {
 
@@ -51,6 +57,9 @@ public final class Launcher {
 	public static final String STARTED = "started";
 
 	public static final String BROKEN = "broken";
+
+	/** The file naming the version the client chose to run, {@value #BUNDLED} for the installation's own jar. */
+	public static final String CURRENT = "current";
 
 	/** The system property with the version the launcher started; {@code bundled} for the installation's jar. */
 	public static final String VERSION_PROPERTY = "bestnode.launcher.version";
@@ -73,6 +82,9 @@ public final class Launcher {
 
 	private static final BlockingQueue<Runnable> SWITCHES = new LinkedBlockingQueue<>();
 
+	/** What closes the running client; run on the JVM's shutdown, since the clients register no hook of their own. */
+	private static volatile Runnable running;
+
 	private final Path folder;
 
 	private final Path bundled;
@@ -93,7 +105,21 @@ public final class Launcher {
 		String folder = System.getProperty(FOLDER_PROPERTY);
 		Path app = folder != null ? Path.of(folder)
 				: Path.of(System.getProperty("user.home"), ".bestnode", "app");
+		Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+			Runnable close = running;
+			if (close != null) {
+				close.run();
+			}
+		}, "bestnode-launcher-shutdown"));
 		new Launcher(app, bundled, versionOf(bundled).orElse("0"), Runtime.version().feature()).run(args);
+	}
+
+	/**
+	 * Tells the launcher how to close the running client when the JVM ends (Quit, logout): the clients it starts
+	 * register no shutdown hook of their own, so that no hook keeps a closed version's class loader.
+	 */
+	public static void closeOnExit(Runnable close) {
+		running = close;
 	}
 
 	/**
@@ -113,6 +139,11 @@ public final class Launcher {
 		while (true) {
 			URLClassLoader loader = startNewest(args);
 			Runnable close = SWITCHES.take();
+			// a second request of a version that was switched away from already is dropped
+			while (retired != null && close.getClass().getClassLoader() == retired) {
+				close = SWITCHES.take();
+			}
+			running = null;
 			try {
 				close.run();
 			}
@@ -128,9 +159,22 @@ public final class Launcher {
 		}
 	}
 
-	/** Starts the newest version that starts, marking the ones that throw broken; the bundled jar last. */
+	/**
+	 * Starts the chosen version, else the newest one that started before, marking the ones that throw broken; the
+	 * installation's jar last.
+	 */
 	URLClassLoader startNewest(String[] args) throws IOException {
-		for (Candidate candidate : candidates()) {
+		List<Candidate> all = candidates();
+		String chosen = chosen();
+		List<Candidate> order = new ArrayList<>();
+		all.stream().filter(each -> each.version().equals(chosen)).forEach(order::add);
+		if (!BUNDLED.equals(chosen)) {
+			all.stream()
+				.filter(each -> !each.version().equals(chosen) && Files.exists(each.folder().resolve(STARTED)))
+				.filter(each -> chosen == null || Versions.compare(each.version(), chosen) < 0)
+				.forEach(order::add);
+		}
+		for (Candidate candidate : order) {
 			Path tried = candidate.folder().resolve(TRIED);
 			if (Files.exists(tried) && !Files.exists(candidate.folder().resolve(STARTED))) {
 				mark(candidate, "it did not start the last time it was tried");
@@ -145,11 +189,33 @@ public final class Launcher {
 				mark(candidate, "it did not start: " + cause(ex));
 			}
 		}
+		removeOldUnpackings();
 		try {
 			return start(bundled, BUNDLED, args);
 		}
 		catch (ReflectiveOperationException ex) {
 			throw new IllegalStateException("the installed BestNode client " + bundled + " does not start", ex);
+		}
+	}
+
+	/** The version the client chose to run, {@code null} when it chose none. */
+	private String chosen() throws IOException {
+		Path file = folder.resolve(CURRENT);
+		return Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8).strip() : null;
+	}
+
+	/** Deletes the unpacked jars of earlier installations. */
+	private void removeOldUnpackings() throws IOException {
+		if (!Files.isDirectory(folder)) {
+			return;
+		}
+		try (Stream<Path> children = Files.list(folder)) {
+			for (Path child : children.filter(Files::isDirectory).toList()) {
+				String name = child.getFileName().toString();
+				if (name.startsWith("installed-") && !name.equals("installed-" + bundledVersion)) {
+					deleteTree(child);
+				}
+			}
 		}
 	}
 

@@ -37,6 +37,22 @@ public class LauncherBridge {
 		return Optional.ofNullable(System.getProperty(FOLDER_PROPERTY)).map(Path::of);
 	}
 
+	/** Gives the launcher what closes this client when the JVM ends; nothing without the launcher. */
+	public void closeOnExit(Runnable close) {
+		if (!present()) {
+			return;
+		}
+		try {
+			ClassLoader.getSystemClassLoader()
+				.loadClass(LAUNCHER)
+				.getMethod("closeOnExit", Runnable.class)
+				.invoke(null, close);
+		}
+		catch (ReflectiveOperationException ex) {
+			throw new UpdateException("the launcher cannot be reached: " + ex, ex);
+		}
+	}
+
 	/**
 	 * Asks the launcher to switch to the version it chooses now; it runs {@code close} on its own thread first.
 	 *

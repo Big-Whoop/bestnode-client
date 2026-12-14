@@ -11,8 +11,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param check whether it checks for new versions at all; off for example for packagers
  * @param url the signed manifest of the latest release
- * @param publicKey BestNode's Ed25519 update key, the public half, as {@code openssl pkey -pubout} prints it; without
- *        it no manifest verifies and nothing is installed
+ * @param publicKey another Ed25519 update key than BestNode's, which is compiled in ({@link #BESTNODE_KEY}); only for
+ *        tests
  * @param installers where a new installation is downloaded, for a release that needs a newer Java runtime
  * @param folder where the downloaded versions are kept; the launcher's folder when the launcher started the client
  * @param interval how long between two checks
@@ -22,7 +22,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record UpdateProperties(@DefaultValue("true") boolean check, URI url, String publicKey, URI installers,
 		Path folder, @DefaultValue("24h") Duration interval, @DefaultValue("2m") Duration startTimeout) {
 
+	/** BestNode's update key, the public half (Peter's, 2026-12-14); the private half signs releases. */
+	public static final String BESTNODE_KEY = "MCowBQYDK2VwAyEAIerYLyjUOWRrRbHD2Xt1E7pGYScfqUGqUCzLK92JNcQ=";
+
 	public UpdateProperties {
-		publicKey = publicKey == null || publicKey.isBlank() ? null : publicKey;
+		publicKey = publicKey == null || publicKey.isBlank() ? BESTNODE_KEY : publicKey;
 	}
 }

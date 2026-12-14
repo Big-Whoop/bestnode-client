@@ -48,39 +48,66 @@ class LauncherTests {
 	}
 
 	@Test
-	void startsTheNewestVersionThatFits() throws IOException {
+	void startsTheChosenVersionOnly() throws IOException {
 		version("0.2.0", true, 25);
 		version("0.3.0", true, 25);
-		Files.writeString(app.resolve("0.3.0").resolve(Launcher.BROKEN), "it failed");
-		version("0.4.0", false, 25);
-		version("0.5.0", true, 99);
-		version("0.0.9", true, 25);
-
+		// downloaded, not chosen: never started by itself
 		launcher().startNewest(new String[0]).close();
+		assertThat(System.getProperty("fakeapp.started")).isEqualTo("bundled");
 
-		assertThat(System.getProperty("fakeapp.started")).isEqualTo("0.2.0");
+		choose("0.2.0");
+		launcher().startNewest(new String[0]).close();
+		assertThat(System.getProperty("fakeapp.started")).isEqualTo("bundled,0.2.0");
 		assertThat(app.resolve("0.2.0").resolve(Launcher.TRIED)).exists();
 	}
 
 	@Test
-	void marksAVersionThatThrowsOrNeverStartedAndStartsTheNext() throws IOException {
+	void skipsAChosenVersionThatDoesNotFit() throws IOException {
+		version("0.4.0", false, 25);
+		choose("0.4.0");
+		launcher().startNewest(new String[0]).close();
+		version("0.5.0", true, 99);
+		choose("0.5.0");
+		launcher().startNewest(new String[0]).close();
+		version("0.0.9", true, 25);
+		choose("0.0.9");
+		launcher().startNewest(new String[0]).close();
+		assertThat(System.getProperty("fakeapp.started")).isEqualTo("bundled,bundled,bundled");
+	}
+
+	@Test
+	void marksAVersionThatThrowsOrNeverStartedAndFallsBackToOneThatStarted() throws IOException {
 		version("0.2.0", true, 25);
+		Files.writeString(app.resolve("0.2.0").resolve(Launcher.TRIED), "");
+		Files.writeString(app.resolve("0.2.0").resolve(Launcher.STARTED), "");
 		version("0.3.0", true, 25);
+		// tried before, without reaching "started": it hung, the JVM died, or it was quit in its first minutes
+		Files.writeString(app.resolve("0.3.0").resolve(Launcher.TRIED), "");
 		version("0.4.0", true, 25);
 		System.setProperty("fakeapp.fail.0.4.0", "true");
-		// tried before, without reaching "started": it hung or the JVM died
-		Files.writeString(app.resolve("0.3.0").resolve(Launcher.TRIED), "");
+		choose("0.4.0");
 
 		launcher().startNewest(new String[0]).close();
 
 		assertThat(System.getProperty("fakeapp.started")).isEqualTo("0.2.0");
 		assertThat(Files.readString(app.resolve("0.4.0").resolve(Launcher.BROKEN))).contains("told to fail");
+		assertThat(app.resolve("0.3.0").resolve(Launcher.BROKEN)).as("not started before, so not tried").doesNotExist();
+	}
+
+	@Test
+	void marksAChosenVersionThatNeverStarted() throws IOException {
+		version("0.3.0", true, 25);
+		Files.writeString(app.resolve("0.3.0").resolve(Launcher.TRIED), "");
+		choose("0.3.0");
+		launcher().startNewest(new String[0]).close();
+		assertThat(System.getProperty("fakeapp.started")).isEqualTo("bundled");
 		assertThat(Files.readString(app.resolve("0.3.0").resolve(Launcher.BROKEN))).contains("did not start");
 	}
 
 	@Test
 	void switchesWhenTheRunningVersionAsks() throws IOException {
 		version("0.2.0", true, 25);
+		choose("0.2.0");
 		Thread main = Thread.ofPlatform().start(() -> {
 			try {
 				launcher().run(new String[0]);
@@ -94,8 +121,8 @@ class LauncherTests {
 		});
 		try {
 			await().atMost(Duration.ofSeconds(10)).until(() -> "0.2.0".equals(System.getProperty("fakeapp.started")));
-			// the user went back: the version marks itself, then asks
-			Files.writeString(app.resolve("0.2.0").resolve(Launcher.BROKEN), "the user went back");
+			// the user went back: the client names the version, then asks
+			choose(Launcher.BUNDLED);
 			AtomicBoolean closed = new AtomicBoolean();
 			Launcher.switchVersion(() -> closed.set(true));
 			await().atMost(Duration.ofSeconds(10))
@@ -113,6 +140,11 @@ class LauncherTests {
 		assertThat(Versions.compare("1.0.0", "1.0.0")).isZero();
 		assertThat(Versions.compare("1.0.0-SNAPSHOT", "1.0.0")).isNegative();
 		assertThat(Versions.compare("1.0", "1.0.1")).isNegative();
+	}
+
+	private void choose(String version) throws IOException {
+		Files.createDirectories(app);
+		Files.writeString(app.resolve(Launcher.CURRENT), version);
 	}
 
 	private Launcher launcher() {

@@ -59,6 +59,14 @@ public class Updates implements SmartLifecycle {
 
 	static final String PARTIAL = ".partial";
 
+	/** The file naming the version the launcher starts (client ADR 1005). */
+	static final String CURRENT = "current";
+
+	/** Marks a version the user went back from: offered, never installed by itself again. */
+	static final String DECLINED = "declined";
+
+	static final String APPIMAGE_DONE = "appimage-";
+
 	private static final Duration AUTO_EVERY = Duration.ofDays(1);
 
 	private final Downloads downloads;
@@ -92,6 +100,9 @@ public class Updates implements SmartLifecycle {
 	private final Sinks.Many<Job> jobs = Sinks.many().unicast().onBackpressureBuffer();
 
 	private final Sinks.Many<UpdateView> changes = Sinks.many().replay().latest();
+
+	/** Set once a switch is under way: no second install, step back or check after it. */
+	private final java.util.concurrent.atomic.AtomicBoolean switching = new java.util.concurrent.atomic.AtomicBoolean();
 
 	private volatile Disposable running;
 
@@ -148,6 +159,9 @@ public class Updates implements SmartLifecycle {
 		if (current.state() != State.READY) {
 			throw new SettingsConflictException("no new version is ready to install");
 		}
+		if (!switching.compareAndSet(false, true)) {
+			throw new SettingsConflictException("the client is switching versions already");
+		}
 		ask(new Job(false, false));
 	}
 
@@ -159,6 +173,9 @@ public class Updates implements SmartLifecycle {
 	public void stepBack() {
 		if (view.get().previous() == null || launcher.startedVersion().isEmpty()) {
 			throw new SettingsConflictException("there is no previous version to go back to");
+		}
+		if (!switching.compareAndSet(false, true)) {
+			throw new SettingsConflictException("the client is switching versions already");
 		}
 		ask(new Job(true, false));
 	}
@@ -172,6 +189,10 @@ public class Updates implements SmartLifecycle {
 
 	@Override
 	public void start() {
+		if (launcher.present()) {
+			// the client registers no shutdown hook under the launcher (ADR 1005); the launcher's closes it
+			launcher.closeOnExit(this::close);
+		}
 		Mono<Void> safetyNet = safetyNet().onErrorResume(error -> {
 			LOG.warn("The start of this version could not be confirmed: {}", error.getMessage());
 			return Mono.empty();
@@ -184,6 +205,7 @@ public class Updates implements SmartLifecycle {
 							.map(state -> true),
 						checks.asFlux())
 					.onBackpressureLatest()
+					.filter(ignored -> !switching.get())
 					.concatMap(ignored -> check().onErrorResume(error -> {
 						LOG.warn("Checking for a new BestNode client failed: {}", error.getMessage());
 						change(current -> current.failed(error.getMessage()));
@@ -287,7 +309,11 @@ public class Updates implements SmartLifecycle {
 				});
 			}
 			Path at = folder.resolve(started.get());
-			return machine.modified(at.resolve("started")).flatMap(done -> done.isPresent() ? Mono.empty()
+			return machine.modified(at.resolve("started")).flatMap(done -> done.isPresent()
+					? again.onErrorResume(error -> {
+						LOG.warn("Connecting again after the switch failed: {}", error.getMessage());
+						return Mono.empty();
+					})
 					: again.timeout(properties.startTimeout())
 						.then(machine.mark(at.resolve("started"), clock.instant().toString()))
 						.then(Mono.defer(() -> {
@@ -329,8 +355,11 @@ public class Updates implements SmartLifecycle {
 				? "it did not sign in again within " + properties.startTimeout().toSeconds() + " s"
 				: error.getMessage();
 		LOG.warn("BestNode client {} is undone: {}", version, reason);
+		switching.set(true);
 		return machine.mark(at.resolve("broken"), reason)
 			.then(server == null ? Mono.empty() : machine.mark(folder.resolve(RECONNECT), server))
+			.then(versions())
+			.flatMap(folders -> choose(previous(folders)))
 			.then(Mono.fromRunnable(this::switchVersion));
 	}
 
@@ -340,7 +369,9 @@ public class Updates implements SmartLifecycle {
 			String keep = previous(folders);
 			return Flux.fromIterable(folders)
 				.filter(each -> !each.version().equals(current) && !each.version().equals(keep))
-				.concatMap(each -> each.broken() != null ? machine.deleteTree(each.path().resolve(Launcherfiles.JAR))
+				.concatMap(each -> each.broken() != null
+						? machine.deleteTree(each.path().resolve(Launcherfiles.JAR))
+							.then(machine.deleteTree(each.path().resolve("unpacked")))
 						: machine.deleteTree(each.path()));
 		}).then();
 	}
@@ -409,22 +440,30 @@ public class Updates implements SmartLifecycle {
 		String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
 		Manifest.Download download = manifest.appImages().get(arch.equals("amd64") ? "x86_64"
 				: arch.equals("arm64") ? "aarch64" : arch);
-		if (image == null || download == null) {
+		if (image == null || download == null || !view.get().automatic()) {
 			change(current -> current.with(State.NEEDS_INSTALLER, null));
 			return Mono.empty();
 		}
+		Path done = folder.resolve(APPIMAGE_DONE + manifest.version());
 		Path target = Path.of(image);
 		Path partial = target.resolveSibling(target.getFileName() + ".new");
-		change(current -> current.downloading(0, download.size()));
-		return downloads.download(download.url(), download.sha256(), download.size(), partial,
-				bytes -> change(current -> current.downloading(bytes, download.size())))
-			.flatMap(file -> machine.move(file, target, true))
-			.doOnSuccess(done -> {
+		return machine.modified(done).flatMap(replaced -> {
+			if (replaced.isPresent()) {
+				change(current -> current.with(State.NEXT_START, null));
+				return Mono.empty();
+			}
+			change(current -> current.downloading(0, download.size()));
+			return downloads.download(download.url(), download.sha256(), download.size(), partial,
+					bytes -> change(current -> current.downloading(bytes, download.size())))
+				.flatMap(file -> machine.move(file, target, true))
+				.flatMap(moved -> machine.mark(done, download.sha256()))
+			.doOnSuccess(marked -> {
 				LOG.info("The AppImage {} is replaced by BestNode client {}; it runs from the next start", target,
 						manifest.version());
 				change(current -> current.with(State.NEXT_START, null));
 			})
 			.then();
+		});
 	}
 
 	/** Installs a ready version by itself when automatic installation is on, at most once a day. */
@@ -432,11 +471,17 @@ public class Updates implements SmartLifecycle {
 		if (!view.get().automatic() || view.get().state() != State.READY) {
 			return Mono.empty();
 		}
-		return machine.modified(folder.resolve(LAST_AUTO)).flatMap(last -> {
-			if (last.isPresent() && last.get().plus(AUTO_EVERY).isAfter(clock.instant())) {
+		String latest = view.get().latest();
+		return Mono.zip(machine.modified(folder.resolve(LAST_AUTO)),
+				machine.modified(folder.resolve(latest).resolve(DECLINED))).flatMap(found -> {
+			if (found.getT1().isPresent() && found.getT1().get().plus(AUTO_EVERY).isAfter(clock.instant())
+					|| found.getT2().isPresent()) {
 				return Mono.empty();
 			}
-			LOG.info("Installing BestNode client {} automatically once no game runs", view.get().latest());
+			if (!switching.compareAndSet(false, true)) {
+				return Mono.empty();
+			}
+			LOG.info("Installing BestNode client {} automatically once no game runs", latest);
 			ask(new Job(false, true));
 			return Mono.empty();
 		});
@@ -467,22 +512,43 @@ public class Updates implements SmartLifecycle {
 				.next()
 				.then();
 		});
-		Mono<Void> marked = job.back() ? machine.mark(folder.resolve(launcher.startedVersion().orElseThrow())
-			.resolve("broken"), "went back to the previous version by hand").then() : Mono.empty();
+		String from = launcher.startedVersion().orElse(null);
+		String target = job.back() ? view.get().previous() : view.get().latest();
+		Mono<Void> marked = (job.back() && from != null
+				? machine.mark(folder.resolve(from).resolve(DECLINED), clock.instant().toString()).then()
+				: target != null ? machine.deleteTree(folder.resolve(target).resolve(DECLINED)) : Mono.<Void>empty())
+			.then(choose(target));
 		return drained.then(marked)
 			.then(server == null ? Mono.empty() : machine.mark(folder.resolve(RECONNECT), server).then())
 			.then(job.automatic() ? machine.mark(folder.resolve(LAST_AUTO), clock.instant().toString()).then()
 					: Mono.empty())
-			.then(Mono.fromRunnable(this::switchVersion));
+			.then(Mono.<Void>fromRunnable(this::switchVersion))
+			.doOnError(error -> switching.set(false));
+	}
+
+	/** Forgets a switch the launcher did not carry out; tests' launchers do not close the client. */
+	void switchNotCarriedOut() {
+		switching.set(false);
+	}
+
+	/** Names the version the launcher starts next. */
+	private Mono<Void> choose(String target) {
+		if (target == null) {
+			return Mono.error(new UpdateException("there is no version to switch to"));
+		}
+		return machine.mark(folder.resolve(CURRENT), target).then();
 	}
 
 	/** Asks the launcher to close this version and start the one it chooses now. */
 	private void switchVersion() {
 		LOG.info("Switching from BestNode client {}", version);
-		launcher.switchVersion(() -> {
-			context.close();
-			machine.releaseSharedThreads();
-		});
+		launcher.switchVersion(this::close);
+	}
+
+	/** Closes this client and frees its shared threads, on the launcher's thread. */
+	private void close() {
+		context.close();
+		machine.releaseSharedThreads();
 	}
 
 	private UpdateView change(UnaryOperator<UpdateView> change) {

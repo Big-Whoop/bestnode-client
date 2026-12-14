@@ -41,12 +41,16 @@ class UpdatesApplicationTests {
 
 	private static final AtomicReference<byte[]> MANIFEST = new AtomicReference<>(new byte[0]);
 
+	private static final AtomicReference<String> REDIRECT = new AtomicReference<>();
+
 	private static final byte[] JAR = "a new client".getBytes(StandardCharsets.UTF_8);
 
 	private static final DisposableServer SERVER = HttpServer.create()
 		.host("127.0.0.1")
 		.port(0)
-		.route(routes -> routes.get("/update.json", (request, response) -> response.sendByteArray(Mono.just(MANIFEST.get())))
+		.route(routes -> routes.get("/update.json", (request, response) -> REDIRECT.get() != null
+				? response.status(302).header("Location", REDIRECT.get()).send()
+				: response.sendByteArray(Mono.just(MANIFEST.get())))
 			.get("/client.jar", (request, response) -> response.sendByteArray(Mono.just(JAR))))
 		.bindNow();
 
@@ -83,6 +87,8 @@ class UpdatesApplicationTests {
 	@BeforeEach
 	void reset() {
 		LAUNCHER.switches.clear();
+		REDIRECT.set(null);
+		updates.switchNotCarriedOut();
 		LAUNCHER.present(true);
 		updates.automatic(false).block(Duration.ofSeconds(5));
 	}
@@ -94,6 +100,14 @@ class UpdatesApplicationTests {
 		assertThat(updates.view().state()).isEqualTo(Updates.State.FAILED);
 		assertThat(updates.view().failure()).contains("does not verify");
 		assertThat(APP.resolve("9.0.0")).doesNotExist();
+	}
+
+	@Test
+	void followsNoRedirectOutsideTheAllowedHosts() {
+		REDIRECT.set("https://example.org/update.json");
+		checked();
+		assertThat(updates.view().state()).isEqualTo(Updates.State.FAILED);
+		assertThat(updates.view().failure()).contains("not allowed");
 	}
 
 	@Test
@@ -118,7 +132,9 @@ class UpdatesApplicationTests {
 		assertThat(LAUNCHER.switches).as("automatic installation is off").isEmpty();
 
 		updates.install();
+		assertThatThrownBy(updates::install).as("one switch at a time").isInstanceOf(SettingsConflictException.class);
 		await().atMost(Duration.ofSeconds(10)).until(() -> LAUNCHER.switches.size() == 1);
+		assertThat(Files.readString(APP.resolve(Updates.CURRENT))).isEqualTo("9.2.0");
 		assertThat(APP.resolve(Updates.RECONNECT)).as("it was not connected").doesNotExist();
 	}
 

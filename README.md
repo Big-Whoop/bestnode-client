@@ -115,7 +115,7 @@ taken from the Java system properties `https.proxyHost` and `https.proxyPort`.
 The installed client keeps itself current (F25, server ADR 0041).
 
 - **When it checks.** It fetches the signed `update.json` of the latest release (`bestnode.update.url`) at start, every 24 hours, and when a server refuses its protocol as too old.
-- **What it accepts.** It only counts a manifest whose Ed25519 signature verifies with BestNode's update key (`bestnode.update.public-key`).
+- **What it accepts.** It only counts a manifest whose Ed25519 signature verifies with BestNode's update key, which is compiled into the client.
 - **How it installs.** It downloads the newer jar to `~/.bestnode/app/<version>/` and checks it against the manifest's SHA-256. It then installs it once no game runs: it disconnects after the running games, and the installation's launcher starts the new version in the same JVM (client ADR 1005).
 - **The safety net.** A new version that does not start, or does not sign in again within 2 minutes, is undone, and the previous one runs again.
 - **Settings.** **Install updates automatically** on the General tab is on by default; with it off, the header offers **Update now**. `bestnode.update.check: false` switches checking off.
