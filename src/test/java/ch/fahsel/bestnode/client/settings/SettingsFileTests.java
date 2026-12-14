@@ -60,7 +60,7 @@ class SettingsFileTests {
 		options.put("Book", "007");
 		EngineProperties.Engine unmeasured = new EngineProperties.Engine("stockfish", "/usr/games/stockfish", List.of("--x", "a b"),
 				Path.of("/opt/sf"), options, true, new AutoJoinProperties(true, List.of("standard"), 60, 604, null,
-						"off", List.of(), null, List.of("peter", "anna")), "Stockfish (ryzen tuned)", null);
+						"off", List.of(), null, List.of("peter", "anna")), "Stockfish (ryzen tuned)", null, null);
 		var stockfish = unmeasured.withFootprint(new FootprintProperties(2, 290, Instant.parse("2026-12-14T03:00:00Z"),
 				false, "1234 bytes, modified 2026-12-01T10:00:00Z", FootprintProperties.setup(unmeasured)));
 		var komodo = new EngineProperties.Engine("komodo", "/opt/komodo", List.of(), null, Map.of(), false);

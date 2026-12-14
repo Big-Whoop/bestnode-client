@@ -293,6 +293,70 @@ public final class LocalMachine implements AutoCloseable {
 		}).subscribeOn(scheduler);
 	}
 
+	/** Appends the chunks to the file, creating it and its folders (F25: a download, written as it arrives). */
+	public Mono<Void> append(Path file, List<byte[]> chunks) {
+		return Mono.fromCallable(() -> {
+			createParent(file);
+			try (var out = Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+				for (byte[] chunk : chunks) {
+					out.write(chunk);
+				}
+			}
+			return file;
+		}).subscribeOn(scheduler).then();
+	}
+
+	/**
+	 * Deletes a file or a folder with everything in it; links are deleted, never followed. Nothing happens when it
+	 * does not exist.
+	 */
+	public Mono<Void> deleteTree(Path path) {
+		return Mono.fromCallable(() -> {
+			if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+				try (Stream<Path> paths = Files.walk(path)) {
+					for (Path each : paths.sorted(Comparator.reverseOrder()).toList()) {
+						Files.deleteIfExists(each);
+					}
+				}
+			}
+			return path;
+		}).subscribeOn(scheduler).then();
+	}
+
+	/** The bytes of the files under a folder, 0 when it does not exist. */
+	public Mono<Long> size(Path folder) {
+		return Mono.fromCallable(() -> {
+			if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+				return 0L;
+			}
+			try (Stream<Path> paths = Files.walk(folder)) {
+				long total = 0;
+				for (Path each : paths.filter(each -> Files.isRegularFile(each, LinkOption.NOFOLLOW_LINKS)).toList()) {
+					total += Files.size(each);
+				}
+				return total;
+			}
+		}).subscribeOn(scheduler);
+	}
+
+	/**
+	 * Takes the entry out of the archive into the target file, makes it executable for the user where the file
+	 * system has POSIX permissions, and deletes the archive (F25). Emits the target.
+	 *
+	 * @see Archives
+	 */
+	public Mono<Path> unpack(Path archive, Archives.Kind kind, String entry, Path target) {
+		return Mono.fromCallable(() -> {
+			createParent(target);
+			Archives.extract(archive, kind, entry, target);
+			Files.deleteIfExists(archive);
+			if (Files.getFileStore(target).supportsFileAttributeView("posix")) {
+				Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwxr-xr-x"));
+			}
+			return target;
+		}).subscribeOn(scheduler);
+	}
+
 	/** The user's home folder. */
 	public Path home() {
 		return Path.of(System.getProperty("user.home"));

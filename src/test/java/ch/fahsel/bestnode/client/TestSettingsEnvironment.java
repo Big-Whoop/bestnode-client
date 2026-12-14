@@ -12,7 +12,7 @@ import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
 
 /**
- * Gives every application context of the tests its own settings folder, a free port for the web UI and no
+ * Gives every application context of the tests its own settings and engines folder, a free port for the web UI and no
  * browser, so that no test reads or writes the user's settings and contexts do not share the UI's lock. A test
  * sets its own with {@code @DynamicPropertySource} or properties, which win.
  */
@@ -23,7 +23,8 @@ public class TestSettingsEnvironment implements EnvironmentPostProcessor, Ordere
 		try {
 			var folder = Files.createTempDirectory("bestnode-client-settings");
 			Map<String, Object> defaults = new HashMap<>(Map.of("bestnode.settings-file",
-					folder.resolve("client.yaml").toString(), "bestnode.ui.port", "0", "bestnode.ui.open-browser", "false"));
+					folder.resolve("client.yaml").toString(), "bestnode.ui.port", "0", "bestnode.ui.open-browser", "false",
+					"bestnode.catalogue.folder", folder.resolve("engines").toString()));
 			// what a test gives on the command line wins
 			defaults.keySet().removeIf(environment::containsProperty);
 			environment.getPropertySources().addFirst(new MapPropertySource("bestnode-test-settings", defaults));

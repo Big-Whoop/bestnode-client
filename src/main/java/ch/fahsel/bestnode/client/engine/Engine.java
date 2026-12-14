@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.client.engine;
 
+import ch.fahsel.bestnode.client.process.ProcessResult;
 import ch.fahsel.bestnode.client.process.RunningProcess;
 import java.time.Duration;
 import java.util.List;
@@ -183,6 +184,11 @@ public final class Engine {
 	/** The engine process's id, once it has started (F22). */
 	public Mono<Long> pid() {
 		return process.pid();
+	}
+
+	/** The process's exit code once it has exited by itself; empty when it was ended or never started (F25). */
+	public Mono<Integer> exitCode() {
+		return process.exit().map(ProcessResult::exitCode).onErrorComplete();
 	}
 
 	/** Completes when the process has exited, however it ended. */

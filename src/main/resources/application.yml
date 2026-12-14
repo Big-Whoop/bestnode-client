@@ -20,6 +20,12 @@ bestnode:
     address: 127.0.0.1       # 0.0.0.0 makes the UI reachable from other machines: plain HTTP, trusted networks only
     open-browser: true
     allowed-hosts: []        # further host names the UI answers to when bound beyond loopback
+  # The engines the client offers to download (F25): catalogue/engines.yaml in the jar, changed only with a client
+  # release. Downloads go only to these hosts, at the user's click, straight from each engine's release page.
+  catalogue:
+    folder: ${user.home}/.bestnode/engines
+    allowed-hosts: [github.com, objects.githubusercontent.com, release-assets.githubusercontent.com]
+    timeout: 5m
   process:
     # Inherited environment variables an engine process does not get. The client's own
     # configuration, the server token among it, stays in the client.

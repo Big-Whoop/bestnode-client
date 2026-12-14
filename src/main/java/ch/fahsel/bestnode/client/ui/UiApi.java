@@ -1,6 +1,8 @@
 package ch.fahsel.bestnode.client.ui;
 
+import ch.fahsel.bestnode.client.catalogue.Installs;
 import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
+import ch.fahsel.bestnode.client.engine.CatalogueEntry;
 import ch.fahsel.bestnode.client.engine.EngineException;
 import ch.fahsel.bestnode.client.engine.EngineInfo;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
@@ -25,7 +27,6 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -70,13 +71,10 @@ class UiApi {
 
 	private static final Duration LOAD_INTERVAL = Duration.ofMillis(500);
 
+	/** How often the catalogue's progress is sent at most (F25). */
+	private static final Duration CATALOGUE_INTERVAL = Duration.ofMillis(250);
+
 	/** The length of a new engine's key (F23). */
-	static final int KEY_LENGTH = 8;
-
-	private static final String KEY_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-	private static final SecureRandom RANDOM = new SecureRandom();
-
 	private final Settings settings;
 
 	private final EngineOptions options;
@@ -93,8 +91,11 @@ class UiApi {
 
 	private final Measurements measurements;
 
+	private final Installs installs;
+
 	UiApi(Settings settings, EngineOptions options, LocalMachine machine, LogTail log, UiProperties properties,
-			Connections connections, Games games, Measurements measurements) {
+			Connections connections, Games games, Measurements measurements, Installs installs) {
+		this.installs = installs;
 		this.games = games;
 		this.measurements = measurements;
 		this.settings = settings;
@@ -119,6 +120,12 @@ class UiApi {
 			.PUT("/api/engines/{name}", this::changeEngine)
 			.DELETE("/api/engines/{name}", this::removeEngine)
 			.POST("/api/engines/{name}/enabled", this::enableEngine)
+			.POST("/api/engines/{name}/update", this::updateEngine)
+			.POST("/api/engines/{name}/previous", this::previousEngine)
+			.GET("/api/catalogue", request -> installs.view().flatMap(UiApi::ok))
+			.GET("/api/catalogue/{id}/size", request -> installs.size(request.pathVariable("id"))
+				.flatMap(bytes -> ok(new SizeView(bytes))))
+			.POST("/api/catalogue/install", this::install)
 			.GET("/api/engines/{name}/options", this::knownOptions)
 			.POST("/api/engines/{name}/options/read", this::readOptions)
 			.PUT("/api/engines/{name}/options", this::saveOptions)
@@ -150,28 +157,16 @@ class UiApi {
 			.bodyValue(content);
 	}
 
-	/** Adds an engine under a new key of {@value #KEY_LENGTH} random characters (F23), and answers with the key. */
+	/** Adds an engine under a new key of {@value ClientSettings#KEY_LENGTH} random characters (F23), and answers with the key. */
 	private Mono<ServerResponse> addEngine(ServerRequest request) {
 		var key = new AtomicReference<String>();
 		return unlocked().then(request.bodyToMono(EngineBody.class)).flatMap(body -> settings.update(current -> {
-			key.set(newKey(current));
+			key.set(current.newEngineKey());
 			EngineProperties.Engine engine = body.engine(key.get(), true, Map.of());
 			checkDisplayName(current, engine);
 			return current.withEngine(engine);
 		})).doOnNext(changed -> measure(changed, key.get()))
 			.flatMap(changed -> created(new AddedView(key.get(), view(changed))));
-	}
-
-	/** A key no engine of this client has: {@value #KEY_LENGTH} characters {@code [a-z0-9]} (F23). */
-	private static String newKey(ClientSettings current) {
-		String key;
-		do {
-			key = RANDOM.ints(KEY_LENGTH, 0, KEY_CHARACTERS.length())
-				.mapToObj(index -> String.valueOf(KEY_CHARACTERS.charAt(index)))
-				.collect(Collectors.joining());
-		}
-		while (current.engine(key).isPresent());
-		return key;
 	}
 
 	/**
@@ -206,7 +201,7 @@ class UiApi {
 				EngineProperties.Engine was = current.engine(name)
 					.orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
 				EngineProperties.Engine changed = body
-					.engine(name, body.enabled() == null ? was.enabled() : body.enabled(), was.options())
+					.engine(name, body.enabled() == null ? was.enabled() : body.enabled(), was.options(), was)
 					.withAutoJoin(was.autoJoin())
 					// stale by its digest if the command, arguments or folder changed (F22)
 					.withFootprint(was.footprint());
@@ -229,12 +224,40 @@ class UiApi {
 
 	private Mono<ServerResponse> removeEngine(ServerRequest request) {
 		String name = request.pathVariable("name");
-		return unlocked().then(settings.update(current -> current.withoutEngine(name)))
+		boolean files = request.queryParam("files").map(Boolean::parseBoolean).orElse(false);
+		var removed = new AtomicReference<EngineProperties.Engine>();
+		return unlocked().then(settings.update(current -> {
+			removed.set(current.engine(name).orElse(null));
+			return current.withoutEngine(name);
+		}))
 			.doOnNext(changed -> {
 				options.forget(name);
 				games.forget(name);
 			})
+			// a catalogue engine's files, when its owner asked for that (F25)
+			.flatMap(changed -> files && removed.get() != null && removed.get().catalogue() != null
+					? installs.deleteFiles(removed.get().catalogue().id()).thenReturn(changed) : Mono.just(changed))
 			.flatMap(changed -> ok(view(changed)));
+	}
+
+	/** Installs catalogue engines (F25); the progress comes as {@code catalogue} events. */
+	private Mono<ServerResponse> install(ServerRequest request) {
+		return unlocked().then(request.bodyToMono(InstallBody.class))
+			.flatMap(body -> installs.install(body.ids() == null ? List.of() : body.ids()))
+			.then(ServerResponse.accepted().build());
+	}
+
+	/** Updates a catalogue engine to the catalogue's version (F25). */
+	private Mono<ServerResponse> updateEngine(ServerRequest request) {
+		String name = request.pathVariable("name");
+		return unlocked().then(Mono.fromRunnable(() -> installs.update(name))).then(ServerResponse.accepted().build());
+	}
+
+	/** Switches a catalogue engine back to its previous version (F25). */
+	private Mono<ServerResponse> previousEngine(ServerRequest request) {
+		String name = request.pathVariable("name");
+		return unlocked().then(Mono.fromRunnable(() -> installs.stepBack(name)))
+			.then(ServerResponse.accepted().build());
 	}
 
 	private Mono<ServerResponse> enableEngine(ServerRequest request) {
@@ -422,6 +445,10 @@ class UiApi {
 				Flux.interval(Duration.ZERO, LOAD_INTERVAL).map(tick -> games.load()).distinctUntilChanged()
 					.map(load -> event("load", load)),
 				log.added().map(line -> event("logline", line)),
+				installs.changes()
+					.sample(CATALOGUE_INTERVAL)
+					.concatMap(tick -> installs.view())
+					.map(catalogue -> event("catalogue", catalogue)),
 				Flux.interval(HEARTBEAT).map(tick -> ServerSentEvent.<Object>builder().comment("heartbeat").build()));
 		return current.concatWith(changes);
 	}
@@ -446,7 +473,8 @@ class UiApi {
 					info.map(UiApi::capabilities).orElse(List.of()), games.games(engine.name()),
 					info.map(known -> spinDefault(known, "Threads")).orElse(null),
 					info.map(known -> spinDefault(known, "Hash")).orElse(null),
-					engine.autoJoin() == null ? AutoJoinProperties.off() : engine.autoJoin(), measurements.view(engine));
+					engine.autoJoin() == null ? AutoJoinProperties.off() : engine.autoJoin(), measurements.view(engine),
+					engine.catalogue());
 		}).toList();
 		List<ServerView> servers = current.servers().stream()
 			.map(server -> new ServerView(server.id(), server.url().toString(), server.name(), server.token() != null,
@@ -530,6 +558,12 @@ class UiApi {
 			Boolean enabled) {
 
 		EngineProperties.Engine engine(String key, boolean enabledByDefault, Map<String, String> options) {
+			return engine(key, enabledByDefault, options, null);
+		}
+
+		/** With the catalogue entry of the engine it changes, kept only while the command stays the same (F25). */
+		EngineProperties.Engine engine(String key, boolean enabledByDefault, Map<String, String> options,
+				EngineProperties.Engine was) {
 			String shown = displayName == null || displayName.isBlank() ? null : displayName.strip();
 			String problem = shown == null ? null : EngineProperties.displayNameProblem(shown);
 			if (problem != null) {
@@ -539,7 +573,8 @@ class UiApi {
 					: arguments.stream().filter(argument -> !argument.isBlank()).toList();
 			Path directory = workingDirectory == null || workingDirectory.isBlank() ? null : path(workingDirectory.strip());
 			return new EngineProperties.Engine(key, command == null ? null : command.strip(), cleanArguments, directory,
-					options, enabled == null ? enabledByDefault : enabled, null, shown, null);
+					options, enabled == null ? enabledByDefault : enabled, null, shown, null,
+					was != null && command != null && command.strip().equals(was.command()) ? was.catalogue() : null);
 		}
 	}
 
@@ -634,12 +669,21 @@ class UiApi {
 	 * @param shownName the name it is shown and announced under
 	 * @param collidesWith the default name it shares with another engine of this client, {@code null} if none
 	 * @param idName its UCI {@code id name} when it was read last, {@code null} before
+	 * @param catalogue the catalogue entry it was installed from, {@code null} for an engine added by hand (F25)
 	 */
 	record EngineView(String key, String displayName, String shownName, String collidesWith, String idName,
 			boolean enabled, String command, List<String> arguments, String workingDirectory,
 			Map<String, String> options, String idAuthor, List<String> capabilities, int games,
 			Long defaultThreads, Long defaultHashMb, AutoJoinProperties autoJoin,
-			Measurements.FootprintView footprint) {
+			Measurements.FootprintView footprint, CatalogueEntry catalogue) {
+	}
+
+	/** Which catalogue engines to install (F25). */
+	record InstallBody(List<String> ids) {
+	}
+
+	/** The bytes of files. */
+	record SizeView(long bytes) {
 	}
 
 	/** The engine's default of a spin option such as {@code Threads}, {@code null} when it has none (F20). */

@@ -2,10 +2,12 @@ package ch.fahsel.bestnode.client.settings;
 
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * What the web UI edits, checked with the rules of startup: the engines, the limits and the servers.
@@ -17,10 +19,29 @@ import java.util.function.UnaryOperator;
 public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
 		List<ServersProperties.Server> servers) {
 
+	/** The length of an engine's key (F23). */
+	public static final int KEY_LENGTH = 8;
+
+	private static final String KEY_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+	private static final SecureRandom RANDOM = new SecureRandom();
+
 	/** @throws IllegalArgumentException naming the property that breaks a rule */
 	public ClientSettings {
 		engines = EngineProperties.checked(engines);
 		servers = new ServersProperties(servers).servers();
+	}
+
+	/** A key no engine of this client has: {@value #KEY_LENGTH} characters {@code [a-z0-9]} (F23). */
+	public String newEngineKey() {
+		String key;
+		do {
+			key = RANDOM.ints(KEY_LENGTH, 0, KEY_CHARACTERS.length())
+				.mapToObj(index -> String.valueOf(KEY_CHARACTERS.charAt(index)))
+				.collect(Collectors.joining());
+		}
+		while (engine(key).isPresent());
+		return key;
 	}
 
 	public Optional<EngineProperties.Engine> engine(String name) {

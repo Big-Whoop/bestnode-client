@@ -70,6 +70,15 @@ final class SettingsYaml {
 		if (engine.footprint() != null) {
 			map.put("footprint", footprint(engine.footprint()));
 		}
+		if (engine.catalogue() != null) {
+			Map<String, Object> catalogue = new LinkedHashMap<>();
+			catalogue.put("id", engine.catalogue().id());
+			catalogue.put("version", engine.catalogue().version());
+			putIfSet(catalogue, "build", engine.catalogue().build());
+			putIfSet(catalogue, "previous", engine.catalogue().previous());
+			putIfSet(catalogue, "previous-version", engine.catalogue().previousVersion());
+			map.put("catalogue", catalogue);
+		}
 		return map;
 	}
 
