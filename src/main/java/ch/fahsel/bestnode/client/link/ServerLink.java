@@ -266,7 +266,7 @@ public class ServerLink {
 		List<String> names = enabled.stream().filter(settings::measured).map(EngineProperties.Engine::name).toList();
 		if (names.isEmpty()) {
 			throw new IllegalArgumentException(
-					"no enabled engine is measured; save the Play tab to measure the engines");
+					"no enabled engine is measured; use Measure all again on the Play tab");
 		}
 		names.stream().filter(name -> name.contains("/")).findFirst().ifPresent(name -> {
 			throw new IllegalArgumentException(

@@ -397,10 +397,10 @@ class UiApi {
 	}
 
 	/**
-	 * Saves the Play tab (F22): the limits, the pick, the engines' order and their auto-join criteria, all or nothing,
-	 * then measures the enabled engines whose footprint is stale or missing, one after another; an engine unchanged since
-	 * it was measured keeps its footprint. Chess960 is refused for an engine whose options were read
-	 * and lack {@code UCI_Chess960}.
+	 * Saves the Play tab (F22): the limits, the pick, the engines' order and their auto-join criteria, all or nothing.
+	 * It measures nothing: an engine is measured when it is added or enabled and when its command or options change,
+	 * and all of them on request. Chess960 is refused for an engine whose options were read and lack
+	 * {@code UCI_Chess960}.
 	 */
 	private Mono<ServerResponse> savePlay(ServerRequest request) {
 		return unlocked().then(idle()).then(request.bodyToMono(PlayBody.class)).flatMap(body -> {
@@ -432,8 +432,7 @@ class UiApi {
 				}
 				return changed;
 			});
-		}).doOnNext(changed -> measurements.measureEnabled())
-			.flatMap(changed -> ServerResponse.accepted().contentType(MediaType.APPLICATION_JSON).bodyValue(view(changed)));
+		}).flatMap(changed -> ok(view(changed)));
 	}
 
 	/**
@@ -616,7 +615,7 @@ class UiApi {
 				processor.arch().label(), List.copyOf(processor.features()));
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
-				machineView, measurements.progress(), locked(), current.tray());
+				machineView, measurements.progress(), locked(), current.tray(), current.connectAtStart());
 	}
 
 	/** What a tournament may ask of an engine: MultiPV up to its maximum, Ponder and Chess960 (F14). */
@@ -761,9 +760,11 @@ class UiApi {
 	 * @param measuring the measurement that runs, {@code null} while none does (F22)
 	 * @param locked whether the configuration is locked because the client is connected (F22)
 	 * @param tray whether the client shows its icon in the tray or menu bar (F29)
+	 * @param connectAtStart the id of the server the client connects to after start, {@code null} for none (F25)
 	 */
 	record SettingsView(String file, List<EngineView> engines, LimitsProperties limits, List<ServerView> servers,
-			UiView ui, MachineView machine, Measurements.Progress measuring, boolean locked, boolean tray) {
+			UiView ui, MachineView machine, Measurements.Progress measuring, boolean locked, boolean tray,
+			String connectAtStart) {
 	}
 
 	/**

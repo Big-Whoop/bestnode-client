@@ -119,8 +119,9 @@ How a release is made and signed: [`docs/releasing.md`](docs/releasing.md).
 - **Play**: the hard limits of the machine (threads, memory, the auto-join share) and, per engine, the auto-join
   criteria: variants, time per side as base + 40 × increment, MultiPV, pondering, formats, games, whose tournaments
   (F21, F22). When a tournament with auto-join starts on a connected server and has a free slot, the server may enter
-  the engine. Saving measures every engine whose footprint is missing or out of date (a 3 s search); an engine is
-  announced to a server only once measured.
+  the engine. The client measures an engine's footprint (a 3 s search) when the engine is added or enabled, when its
+  command or options change; *Measure all again* measures every enabled engine anew, also one written into the
+  settings file by hand. An engine is announced to a server only once measured.
 - **Servers**: add the servers you play for, sign in, choose the one to connect to at start, and connect.
 - **General**: updates, *Run setup again*, start at login and the tray icon.
 

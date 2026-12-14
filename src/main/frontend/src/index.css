@@ -66,6 +66,11 @@
   --color-brand: var(--indigo-50);
 }
 
+/* Room for the scrollbar also on a short page, so that nothing moves sideways when the tab changes. */
+html {
+  scrollbar-gutter: stable;
+}
+
 /* The logo (Logo.tsx), as in the server's web UI. */
 :root {
   --logo-limb: var(--slate-24);

@@ -26,6 +26,8 @@ import reactor.core.publisher.Sinks;
  * each stored with the engine in the settings file. A measurement that fails keeps the engine unmeasured and marks it
  * with the reason until it is measured again. An engine whose footprint is current (same command, arguments, folder,
  * options and command file as when it was measured) keeps it and is not measured again, unless asked for explicitly.
+ * Engines are measured when one is added or enabled and when its command or options change, and all of them on
+ * request; the client starts no engine by itself at start, and saving the Play tab measures nothing.
  * Also checks the engines' command files after every change of the
  * settings, so that a footprint of a changed file counts as stale.
  */
@@ -72,11 +74,6 @@ public class Measurements implements SmartLifecycle {
 	/** Measures the engines again even where their footprint is current, one after another. */
 	public void measureAgain(List<String> engines) {
 		ask(engines, true);
-	}
-
-	/** Measures every enabled engine whose footprint is stale or missing, in the configured order. */
-	public void measureEnabled() {
-		measure(enabled());
 	}
 
 	/** Measures every enabled engine again, in the configured order, even where its footprint is current. */
