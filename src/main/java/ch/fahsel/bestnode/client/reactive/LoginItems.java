@@ -34,7 +34,7 @@ final class LoginItems {
 	static final String RUN_VALUE = "BestNode client";
 
 	/** {@code HKEY_CURRENT_USER}, a sign-extended 32-bit value on 64-bit Windows. */
-	private static final long HKEY_CURRENT_USER = 0x80000001L;
+	private static final long HKEY_CURRENT_USER = 0x80000001;
 
 	private static final int REG_SZ = 1;
 

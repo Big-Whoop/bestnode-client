@@ -73,6 +73,9 @@ public class Installs implements SmartLifecycle {
 
 	private final AtomicLong order = new AtomicLong();
 
+	/** What cancels each catalogue engine's job while it waits or downloads, by catalogue id. */
+	private final Map<String, Sinks.Empty<Void>> cancels = new ConcurrentHashMap<>();
+
 	private volatile Disposable running;
 
 	public Installs(Catalogue catalogue, Downloads downloads, LocalMachine machine, Settings settings,
@@ -135,12 +138,16 @@ public class Installs implements SmartLifecycle {
 
 	/** Deletes the files of a catalogue engine that is no longer configured; nothing for another engine. */
 	public Mono<Void> deleteFiles(String catalogueId) {
-		return Mono.defer(() -> installed(catalogueId).isPresent() || busy(catalogueId) ? Mono.empty()
+		return Mono.defer(() -> !CatalogueEngine.validId(catalogueId) || installed(catalogueId).isPresent()
+				|| busy(catalogueId) ? Mono.empty()
 				: machine.deleteTree(properties.folder().resolve(catalogueId)));
 	}
 
 	/** The bytes a catalogue engine's files take, 0 when it has none. */
 	public Mono<Long> size(String catalogueId) {
+		if (!CatalogueEngine.validId(catalogueId)) {
+			return Mono.error(new SettingsNotFoundException("the catalogue has no engine " + catalogueId));
+		}
 		return machine.size(properties.folder().resolve(catalogueId));
 	}
 
@@ -169,6 +176,19 @@ public class Installs implements SmartLifecycle {
 	/** A tick whenever a job is asked for or moves on. */
 	public Flux<Instant> changes() {
 		return changed.asFlux();
+	}
+
+	/**
+	 * Cancels the jobs that wait or download (F25: leaving the setup cancels its downloads); a job that unpacks or
+	 * tests its engine already ends as it would.
+	 */
+	public void cancel() {
+		views.values()
+			.stream()
+			.filter(view -> view.state() == State.QUEUED || view.state() == State.DOWNLOADING)
+			.map(view -> cancels.get(view.id()))
+			.filter(Objects::nonNull)
+			.forEach(Sinks.Empty::tryEmitEmpty);
 	}
 
 	/** Whether a job waits or runs. */
@@ -209,9 +229,21 @@ public class Installs implements SmartLifecycle {
 		return Integer.MIN_VALUE + 2100;
 	}
 
+	/**
+	 * Asks for the job, unless the catalogue engine has one that waits or runs: the check and the claim are one step,
+	 * so that a second request at the same moment is refused.
+	 *
+	 * @throws SettingsConflictException when the engine has a job that has not ended
+	 */
 	private void ask(Job job) {
-		views.put(job.id(), new InstallView(order.incrementAndGet(), job.id(), job.kind(), State.QUEUED, null, 0, 0,
-				job.key(), null));
+		InstallView queued = new InstallView(order.incrementAndGet(), job.id(), job.kind(), State.QUEUED, null, 0, 0,
+				job.key(), null);
+		InstallView now = views.compute(job.id(),
+				(id, before) -> before == null || before.state().ended() ? queued : before);
+		if (now != queued) {
+			throw new SettingsConflictException(job.id() + " is being installed or updated; wait until that ends");
+		}
+		cancels.put(job.id(), Sinks.empty());
 		changed();
 		synchronized (jobs) {
 			jobs.tryEmitNext(job);
@@ -278,11 +310,14 @@ public class Installs implements SmartLifecycle {
 		LOG.info("Downloading the {} build of {} {} from {}", build.name(), engine.name(), engine.version(),
 				build.url());
 		state(engine.id(), view -> view.downloading(build.name(), 0, build.size()));
-		Mono<Path> unpacked = downloads
-			.download(build, download, bytes -> state(engine.id(), view -> view.downloading(build.name(), bytes,
-					build.size())))
+		Mono<Path> downloaded = downloads.download(build, download,
+				bytes -> state(engine.id(), view -> view.downloading(build.name(), bytes, build.size())));
+		Mono<Path> cancelled = Mono.defer(() -> cancels.getOrDefault(engine.id(), Sinks.empty()).asMono())
+			.then(Mono.error(() -> new CatalogueException("cancelled")));
+		Mono<Path> unpacked = Mono.firstWithSignal(downloaded, cancelled)
 			.doOnSuccess(done -> state(engine.id(), view -> view.with(State.UNPACKING, null)))
-			.flatMap(file -> machine.unpack(file, build.archiveKind(), build.executable(), program));
+			.flatMap(file -> machine.unpack(file, build.archiveKind(), build.executable(), program)
+				.onErrorResume(error -> deleteFolder(engine, folder, original).then(Mono.error(error))));
 		return unpacked.flatMap(file -> configure(engine, build, file, updated))
 			.flatMap(key -> test(engine, key).thenReturn(key)
 				.onErrorResume(error -> undo(engine, key, original, folder).then(Mono.error(error))));
@@ -327,10 +362,28 @@ public class Installs implements SmartLifecycle {
 				return current;
 			}
 			return original == null ? current.withoutEngine(key) : current.withEngine(key, after -> original);
-		}).then(machine.deleteTree(folder)).onErrorResume(error -> {
+		}).then(deleteFolder(engine, folder, original)).onErrorResume(error -> {
 			LOG.warn("{} could not be taken back: {}", engine.name(), error.toString());
 			return Mono.empty();
 		});
+	}
+
+	/**
+	 * Deletes a failed version's folder, unless the engine as it was before still uses it: after a step back, an update
+	 * to the same version again goes to the folder its previous version lives in.
+	 */
+	private Mono<Void> deleteFolder(CatalogueEngine engine, Path folder, EngineProperties.Engine original) {
+		boolean used = original != null && (inside(original.command(), folder)
+				|| original.catalogue() != null && inside(original.catalogue().previous(), folder));
+		return used ? Mono.empty() : machine.deleteTree(folder).onErrorResume(error -> {
+			LOG.warn("{}'s folder {} could not be deleted: {}", engine.name(), folder, error.toString());
+			return Mono.empty();
+		});
+	}
+
+	private static boolean inside(String command, Path folder) {
+		return command != null && Path.of(command).toAbsolutePath().normalize()
+			.startsWith(folder.toAbsolutePath().normalize());
 	}
 
 	/** Downloads the catalogue's version next to the installed one and switches to it; keeps the one before. */

@@ -30,6 +30,11 @@ public record CatalogueEngine(String id, String name, String version, String des
 
 	private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
 
+	/** Whether the text is a catalogue id, so that it can name a folder. */
+	public static boolean validId(String id) {
+		return id != null && ID.matcher(id).matches();
+	}
+
 	/** @throws IllegalArgumentException naming what breaks the catalogue's rules */
 	public CatalogueEngine {
 		if (id == null || !ID.matcher(id).matches()) {
@@ -100,7 +105,9 @@ public record CatalogueEngine(String id, String name, String version, String des
 			if (size <= 0) {
 				throw new IllegalArgumentException("the build " + name + " has no size");
 			}
-			if (executable.contains("..") || executable.startsWith("/")) {
+			String normal = executable.replace('\\', '/');
+			if (normal.isBlank() || normal.startsWith("/") || normal.matches("^[A-Za-z]:.*")
+					|| ("/" + normal + "/").contains("/../")) {
 				throw new IllegalArgumentException("the build " + name + "'s executable " + executable + " is not safe");
 			}
 		}
@@ -122,7 +129,7 @@ public record CatalogueEngine(String id, String name, String version, String des
 
 		/** The file name the program is saved under: the last part of its path in the archive. */
 		public String fileName() {
-			int slash = executable.lastIndexOf('/');
+			int slash = Math.max(executable.lastIndexOf('/'), executable.lastIndexOf('\\'));
 			return slash < 0 ? executable : executable.substring(slash + 1);
 		}
 	}

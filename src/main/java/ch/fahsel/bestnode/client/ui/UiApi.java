@@ -139,6 +139,8 @@ class UiApi {
 			.GET("/api/catalogue/{id}/size", request -> installs.size(request.pathVariable("id"))
 				.flatMap(bytes -> ok(new SizeView(bytes))))
 			.POST("/api/catalogue/install", this::install)
+			.POST("/api/catalogue/cancel", request -> Mono.fromRunnable(installs::cancel)
+				.then(ServerResponse.accepted().build()))
 			.GET("/api/setup", this::setupView)
 			.PUT("/api/setup/share", this::saveShare)
 			.PUT("/api/setup/play", this::savePlaySetup)
@@ -427,7 +429,9 @@ class UiApi {
 	private Mono<Void> idle() {
 		return Mono.defer(() -> measurements.measuring()
 				? Mono.error(new SettingsConflictException("the engines are being measured; wait until that ends"))
-				: Mono.empty());
+				: installs.busy()
+						? Mono.error(new SettingsConflictException("engines are being installed; wait until that ends"))
+						: Mono.empty());
 	}
 
 	/** Whether the client is connected or on its way to or from a server (F22). */

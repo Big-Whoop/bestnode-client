@@ -289,7 +289,7 @@ public final class LocalMachine implements AutoCloseable {
 			}
 			Path cpuinfo = Path.of("/proc/cpuinfo");
 			return Files.isRegularFile(cpuinfo) ? ProcessorReport.ofCpuinfo(Files.readString(cpuinfo))
-					: new ProcessorReport(null, Set.of(), false, null, null);
+					: new ProcessorReport(null, Set.of(), false, null, null, null);
 		}).subscribeOn(scheduler);
 	}
 

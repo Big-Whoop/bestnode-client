@@ -96,6 +96,7 @@ export const api = {
   catalogueSize: (id: string) => call<{ bytes: number }>('GET', `/api/catalogue/${enc(id)}/size`),
   /** Answers 202 at once; the progress comes as catalogue events. */
   install: (ids: string[]) => call<void>('POST', '/api/catalogue/install', { ids }),
+  cancelInstalls: () => call<void>('POST', '/api/catalogue/cancel', {}),
   updateEngine: (key: string) => call<void>('POST', `/api/engines/${enc(key)}/update`, {}),
   previousEngine: (key: string) => call<void>('POST', `/api/engines/${enc(key)}/previous`, {}),
   setup: () => call<SetupView>('GET', '/api/setup'),

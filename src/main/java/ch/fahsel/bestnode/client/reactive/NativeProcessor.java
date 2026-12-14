@@ -55,6 +55,12 @@ final class NativeProcessor {
 
 	private static final int RRF_RT_REG_SZ = 0x2;
 
+	/** {@code RelationProcessorCore} of {@code LOGICAL_PROCESSOR_RELATIONSHIP}. */
+	private static final int RELATION_PROCESSOR_CORE = 0;
+
+	/** Room for the core records of a few thousand cores. */
+	private static final int CORE_BUFFER = 256 * 1024;
+
 	private static final Pattern WINDOWS_FAMILY = Pattern.compile("Family ([0-9]{1,4})");
 
 	private NativeProcessor() {
@@ -68,6 +74,7 @@ final class NativeProcessor {
 	static ProcessorReport windows(String identifier) {
 		Set<String> flags = new HashSet<>();
 		String name = null;
+		Integer cores = null;
 		try (Arena arena = Arena.ofConfined()) {
 			Linker linker = Linker.nativeLinker();
 			SymbolLookup kernel32 = SymbolLookup.libraryLookup("kernel32", arena);
@@ -78,13 +85,44 @@ final class NativeProcessor {
 					flags.addAll(feature.getValue());
 				}
 			}
+			cores = windowsCores(linker, kernel32, arena).orElse(null);
 			name = windowsName(linker, arena).orElse(null);
 		}
 		catch (Throwable unanswered) {
 			// an older Windows without the call, or no access: what was answered stays
 			LOG.debug("Windows did not tell everything about the processor: {}", unanswered.toString());
 		}
-		return new ProcessorReport(name, flags, amd(identifier), family(identifier), null);
+		return new ProcessorReport(name, flags, amd(identifier), family(identifier), null, cores);
+	}
+
+	/**
+	 * The physical cores: the records {@code GetLogicalProcessorInformationEx} returns for
+	 * {@code RelationProcessorCore}, one per core in every processor group.
+	 */
+	private static Optional<Integer> windowsCores(Linker linker, SymbolLookup kernel32, Arena arena) throws Throwable {
+		MethodHandle information = linker.downcallHandle(kernel32.findOrThrow("GetLogicalProcessorInformationEx"),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+						ValueLayout.ADDRESS));
+		MemorySegment buffer = arena.allocate(CORE_BUFFER, 8);
+		MemorySegment length = arena.allocate(ValueLayout.JAVA_INT);
+		length.set(ValueLayout.JAVA_INT, 0, CORE_BUFFER);
+		if ((int) information.invokeExact(RELATION_PROCESSOR_CORE, buffer, length) == 0) {
+			return Optional.empty();
+		}
+		int end = length.get(ValueLayout.JAVA_INT, 0);
+		int cores = 0;
+		int offset = 0;
+		while (offset + 8 <= end) {
+			int size = buffer.get(ValueLayout.JAVA_INT, offset + 4);
+			if (size <= 0) {
+				break;
+			}
+			if (buffer.get(ValueLayout.JAVA_INT, offset) == RELATION_PROCESSOR_CORE) {
+				cores++;
+			}
+			offset += size;
+		}
+		return cores > 0 ? Optional.of(cores) : Optional.empty();
 	}
 
 	private static Optional<String> windowsName(Linker linker, Arena arena) throws Throwable {
@@ -108,6 +146,7 @@ final class NativeProcessor {
 		Set<String> flags = new HashSet<>();
 		String name = null;
 		String vendor = null;
+		Integer cores = null;
 		try (Arena arena = Arena.ofConfined()) {
 			Linker linker = Linker.nativeLinker();
 			MethodHandle sysctl = linker.downcallHandle(linker.defaultLookup().findOrThrow("sysctlbyname"),
@@ -123,6 +162,13 @@ final class NativeProcessor {
 					flags.add(feature.getValue());
 				}
 			}
+			MemorySegment physical = arena.allocate(ValueLayout.JAVA_LONG);
+			MemorySegment physicalLength = arena.allocate(ValueLayout.JAVA_LONG);
+			physicalLength.set(ValueLayout.JAVA_LONG, 0, 8);
+			if ((int) sysctl.invokeExact(arena.allocateFrom("hw.physicalcpu"), physical, physicalLength,
+					MemorySegment.NULL, 0L) == 0 && physical.get(ValueLayout.JAVA_INT, 0) > 0) {
+				cores = physical.get(ValueLayout.JAVA_INT, 0);
+			}
 			name = macString(sysctl, arena, "machdep.cpu.brand_string").orElse(null);
 			vendor = macString(sysctl, arena, "machdep.cpu.vendor").orElse(null);
 		}
@@ -134,7 +180,7 @@ final class NativeProcessor {
 			// every Mac with SSE4.2 has POPCNT; macOS names no key for it
 			flags.add("popcnt");
 		}
-		return new ProcessorReport(name, flags, "AuthenticAMD".equals(vendor), null, null);
+		return new ProcessorReport(name, flags, "AuthenticAMD".equals(vendor), null, null, cores);
 	}
 
 	private static Optional<String> macString(MethodHandle sysctl, Arena arena, String key) throws Throwable {

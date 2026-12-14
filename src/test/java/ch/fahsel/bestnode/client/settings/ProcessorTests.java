@@ -91,8 +91,8 @@ class ProcessorTests {
 	@Test
 	void windowsAnswersMapToTheSameLevels() {
 		ProcessorReport zen2 = new ProcessorReport("AMD Ryzen 7 3700X 8-Core Processor",
-				Set.of("ssse3", "sse4_2", "popcnt", "avx2", "bmi2", "fma"), true, 23, null);
-		ProcessorReport noAvx = new ProcessorReport(null, Set.of(), false, null, null);
+				Set.of("ssse3", "sse4_2", "popcnt", "avx2", "bmi2", "fma"), true, 23, null, null);
+		ProcessorReport noAvx = new ProcessorReport(null, Set.of(), false, null, null, null);
 
 		assertThat(Processors.of(zen2, Processor.Os.WINDOWS, Processor.Arch.X86_64).features())
 			.containsExactlyInAnyOrder("x86-64", "x86-64-v2", "x86-64-v3", "slow-pext");

@@ -49,7 +49,7 @@ public class MachineHardware implements HardwareSource, SmartLifecycle {
 		started = true;
 		reading = machine.processor().subscribe(report -> {
 			Hardware hardware = Hardware.ofThisMachine(
-					report.cpuinfo() == null ? null : Hardware.physicalCores(report.cpuinfo()));
+					report.cpuinfo() == null ? report.cores() : Hardware.physicalCores(report.cpuinfo()));
 			known.set(hardware);
 			Processor found = Processors.of(report, Processor.Os.current(), Processor.Arch.current());
 			processor.set(found);

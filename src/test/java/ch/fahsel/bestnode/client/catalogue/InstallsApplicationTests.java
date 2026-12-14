@@ -1,12 +1,14 @@
 package ch.fahsel.bestnode.client.catalogue;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import ch.fahsel.bestnode.client.engine.CatalogueEntry;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.FakeEngines;
 import ch.fahsel.bestnode.client.settings.Settings;
+import ch.fahsel.bestnode.client.settings.SettingsConflictException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -49,7 +51,8 @@ class InstallsApplicationTests {
 		.route(routes -> routes.get("/{file}", (request, response) -> {
 			byte[] content = FILES.get(request.param("file"));
 			return content == null ? response.status(404).send() : response.sendByteArray(Mono.just(content));
-		}))
+		}).get("/slow/{file}", (request, response) -> response.sendByteArray(Mono.delay(Duration.ofSeconds(60))
+			.map(ignored -> FILES.get(request.param("file"))))))
 		.bindNow();
 
 	private static final AtomicReference<List<CatalogueEngine>> CATALOGUE = new AtomicReference<>(List.of());
@@ -87,7 +90,7 @@ class InstallsApplicationTests {
 		installs.install(List.of("fake")).block(Duration.ofSeconds(10));
 		await().atMost(Duration.ofSeconds(90)).until(() -> !installs.busy());
 
-		assertThat(installs.jobs()).singleElement().satisfies(job -> {
+		assertThat(installs.jobs()).filteredOn(job -> job.id().equals("fake")).singleElement().satisfies(job -> {
 			assertThat(job.state()).as(job.failure()).isEqualTo(Installs.State.DONE);
 			assertThat(job.build()).isEqualTo("safe");
 		});
@@ -115,6 +118,37 @@ class InstallsApplicationTests {
 		assertThat(back.command()).isEqualTo(engine.command());
 		assertThat(back.catalogue().version()).isEqualTo("1");
 		assertThat(back.catalogue().previousVersion()).isEqualTo("2");
+
+		// a failed update to that version again keeps the folder the step back can return to
+		CATALOGUE.set(List.of(engine("fake", "2", "Another",
+				build("safe", "none", "fake-2b", fakeEngine(), "engine-2b"))));
+		installs.update(engine.name());
+		await().atMost(Duration.ofSeconds(90)).until(() -> !installs.busy());
+		assertThat(installs.jobs()).filteredOn(job -> job.id().equals("fake")).singleElement()
+			.satisfies(job -> assertThat(job.state()).isEqualTo(Installs.State.FAILED));
+		assertThat(installed("fake")).isEqualTo(back);
+		assertThat(Path.of(back.catalogue().previous())).exists();
+	}
+
+	@Test
+	void refusesASecondJobAndCancelsADownload() {
+		CatalogueEngine.Build fast = build("only", "none", "slow-engine", fakeEngine(), "slow");
+		CatalogueEngine.Build slow = new CatalogueEngine.Build(fast.name(), fast.os(), fast.arch(), fast.requires(),
+				fast.avoid(), fast.archive(), URI.create("http://127.0.0.1:" + SERVER.port() + "/slow/slow-engine"),
+				fast.sha256(), fast.size(), fast.executable());
+		CATALOGUE.set(List.of(engine("slow", "1", "FakeEngine", slow)));
+		installs.install(List.of("slow")).block(Duration.ofSeconds(10));
+		assertThatThrownBy(() -> installs.install(List.of("slow")).block(Duration.ofSeconds(10)))
+			.isInstanceOf(SettingsConflictException.class);
+
+		installs.cancel();
+		await().atMost(Duration.ofSeconds(20)).until(() -> !installs.busy());
+		assertThat(installs.jobs()).filteredOn(job -> job.id().equals("slow")).singleElement().satisfies(job -> {
+			assertThat(job.state()).isEqualTo(Installs.State.FAILED);
+			assertThat(job.failure()).isEqualTo("cancelled");
+		});
+		assertThat(settings.current().engines()).noneMatch(each -> each.catalogue() != null
+				&& each.catalogue().id().equals("slow"));
 	}
 
 	@Test

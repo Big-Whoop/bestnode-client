@@ -60,7 +60,14 @@ export function App() {
             </span>
           </span>
           <span className="text-muted-foreground text-sm">Setup</span>
-          <a className="text-link ml-auto text-sm hover:underline" href="#/status">
+          <a
+            className="text-link ml-auto text-sm hover:underline"
+            href="#/status"
+            onClick={() => {
+              // leaving the setup cancels its downloads (F25)
+              api.cancelInstalls().catch(() => undefined);
+            }}
+          >
             Leave setup
           </a>
         </header>
