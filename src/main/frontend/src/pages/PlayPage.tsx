@@ -438,7 +438,7 @@ export function PlayPage({
                 <th className={th} rowSpan={2}>
                   Pondering
                 </th>
-                <th className={cn(th, 'text-center')} colSpan={2}>
+                <th className={cn(th, 'text-center')} colSpan={3}>
                   Format
                 </th>
                 <th className={th} rowSpan={2}>
@@ -458,6 +458,9 @@ export function PlayPage({
                 <th className={th}>RR</th>
                 <th className={th} title="Field of a gauntlet; auto-join never fills challenger slots">
                   Gauntlet
+                </th>
+                <th className={th} title="Swiss: paired by score, round by round">
+                  Swiss
                 </th>
               </tr>
             </thead>
@@ -505,7 +508,7 @@ export function PlayPage({
               {engines.length === 0 && (
                 <tr data-no-engines>
                   <td />
-                  <td colSpan={14} className="text-muted-foreground px-1.5 py-3">
+                  <td colSpan={15} className="text-muted-foreground px-1.5 py-3">
                     No engine yet. Add the UCI engines of this machine on the{' '}
                     <a href="#/engines" className="text-link hover:underline">
                       Engines
@@ -608,6 +611,7 @@ export function PlayPage({
                     </Cell>
                     {list('formats', 'round-robin')}
                     {list('formats', 'gauntlet')}
+                    {list('formats', 'swiss')}
                     {text('maxGames')}
                     {text('owners')}
                   </tr>

@@ -21,6 +21,7 @@ export const VARIANTS = [
 export const FORMATS = [
   { value: 'round-robin', label: 'Round robin' },
   { value: 'gauntlet', label: 'Gauntlet' },
+  { value: 'swiss', label: 'Swiss' },
 ];
 
 /** The criteria as the form edits them: numbers and times as typed text, owners as one comma-separated line. */
