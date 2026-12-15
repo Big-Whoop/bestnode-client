@@ -50,6 +50,7 @@ const LABEL: Record<Key, string> = {
   variants: 'Variant',
   minTime: 'Time per side from',
   maxTime: 'Time per side up to',
+  moveTime: 'Time per move',
   maxMultiPv: 'MultiPV up to',
   ponder: 'Pondering',
   formats: 'Format',
@@ -430,6 +431,11 @@ export function PlayPage({
                 <th className={cn(th, 'text-center')} colSpan={2} title="Base time + 40 × increment: 1+0 = 1:00, 3+2 = 4:20, 10+0.1 = 10:04">
                   Time per side
                 </th>
+                <th className={th} rowSpan={2} title="Joins tournaments with a fixed time per move (UCI movetime)">
+                  Time per
+                  <br />
+                  move
+                </th>
                 <th className={th} rowSpan={2}>
                   MultiPV
                   <br />
@@ -482,7 +488,15 @@ export function PlayPage({
                     <TriBox state={listState(column('variants'), variant.value)} onChange={(checked) => setList('variants', variant.value, checked)} />
                   </Cell>
                 ))}
-                {(['minTime', 'maxTime', 'maxMultiPv'] as const).map((field) => allText(field))}
+                {(['minTime', 'maxTime'] as const).map((field) => allText(field))}
+                <Cell>
+                  <TriBox
+                    state={column('moveTime')}
+                    title="Let every engine join tournaments with a time per move, or none"
+                    onChange={(value) => setAll('moveTime', value)}
+                  />
+                </Cell>
+                {allText('maxMultiPv')}
                 <Cell>
                   <Select
                     className="w-24"
@@ -505,7 +519,7 @@ export function PlayPage({
               {engines.length === 0 && (
                 <tr data-no-engines>
                   <td />
-                  <td colSpan={14} className="text-muted-foreground px-1.5 py-3">
+                  <td colSpan={15} className="text-muted-foreground px-1.5 py-3">
                     No engine yet. Add the UCI engines of this machine on the{' '}
                     <a href="#/engines" className="text-link hover:underline">
                       Engines
@@ -598,6 +612,13 @@ export function PlayPage({
                     {list('variants', 'chess960', noChess960(engine), noChess960(engine) ? 'Chess960 needs an engine with UCI_Chess960' : undefined)}
                     {text('minTime')}
                     {text('maxTime')}
+                    <Cell changed={changed('moveTime')} dim={dim}>
+                      <TriBox
+                        state={row.moveTime}
+                        title="Joins tournaments with a fixed time per move"
+                        onChange={(checked) => set(engine.key, 'moveTime', checked)}
+                      />
+                    </Cell>
                     {text('maxMultiPv')}
                     <Cell changed={changed('ponder')} dim={dim}>
                       <Select className="w-24" value={row.ponder} onChange={(event) => set(engine.key, 'ponder', event.target.value as Row['ponder'])}>

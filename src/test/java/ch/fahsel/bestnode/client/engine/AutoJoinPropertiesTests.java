@@ -58,4 +58,14 @@ class AutoJoinPropertiesTests {
 		assertThat(new AutoJoinProperties(true, null, null, null, 9, null, null, null, null).problem())
 			.hasValueSatisfying(problem -> assertThat(problem).startsWith("max-multi-pv:"));
 	}
+
+	@Test
+	void joinsTournamentsWithATimePerMoveUnlessTurnedOff() {
+		var any = new AutoJoinProperties(true, null, null, null, null, null, null, null, null);
+		assertThat(any.joinsMoveTime()).isTrue();
+		assertThat(any.criteria().orElseThrow().moveTime()).isNull();
+		var not = new AutoJoinProperties(true, null, null, null, null, null, null, null, null, false);
+		assertThat(not.joinsMoveTime()).isFalse();
+		assertThat(not.criteria().orElseThrow().moveTime()).isFalse();
+	}
 }

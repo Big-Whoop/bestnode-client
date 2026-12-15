@@ -55,6 +55,26 @@ public final class UciCommands {
 		return "go ponder" + go(whiteTime, blackTime, whiteIncrement, blackIncrement).substring("go".length());
 	}
 
+	/**
+	 * {@code go wtime <ms> btime <ms> winc <ms> binc <ms>} with {@code movestogo <n>} in a stage with moves, or
+	 * {@code go movetime <ms>} with a time per move (F35); a negative time is sent as 0.
+	 */
+	public static String go(Duration whiteTime, Duration blackTime, Duration whiteIncrement, Duration blackIncrement,
+			Integer movesToGo, Duration moveTime) {
+		if (moveTime != null) {
+			return "go movetime " + millis(moveTime);
+		}
+		String clock = go(whiteTime, blackTime, whiteIncrement, blackIncrement);
+		return movesToGo == null ? clock : clock + " movestogo " + Math.max(1, movesToGo);
+	}
+
+	/** {@link #go(Duration, Duration, Duration, Duration, Integer, Duration)} as {@code go ponder ...} (F35). */
+	public static String goPonder(Duration whiteTime, Duration blackTime, Duration whiteIncrement,
+			Duration blackIncrement, Integer movesToGo, Duration moveTime) {
+		return "go ponder" + go(whiteTime, blackTime, whiteIncrement, blackIncrement, movesToGo, moveTime)
+			.substring("go".length());
+	}
+
 	private static long millis(Duration duration) {
 		return Math.max(0, duration.toMillis());
 	}

@@ -181,6 +181,8 @@ export interface AutoJoin {
   formats: string[];
   maxGames: number | null;
   owners: string[];
+  /** Whether it joins tournaments with a fixed time per move (F35); null or absent means yes. */
+  moveTime?: boolean | null;
 }
 
 export interface ServerView {

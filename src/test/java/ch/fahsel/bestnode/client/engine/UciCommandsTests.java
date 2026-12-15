@@ -138,4 +138,22 @@ class UciCommandsTests {
 		assertThat(UciCommands.goPonder(Duration.ofSeconds(61), Duration.ofSeconds(59), Duration.ofSeconds(1),
 				Duration.ofMillis(-1))).isEqualTo("go ponder wtime 61000 btime 59000 winc 1000 binc 0");
 	}
+
+	@Test
+	void sendsMovesToTheControlAndATimePerMove() {
+		assertThat(UciCommands.go(Duration.ofSeconds(300), Duration.ofSeconds(290), Duration.ZERO, Duration.ZERO, 12, null))
+			.isEqualTo("go wtime 300000 btime 290000 winc 0 binc 0 movestogo 12");
+		assertThat(UciCommands.go(Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofSeconds(1),
+				Duration.ofSeconds(1), null, null))
+			.isEqualTo("go wtime 60000 btime 60000 winc 1000 binc 1000");
+		assertThat(UciCommands.go(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ZERO, Duration.ZERO, null,
+				Duration.ofSeconds(5)))
+			.isEqualTo("go movetime 5000");
+		assertThat(UciCommands.goPonder(Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ZERO, Duration.ZERO, null,
+				Duration.ofMillis(2500)))
+			.isEqualTo("go ponder movetime 2500");
+		assertThat(UciCommands.goPonder(Duration.ofSeconds(9), Duration.ofSeconds(8), Duration.ZERO, Duration.ZERO, 3,
+				null))
+			.isEqualTo("go ponder wtime 9000 btime 8000 winc 0 binc 0 movestogo 3");
+	}
 }

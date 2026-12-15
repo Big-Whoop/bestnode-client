@@ -154,10 +154,11 @@ class SettingsFileTests {
 				      variants: [standard]
 				      max-seconds-per-side: 604
 				      ponder: off
+				      move-time: false
 				""");
 		var engine = binder(file).bindOrCreate("bestnode", EngineProperties.class).engines().getFirst();
 		assertThat(engine.autoJoin())
-			.isEqualTo(new AutoJoinProperties(true, List.of("standard"), null, 604, null, "off", null, null, null));
+			.isEqualTo(new AutoJoinProperties(true, List.of("standard"), null, 604, null, "off", null, null, null, false));
 	}
 
 	@Test
