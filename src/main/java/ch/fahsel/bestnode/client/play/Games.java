@@ -518,9 +518,14 @@ public class Games {
 					answered.bestMove().move());
 			return Flux.just(answered.bestMove());
 		}
+		String conflict = conflict(go);
+		if (conflict != null) {
+			return Flux.just(end(assign, conflict));
+		}
 		String position = UciCommands.position(seating.start(), moves);
 		String goLine = UciCommands.go(Duration.ofMillis(go.whiteMs()), Duration.ofMillis(go.blackMs()),
-				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
+				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()), go.movesToGo(),
+				go.moveTimeMs() == null ? null : Duration.ofMillis(go.moveTimeMs()));
 		long remaining = assign.color() == Color.WHITE ? go.whiteMs() : go.blackMs();
 		Duration limit = Duration.ofMillis(Math.max(0, remaining)).plus(catalog.engines().uci().bestmoveGrace()).plus(PATIENCE);
 		return Flux.defer(() -> {
@@ -585,6 +590,20 @@ public class Games {
 		});
 	}
 
+	/** Why a {@code go} cannot be sent to an engine, or {@code null}: its fields of F35 contradict each other. */
+	static String conflict(Go go) {
+		if (go.moveTimeMs() != null && go.movesToGo() != null) {
+			return "the server sent both a time per move and moves to the control";
+		}
+		if (go.moveTimeMs() != null && go.moveTimeMs() <= 0) {
+			return "the server sent a time per move that is not positive";
+		}
+		if (go.movesToGo() != null && go.movesToGo() < 1) {
+			return "the server sent moves to the control below 1";
+		}
+		return null;
+	}
+
 	/**
 	 * Lets the engine think on the opponent's time, in the position after its move and the reply it expects,
 	 * with the clocks of the last {@code go}, its own less the time it took and plus its increment. Its {@code info} is sent, marked as
@@ -604,10 +623,14 @@ public class Games {
 		// The mover's clock as the server will show it, near enough: the last go's time, less the time the move
 		// took, plus the increment.
 		long took = move.took().toMillis();
+		// In a stage with moves the engine has one move fewer to the control; at the control the next stage's time is
+		// not known here, so the ponder search goes without movestogo (F35). A time per move stays the same.
+		Integer movesToGo = go.movesToGo() == null || go.movesToGo() <= 1 ? null : go.movesToGo() - 1;
 		String goPonder = UciCommands.goPonder(
 				Duration.ofMillis(white ? go.whiteMs() - took + go.whiteIncrementMs() : go.whiteMs()),
 				Duration.ofMillis(white ? go.blackMs() : go.blackMs() - took + go.blackIncrementMs()),
-				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()));
+				Duration.ofMillis(go.whiteIncrementMs()), Duration.ofMillis(go.blackIncrementMs()), movesToGo,
+				go.moveTimeMs() == null ? null : Duration.ofMillis(go.moveTimeMs()));
 		Flux<SeatMessage> infos = engine.lines()
 			.filter(text -> text.startsWith("info "))
 			.mapNotNull(text -> InfoParser.parse(text, assign.gameId(), assign.color(), expected.size(), true)

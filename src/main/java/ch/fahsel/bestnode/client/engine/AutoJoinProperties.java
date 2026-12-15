@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * {@code bestnode.engines[].auto-join}: which tournaments the engine joins by itself when they start (F21, ADR 0033 of
@@ -21,21 +22,36 @@ import java.util.regex.Pattern;
  * @param formats the tournament formats, as the server names them; empty for all
  * @param maxGames the most games in one tournament
  * @param owners the users whose tournaments it joins; empty for anyone's
+ * @param moveTime whether it joins tournaments with a fixed time per move (F35); {@code null} means yes
  */
 public record AutoJoinProperties(boolean enabled, List<String> variants, Integer minSecondsPerSide,
 		Integer maxSecondsPerSide, Integer maxMultiPv, String ponder, List<String> formats, Integer maxGames,
-		List<String> owners) {
+		List<String> owners, Boolean moveTime) {
 
 	private static final Pattern FORMAT = Pattern.compile("[a-z][a-z-]{0,39}");
 
 	private static final Pattern CAMEL = Pattern.compile("([a-z])([A-Z])");
 
+	@ConstructorBinding
 	public AutoJoinProperties {
 		variants = variants == null ? List.of() : List.copyOf(variants);
 		formats = formats == null ? List.of() : List.copyOf(formats);
 		owners = owners == null ? List.of() : List.copyOf(owners);
 		// YAML reads an unquoted on and off as booleans
 		ponder = "true".equals(ponder) ? "on" : "false".equals(ponder) ? "off" : ponder;
+	}
+
+	/** Criteria from before F35, which join tournaments with a time per move. */
+	public AutoJoinProperties(boolean enabled, List<String> variants, Integer minSecondsPerSide,
+			Integer maxSecondsPerSide, Integer maxMultiPv, String ponder, List<String> formats, Integer maxGames,
+			List<String> owners) {
+		this(enabled, variants, minSecondsPerSide, maxSecondsPerSide, maxMultiPv, ponder, formats, maxGames, owners,
+				null);
+	}
+
+	/** Whether it joins tournaments with a fixed time per move (F35). */
+	public boolean joinsMoveTime() {
+		return !Boolean.FALSE.equals(moveTime);
 	}
 
 	/** The criteria as the protocol carries them, or empty when the engine does not join by itself. */
@@ -47,7 +63,8 @@ public record AutoJoinProperties(boolean enabled, List<String> variants, Integer
 				variants.isEmpty() ? null : variants.stream().map(variant -> Variant.of(variant).orElse(null)).toList(),
 				minSecondsPerSide, maxSecondsPerSide, maxMultiPv,
 				ponder == null || ponder.isBlank() ? null : AutoJoin.Ponder.of(ponder).orElse(null),
-				formats.isEmpty() ? null : formats, maxGames, owners.isEmpty() ? null : owners));
+				formats.isEmpty() ? null : formats, maxGames, owners.isEmpty() ? null : owners,
+				joinsMoveTime() ? null : Boolean.FALSE));
 	}
 
 	/**
@@ -74,7 +91,7 @@ public record AutoJoinProperties(boolean enabled, List<String> variants, Integer
 			return format;
 		}
 		return new AutoJoin(null, minSecondsPerSide, maxSecondsPerSide, maxMultiPv, null, null, maxGames,
-				owners.isEmpty() ? null : owners)
+				owners.isEmpty() ? null : owners, null)
 			.problem()
 			.map(problem -> kebab(problem.substring("autoJoin.".length())));
 	}

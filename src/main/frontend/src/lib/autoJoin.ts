@@ -11,6 +11,7 @@ export const AUTO_JOIN_OFF: AutoJoin = {
   formats: [],
   maxGames: null,
   owners: [],
+  moveTime: null,
 };
 
 export const VARIANTS = [
@@ -34,6 +35,8 @@ export interface AutoJoinForm {
   formats: string[];
   maxGames: string;
   owners: string;
+  /** Joins tournaments with a fixed time per move (F35); on by default. */
+  moveTime: boolean;
 }
 
 /** Seconds as `m:ss`, or `h:mm:ss` from an hour on. */
@@ -84,6 +87,7 @@ export function formOf(autoJoin: AutoJoin | undefined): AutoJoinForm {
     formats: criteria.formats,
     maxGames: criteria.maxGames === null ? '' : String(criteria.maxGames),
     owners: criteria.owners.join(', '),
+    moveTime: criteria.moveTime !== false,
   };
 }
 
@@ -101,6 +105,7 @@ export function autoJoinOf(form: AutoJoinForm): AutoJoin {
       .split(',')
       .map((owner) => owner.trim())
       .filter((owner) => owner !== ''),
+    moveTime: form.moveTime ? null : false,
   };
 }
 
@@ -155,6 +160,9 @@ export function summary(autoJoin: AutoJoin | undefined): string {
           ? `from ${formatTime(min)} per side`
           : `up to ${formatTime(max)} per side`,
     );
+  }
+  if (autoJoin.moveTime === false) {
+    parts.push('no time per move');
   }
   if (autoJoin.maxMultiPv !== null) {
     parts.push(`MultiPV ≤ ${autoJoin.maxMultiPv}`);

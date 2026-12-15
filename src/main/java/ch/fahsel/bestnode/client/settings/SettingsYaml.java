@@ -99,6 +99,7 @@ final class SettingsYaml {
 		putIfSet(map, "formats", autoJoin.formats().isEmpty() ? null : autoJoin.formats());
 		putIfSet(map, "max-games", autoJoin.maxGames());
 		putIfSet(map, "owners", autoJoin.owners().isEmpty() ? null : autoJoin.owners());
+		putIfSet(map, "move-time", autoJoin.joinsMoveTime() ? null : Boolean.FALSE);
 		return map;
 	}
 
