@@ -262,7 +262,9 @@ public class ServerLink {
 				boolean changeable = hello.protocol().minor() >= LimitsCheck.SINCE_MINOR;
 				Settings.Announcement announced = changeable ? announcement
 						: new Settings.Announcement(settings.configuredLimits(), null);
-				outbound.send(new Engines(withCriteria(descriptions), announced.limits(), announced.lowering()));
+				// the processor is part of a setup in the server's rankings (protocol 0.18, F46); older servers ignore it
+				outbound.send(new Engines(withCriteria(descriptions), announced.limits(), announced.lowering(),
+						settings.processor().name()));
 				live.set(new Live(server.id(), outbound, changeable));
 				table.signedIn();
 				return settings.connected(server.id(), announced, changeable).onErrorResume(error -> {

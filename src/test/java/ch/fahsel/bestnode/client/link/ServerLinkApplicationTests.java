@@ -106,6 +106,8 @@ class ServerLinkApplicationTests {
 		assertThat(engines.engines()).allSatisfy(engine -> assertThat(engine.footprint()).isEqualTo(new Footprint(1, 100)));
 		assertThat(engines.engines().getFirst().threads()).as("the fake engine's default Threads").isEqualTo(1);
 		assertThat(engines.engines()).allSatisfy(engine -> assertThat(engine.autoJoin()).isNull());
+		// F46: the processor, part of a setup in the server's rankings
+		assertThat(engines.processor()).isEqualTo(settings.processor().name());
 
 		SERVER.send(new Ping(42));
 		assertThat(SERVER.next(Pong.class, WAIT).nonce()).isEqualTo(42);
