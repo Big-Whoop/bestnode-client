@@ -18,6 +18,7 @@ import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Maintenance;
 import ch.fahsel.bestnode.protocol.Hello;
 import ch.fahsel.bestnode.protocol.Limits;
+import ch.fahsel.bestnode.protocol.LimitsChange;
 import ch.fahsel.bestnode.protocol.LimitsCheck;
 import ch.fahsel.bestnode.protocol.LimitsImpact;
 import ch.fahsel.bestnode.protocol.LimitsState;
@@ -163,13 +164,15 @@ public class ServerLink {
 			}
 			UUID requestId = UUID.randomUUID();
 			Message sent = request.apply(requestId);
-			return limitsAnswers.asFlux()
-				.filter(answer -> requestId.equals(requestId(answer)))
+			Mono<Message> answer = limitsAnswers.asFlux()
+				.filter(each -> requestId.equals(requestId(each)))
 				.next()
 				.doOnSubscribe(subscription -> now.outbound().send(sent))
 				.timeout(LIMITS_TIMEOUT)
 				.onErrorMap(TimeoutException.class,
 						ex -> new LimitsUnavailableException("the server did not answer within " + LIMITS_TIMEOUT.toSeconds() + " s"));
+			// a raise frees room the server may assign before its answer arrives
+			return sent instanceof LimitsChange change ? settings.asking(change.limits(), answer) : answer;
 		});
 	}
 
@@ -262,14 +265,20 @@ public class ServerLink {
 				outbound.send(new Engines(withCriteria(descriptions), announced.limits(), announced.lowering()));
 				live.set(new Live(server.id(), outbound, changeable));
 				table.signedIn();
-				return settings.connected(server.id(), announced, changeable);
+				return settings.connected(server.id(), announced, changeable).onErrorResume(error -> {
+					LOG.warn("The limits in force on {} could not be remembered: {}", server.id(), error.getMessage());
+					return Mono.empty();
+				});
 			}
 			case LimitsState state -> {
 				LOG.info("{}: the limits in force are {} threads and {} MB{}", server.id(), state.current().threads(),
 						state.current().memoryMb(), state.lowering() == null ? ""
 								: ", lowering to " + state.lowering().limits().threads() + " threads and "
 										+ state.lowering().limits().memoryMb() + " MB");
-				return settings.inForce(server.id(), state).then(Mono.fromRunnable(() -> limitsAnswers.tryEmitNext(state)));
+				return settings.inForce(server.id(), state).onErrorResume(error -> {
+					LOG.warn("The limits in force on {} could not be remembered: {}", server.id(), error.getMessage());
+					return Mono.empty();
+				}).then(Mono.fromRunnable(() -> limitsAnswers.tryEmitNext(state)));
 			}
 			case LimitsImpact impact -> limitsAnswers.tryEmitNext(impact);
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));

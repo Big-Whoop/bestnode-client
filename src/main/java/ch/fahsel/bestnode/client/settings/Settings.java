@@ -54,6 +54,12 @@ public class Settings implements EngineCatalog, MachineLimits {
 	/** The limits in force on the server the client is connected to, as it last said (F44); empty while offline. */
 	private final AtomicReference<Optional<InForce>> inForce = new AtomicReference<>(Optional.empty());
 
+	/**
+	 * The limits of a change sent to the server and not answered yet (F44): the server may assign the games a raise
+	 * makes room for before its answer arrives, so the guard admits up to them meanwhile.
+	 */
+	private final AtomicReference<Optional<Limits>> asked = new AtomicReference<>(Optional.empty());
+
 	/** The stamps of the engines' command files, by engine, as last checked (F22). */
 	private final Map<String, String> binaries = new ConcurrentHashMap<>();
 
@@ -97,7 +103,39 @@ public class Settings implements EngineCatalog, MachineLimits {
 	 */
 	@Override
 	public Limits limits() {
-		return inForce.get().map(InForce::current).orElseGet(this::configuredLimits);
+		Optional<InForce> live = inForce.get();
+		if (live.isEmpty()) {
+			return configuredLimits();
+		}
+		Limits limits = live.get().current();
+		Lowering lowering = live.get().lowering();
+		if (lowering != null && lowering.when() == Lowering.When.AFTER_GAMES) {
+			// the running games exceed the new limits by design until they end; the server starts none beyond them
+			Optional<ServerLimitsProperties.ServerLimits> before = current().serverLimits()
+				.of(live.get().server())
+				.filter(known -> known.lowering() != null);
+			if (before.isPresent()) {
+				limits = atLeast(limits, before.get().limits(limits.autoJoinPick()));
+			}
+		}
+		Optional<Limits> change = asked.get();
+		return change.isPresent() ? atLeast(limits, change.get()) : limits;
+	}
+
+	/**
+	 * Lets the guard admit up to these limits while the server has not answered the change that asks for them (F44).
+	 */
+	public <T> Mono<T> asking(Limits limits, Mono<T> change) {
+		return Mono.defer(() -> {
+			asked.set(Optional.of(limits));
+			return change.doFinally(signal -> asked.set(Optional.empty()));
+		});
+	}
+
+	/** The larger of both in threads, memory and the auto-join share. */
+	private static Limits atLeast(Limits limits, Limits other) {
+		return new Limits(Math.max(limits.threads(), other.threads()), Math.max(limits.memoryMb(), other.memoryMb()),
+				Math.max(limits.autoJoinPercent(), other.autoJoinPercent()), limits.autoJoinPick());
 	}
 
 	/** The limits as set, automatic values resolved on this machine. */

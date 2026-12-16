@@ -325,7 +325,7 @@ class UiApi {
 			if (body.share() == null) {
 				throw new IllegalArgumentException("share must be little, half or most");
 			}
-			return settings.update(current -> current.withLimits(body.share().limits(current.limits(),
+			return settings.update(current -> current.withLimitsSetOffline(body.share().limits(current.limits(),
 					settings.hardware())));
 		}).flatMap(changed -> ok(view(changed)));
 	}
@@ -453,7 +453,7 @@ class UiApi {
 				criteria.keySet().forEach(name -> current.engine(name)
 					.orElseThrow(() -> new IllegalArgumentException("auto-join: no engine named " + name)));
 				LimitsBody limits = body.limits() == null ? new LimitsBody(null, null, null) : body.limits();
-				ClientSettings changed = current.withLimits(new LimitsProperties(current.limits().announced(),
+				ClientSettings changed = current.withLimitsSetOffline(new LimitsProperties(current.limits().announced(),
 						limits.threads(), limits.memoryGb(), limits.autoJoinPercent(), body.autoJoinPick()));
 				if (body.order() != null) {
 					changed = changed.withOrder(body.order());
@@ -475,8 +475,8 @@ class UiApi {
 		return changeable().then(Mono.defer(() -> {
 			ClientSettings current = settings.current();
 			lockedPartProblem(body, current).ifPresent(problem -> {
-				throw new SettingsConflictException(
-						"Disconnect first: engines and auto-join are locked while connected (" + problem + ").");
+				LOG.info("Refusing to change {} while connected", problem);
+				throw new SettingsConflictException("Disconnect first: engines and auto-join are locked while connected.");
 			});
 			LimitsProperties changed = limitsOf(body.limits(), current);
 			Limits target = settings.resolved(changed);

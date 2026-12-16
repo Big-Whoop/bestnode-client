@@ -143,6 +143,15 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 				connectAtStart, tray, serverLimits);
 	}
 
+	/**
+	 * With the limits set while offline (F44): a pending lowering after the running games turns into one after the
+	 * running tournaments, because the owner chose to lose games only for the limits they lowered to then.
+	 */
+	public ClientSettings withLimitsSetOffline(LimitsProperties changed) {
+		ClientSettings set = withLimits(changed);
+		return changed.equals(limits) ? set : set.withServerLimits(serverLimits.afterTournaments());
+	}
+
 	public ClientSettings withLimits(LimitsProperties changed) {
 		return new ClientSettings(engines, changed, servers, connectAtStart, tray, serverLimits);
 	}

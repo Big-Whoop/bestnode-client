@@ -51,6 +51,17 @@ public record ServerLimitsProperties(@DefaultValue List<ServerLimits> serverLimi
 			.toList());
 	}
 
+	/**
+	 * With every lowering after the running games turned into one after the running tournaments (F44): for limits set
+	 * again while offline, which the owner agreed to lose nothing for.
+	 */
+	public ServerLimitsProperties afterTournaments() {
+		return new ServerLimitsProperties(serverLimits.stream()
+			.map(each -> "after-games".equals(each.lowering()) ? new ServerLimits(each.server(), each.threads(),
+					each.memoryMb(), each.autoJoinPercent(), "after-tournaments", List.of()) : each)
+			.toList());
+	}
+
 	/** Without the entry of this server. */
 	public ServerLimitsProperties without(String server) {
 		return new ServerLimitsProperties(serverLimits.stream().filter(each -> !each.server().equals(server)).toList());

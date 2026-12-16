@@ -31,6 +31,7 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.FileSystemResource;
+import reactor.core.publisher.Mono;
 
 /** The settings file: written by the UI, read back by the client's own configuration binding. */
 class SettingsFileTests {
@@ -189,6 +190,36 @@ class SettingsFileTests {
 
 		settings.disconnected("homelab");
 		assertThat(settings.inForce()).isEmpty();
+	}
+
+	@Test
+	void theGuardAdmitsWhatARaiseAsksForBeforeTheServerAnswersAndTheLimitsBeforeALoweringAfterTheGames() {
+		Settings settings = settings();
+		Limits two = settings.configuredLimits();
+		settings.connected("homelab", new Settings.Announcement(two, null), true).block();
+		var raised = new Limits(6, two.memoryMb(), two.autoJoinPercent(), two.autoJoinPick());
+		assertThat(settings.asking(raised, Mono.fromSupplier(() -> settings.limits().threads())).block()).isEqualTo(6);
+		assertThat(settings.limits().threads()).isEqualTo(2);
+
+		// after the running games: 8 before, 2 in force; the running games may still come back
+		var before = new Limits(8, 16384, 50, Limits.AutoJoinPick.FIRST);
+		settings.update(current -> current.withServerLimits(ServerLimitsProperties.none()
+			.with(ServerLimitsProperties.ServerLimits.lowering("homelab", before, new Lowering(two, Lowering.When.AFTER_GAMES)))))
+			.block();
+		settings.inForce("homelab", new LimitsState(null, two, new Lowering(two, Lowering.When.AFTER_GAMES))).block();
+		assertThat(settings.limits().threads()).isEqualTo(8);
+	}
+
+	@Test
+	void limitsSetAgainOfflineTurnALoweringAfterTheGamesIntoOneAfterTheTournaments() {
+		var lowering = new Lowering(new Limits(2, 4096, 50), Lowering.When.AFTER_GAMES);
+		ClientSettings settings = settings().current().withServerLimits(ServerLimitsProperties.none()
+			.with(ServerLimitsProperties.ServerLimits.lowering("homelab", new Limits(8, 16384, 50), lowering)));
+
+		assertThat(settings.withLimitsSetOffline(settings.limits()).serverLimits().of("homelab").orElseThrow().lowering())
+			.isEqualTo("after-games");
+		assertThat(settings.withLimitsSetOffline(new LimitsProperties(null, 1, null, null, null)).serverLimits()
+			.of("homelab").orElseThrow().lowering()).isEqualTo("after-tournaments");
 	}
 
 	@Test
