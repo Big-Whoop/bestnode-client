@@ -24,6 +24,14 @@ when reachable from the network, for everyone on it.
   and is written, readable only by the user, next to the settings file; wrong keys are limited per address. On
   loopback there is no key (amended 2026-12-12, Peter: "Mach das Secret auf http://localhost:8357 weg"): every
   program and user of the machine can use the UI, web pages in the browser still cannot.
+- A browser let in beyond loopback stays remembered across restarts (amended 2026-12-16, Peter: "ohne sich Browser zu
+  merken, die er bereits kennt. Letzteres bitte ändern"): the session its cookie holds is 32 random bytes kept in
+  `ui-session` next to the settings file, readable only by the user, and the cookie lasts 400 days (the longest
+  browsers keep one), renewed whenever the browser opens the UI. *Forget other browsers* makes a new session and
+  hands it only to the browser that asked; deleting the file and restarting forgets all. A remembered browser that
+  opens an address with an earlier start's key is let in without the key being checked. One session for all
+  browsers rather than one per browser: forgetting is all or nothing, which is enough for a few browsers of one user.
+  The cookie is named per port, so a new `bestnode.ui.port` forgets the browsers too.
 - Beyond loopback the UI is plain HTTP and is meant for a trusted network only; the client says so at WARN.
 - The settings the UI edits live in one YAML file in the client's own property format, imported at startup and
   rewritten atomically, readable only by the user, on every save. The client still starts only programs from its
@@ -38,7 +46,7 @@ when reachable from the network, for everyone on it.
 
 - "It never accepts a connection" in `CLAUDE.md` becomes "it accepts connections only for its web UI, from a
   browser on loopback, or one holding the start key beyond it".
-- Whoever can read the traffic of a UI bound beyond loopback can take the key; TLS for the UI would be a later
-  decision.
+- Whoever can read the traffic of a UI bound beyond loopback can take the key, and since 2026-12-16 the cookie, which
+  stays valid across restarts until the browsers are forgotten; TLS for the UI would be a later decision.
 - A client restarted on a machine without a desktop needs someone to open its UI (SSH tunnel, or the address it
   logs) and connect.

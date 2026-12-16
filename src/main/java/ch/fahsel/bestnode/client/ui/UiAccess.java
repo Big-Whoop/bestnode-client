@@ -19,11 +19,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.http.ResponseCookie;
 
 /**
- * Who may use the web UI: a browser that opened it with this start's key and holds the session cookie it got for
- * it, through a host name the UI answers to. Wrong keys are counted per address; after
- * {@value #WRONG_KEYS_ALLOWED} within a minute the address is refused for a minute.
+ * Who may use the web UI: a browser that opened it once with a start's key and holds the session cookie it got for
+ * it, through a host name the UI answers to. The session is kept next to the settings file, so that the client
+ * remembers the browsers it let in across restarts until they are forgotten (Peter, 2026-12-16). Wrong keys are
+ * counted per address; after {@value #WRONG_KEYS_ALLOWED} within a minute the address is refused for a minute.
  */
 final class UiAccess {
 
@@ -38,7 +40,11 @@ final class UiAccess {
 
 	private final String key = random();
 
-	private final String session = random();
+	/** How long a browser stays remembered after it last opened the UI; the longest that browsers keep a cookie. */
+	static final Duration REMEMBERED = Duration.ofDays(400);
+
+	/** The session the remembered browsers hold, null until it is read or made at the start. */
+	private volatile String session;
 
 	private final Clock clock;
 
@@ -67,8 +73,40 @@ final class UiAccess {
 		return key;
 	}
 
-	String session() {
-		return session;
+	/** Takes the session the remembered browsers hold: the saved one at the start, a new one when they are forgotten. */
+	void remember(String session) {
+		if (!wellFormed(session)) {
+			throw new IllegalArgumentException("not a session made by the client");
+		}
+		this.session = session;
+	}
+
+	/** A new session; every browser that holds an older one is forgotten once it is remembered instead. */
+	static String newSession() {
+		return random();
+	}
+
+	/** Whether a saved session is one that {@link #newSession()} makes: 32 bytes, URL-safe Base64 without padding. */
+	static boolean wellFormed(String session) {
+		return session != null && session.matches("[A-Za-z0-9_-]{43}");
+	}
+
+	/** The cookie that lets a browser in with the current session, kept by the browser for {@link #REMEMBERED}. */
+	ResponseCookie sessionCookie() {
+		return sessionCookie(session);
+	}
+
+	/**
+	 * The cookie with a session the browser presented: renewing it never hands a browser forgotten meanwhile the
+	 * session that replaced its own.
+	 */
+	ResponseCookie sessionCookie(String value) {
+		return ResponseCookie.from(cookie, value)
+			.httpOnly(true)
+			.sameSite("Strict")
+			.path("/")
+			.maxAge(REMEMBERED)
+			.build();
 	}
 
 	/**
@@ -116,7 +154,8 @@ final class UiAccess {
 	}
 
 	boolean validSession(String cookie) {
-		return cookie != null && equal(cookie, session);
+		String current = session;
+		return cookie != null && current != null && equal(cookie, current);
 	}
 
 	/** Whether this address gave too many wrong keys recently. */

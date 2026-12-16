@@ -150,6 +150,8 @@ export const api = {
   connectAtStart: (id: string, enabled: boolean) =>
     call<Settings>('PUT', `/api/servers/${enc(id)}/connect-at-start`, { enabled }),
   quit: () => call<void>('POST', '/api/quit', {}),
+  /** Beyond loopback: forgets every browser the UI let in but this one. */
+  forgetBrowsers: () => call<void>('POST', '/api/browsers/forget', {}),
   update: () => call<UpdateView>('GET', '/api/update'),
   checkUpdate: () => call<void>('POST', '/api/update/check', {}),
   installUpdate: () => call<void>('POST', '/api/update/install', {}),

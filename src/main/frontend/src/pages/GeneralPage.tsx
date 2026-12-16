@@ -13,6 +13,12 @@ export function GeneralPage({ settings, update, maintenance }: { settings: Setti
   const { machine } = settings;
   const [loginItem, setLoginItem] = useState<LoginItem | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [forgotten, setForgotten] = useState<string | null>(null);
+  const forgetBrowsers = () =>
+    api
+      .forgetBrowsers()
+      .then(() => setForgotten('Every other browser was forgotten and needs the key of a start again.'))
+      .catch((e: Error) => setForgotten(e.message));
   useEffect(() => {
     api
       .setup()
@@ -45,6 +51,17 @@ export function GeneralPage({ settings, update, maintenance }: { settings: Setti
             Web UI: <span className="font-mono">{settings.ui.address}:{settings.ui.port}</span>
             {!settings.ui.loopback && <span className="text-warning"> reachable from the network over plain HTTP</span>}
           </p>
+          {!settings.ui.loopback && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">
+                Browsers let in with a start&apos;s key are remembered across restarts until they have not opened the UI for 400 days.
+              </span>
+              <Button variant="outline" onClick={forgetBrowsers}>
+                Forget other browsers
+              </Button>
+              {forgotten && <span className="text-muted-foreground">{forgotten}</span>}
+            </div>
+          )}
           <p>
             This machine: {machineText(machine)}
             {machine.memoryMb > 0 && `, ${memoryText(machine.memoryMb)} memory`}. The limits are on the{' '}
