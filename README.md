@@ -139,6 +139,7 @@ Everything is in `.bestnode` in your home folder (`%USERPROFILE%\.bestnode` on W
 | `engines/<id>/<version>/` | engines downloaded from the catalogue |
 | `app/` | downloaded client updates and which version runs |
 | `ui-key` | the address of the running web UI, with its key when the UI listens beyond this machine (below) |
+| `ui-session` | beyond this machine only: the secret of the cookie the remembered browsers hold (below); readable only by you |
 
 ### Uninstall
 
@@ -204,8 +205,11 @@ key: anything running on this machine can use it, but web pages in the browser c
 then open `http://localhost:8357`) or start the client with `--bestnode.ui.address=0.0.0.0`: the UI then answers to
 the machine's host name and addresses (and the names in `bestnode.ui.allowed-hosts`), and it needs a key: each start
 creates one, logs one address with it per interface and writes it to `ui-key` next to the settings file; the browser
-that opens such an address gets a cookie for this start, and 10 wrong keys within a minute lock an address out for a
-minute. It is plain HTTP: whoever can read the traffic can take the key, so use this only in a trusted network (home
+that opens such an address gets a cookie, and 10 wrong keys within a minute lock an address out for a minute. The
+client remembers a browser it let in across restarts (the cookie's secret is in `ui-session` next to the settings
+file), until the browser has not opened the UI for 400 days or *Forget other browsers* on the General tab (or
+deleting `ui-session` and restarting) forgets it; an address with an earlier start's key still opens the UI in a
+remembered browser. It is plain HTTP: whoever can read the traffic can take the key, so use this only in a trusted network (home
 LAN, VPN).
 
 ## The engine catalogue

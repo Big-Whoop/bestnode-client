@@ -11,16 +11,20 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.codec.json.JacksonJsonDecoder;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
 import org.springframework.http.server.reactive.HttpHandler;
 import org.springframework.http.server.reactive.ReactorHttpHandlerAdapter;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.HandlerStrategies;
+import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.RouterFunctions;
+import org.springframework.web.reactive.function.server.ServerResponse;
 import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
@@ -31,7 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Starts the web UI (F10, ADR 1003) when the client starts, unless it plays self-play: it takes the lock next to
  * the settings file, listens on {@code bestnode.ui.address} and {@code bestnode.ui.port}, writes the address (beyond
- * loopback with this start's key) to {@code ui-key} next to the settings file, logs it and opens the default browser on it. When
+ * loopback with this start's key) to {@code ui-key} next to the settings file, logs it and opens the default browser on it.
+ * Beyond loopback the browsers it let in are remembered across starts through {@code ui-session} next to it. When
  * another client already holds the lock, it opens the browser on that client's UI instead and exits with 0.
  */
 @Component
@@ -89,8 +94,9 @@ public class UiServer implements SmartLifecycle {
 		Path folder = settings.file().getParent();
 		Path lock = folder.resolve("ui.lock");
 		Path keyFile = folder.resolve("ui-key");
+		Path sessionFile = folder.resolve("ui-session");
 		running = machine.lock(lock)
-			.flatMap(ours -> ours ? serve(keyFile) : handOver(keyFile))
+			.flatMap(ours -> ours ? remembered(sessionFile).then(serve(keyFile, sessionFile)) : handOver(keyFile))
 			.subscribe(ignored -> {
 			}, error -> {
 				if (portInUse(error)) {
@@ -133,13 +139,48 @@ public class UiServer implements SmartLifecycle {
 		return access;
 	}
 
-	private Mono<Void> serve(Path keyFile) {
+	/**
+	 * Takes the session of the browsers let in at earlier starts from {@code ui-session} next to the settings file, or
+	 * makes and saves one; only beyond loopback, where browsers need one (Peter, 2026-12-16).
+	 */
+	private Mono<Void> remembered(Path sessionFile) {
+		if (!access.keyNeeded()) {
+			return Mono.empty();
+		}
+		return machine.read(sessionFile).flatMap(saved -> {
+			Optional<String> session = saved.map(String::strip).filter(UiAccess::wellFormed);
+			if (session.isPresent()) {
+				return Mono.just(session.get());
+			}
+			String made = UiAccess.newSession();
+			return machine.replace(sessionFile, () -> made).thenReturn(made);
+		}).doOnNext(access::remember).then();
+	}
+
+	/** {@code POST /api/browsers/forget} forgets every browser but the one that asks, which gets the new session. */
+	private RouterFunction<ServerResponse> browsers(Path sessionFile) {
+		return RouterFunctions.route()
+			.POST("/api/browsers/forget", request -> {
+				if (!access.keyNeeded()) {
+					return UiGuard.problem(HttpStatus.CONFLICT, "on loopback the UI remembers no browsers");
+				}
+				String made = UiAccess.newSession();
+				return machine.replace(sessionFile, () -> made)
+					.then(Mono.fromRunnable(() -> access.remember(made)))
+					.doOnSuccess(ignored -> LOG.info("The web UI forgot every browser but the one that asked"))
+					.then(Mono.defer(() -> ServerResponse.noContent().cookie(access.sessionCookie()).build()));
+			})
+			.build();
+	}
+
+	private Mono<Void> serve(Path keyFile, Path sessionFile) {
 		// The UI's files are read once, so a new build that replaces the jar of a running client leaves them served.
 		return machine.classPathFiles("static").flatMap(files -> {
 			if (!files.containsKey("index.html")) {
 				LOG.warn("The web UI's files are missing from this build (static/index.html); only its API answers");
 			}
-			HttpHandler handler = RouterFunctions.toHttpHandler(api.routes(files).filter(new UiGuard(access)), strategies);
+			HttpHandler handler = RouterFunctions.toHttpHandler(
+					browsers(sessionFile).and(api.routes(files)).filter(new UiGuard(access)), strategies);
 			HttpServer server = HttpServer.create()
 				.bindAddress(() -> new InetSocketAddress(properties.address(), properties.port()))
 				.handle(new ReactorHttpHandlerAdapter(handler));

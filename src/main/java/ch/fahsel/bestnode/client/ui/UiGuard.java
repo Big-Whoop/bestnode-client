@@ -8,7 +8,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseCookie;
 import org.springframework.web.reactive.function.server.HandlerFilterFunction;
 import org.springframework.web.reactive.function.server.HandlerFunction;
 import org.springframework.web.reactive.function.server.ServerRequest;
@@ -19,7 +18,9 @@ import reactor.core.publisher.Mono;
  * Checks every request to the web UI before it is handled (spec F10, "Protecting the UI"): an allowed
  * {@code Host}; for a request that changes something an {@code Origin} of the UI itself and a JSON body; then the
  * session cookie, which only {@code GET /?key=<this start's key>} hands out, when the UI is bound beyond loopback;
- * on loopback no key is needed (Peter, 2026-12-12).
+ * on loopback no key is needed (Peter, 2026-12-12). The cookie outlives restarts: a browser let in once stays
+ * remembered until it has not opened the UI for {@link UiAccess#REMEMBERED} or the browsers are forgotten (Peter,
+ * 2026-12-16).
  */
 final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerResponse> {
 
@@ -29,8 +30,8 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 			<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
 			<title>BestNode client</title></head><body style="font-family: system-ui, sans-serif; margin: 2rem">
 			<h1>BestNode client</h1>
-			<p>This browser has not been let in. Open the address with the key that the client wrote to its log at
-			startup, or start the client again on this machine: it opens the UI in the default browser.</p>
+			<p>This browser has not been let in, or was forgotten. Open the address with the key that the client wrote to
+			its log at startup, or start the client again on this machine: it opens the UI in the default browser.</p>
 			</body></html>
 			""";
 
@@ -62,17 +63,26 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 			return reading && request.path().equals("/") && request.queryParam("key").isPresent()
 					? ServerResponse.seeOther(URI.create("/")).build() : next.handle(request);
 		}
-		if (reading && request.path().equals("/") && request.queryParam("key").isPresent()) {
+		boolean entering = reading && request.path().equals("/") && request.queryParam("key").isPresent();
+		HttpCookie cookie = request.cookies().getFirst(access.cookie());
+		if (cookie != null && access.validSession(cookie.getValue())) {
+			if (entering) {
+				// a remembered browser with an address of an earlier start, e.g. a bookmark, needs no key
+				return ServerResponse.seeOther(URI.create("/")).cookie(access.sessionCookie()).build();
+			}
+			if (reading && request.path().equals("/")) {
+				// a browser that opens the UI stays remembered for as long again
+				request.exchange().getResponse().addCookie(access.sessionCookie());
+			}
+			return next.handle(request);
+		}
+		if (entering) {
 			return enter(request.queryParam("key").get(), address);
 		}
-		HttpCookie cookie = request.cookies().getFirst(access.cookie());
-		if (cookie == null || !access.validSession(cookie.getValue())) {
-			if (request.path().startsWith("/api/")) {
-				return problem(HttpStatus.UNAUTHORIZED, "open the UI with the address the client logged at startup");
-			}
-			return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
+		if (request.path().startsWith("/api/")) {
+			return problem(HttpStatus.UNAUTHORIZED, "open the UI with the address the client logged at startup");
 		}
-		return next.handle(request);
+		return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
 	}
 
 	private Mono<ServerResponse> enter(String key, String address) {
@@ -82,12 +92,7 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 		if (!access.checkKey(key, address)) {
 			return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
 		}
-		ResponseCookie cookie = ResponseCookie.from(access.cookie(), access.session())
-			.httpOnly(true)
-			.sameSite("Strict")
-			.path("/")
-			.build();
-		return ServerResponse.seeOther(URI.create("/")).cookie(cookie).build();
+		return ServerResponse.seeOther(URI.create("/")).cookie(access.sessionCookie()).build();
 	}
 
 	static Mono<ServerResponse> problem(HttpStatus status, String message) {
