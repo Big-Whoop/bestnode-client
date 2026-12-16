@@ -64,6 +64,8 @@ public class Connections implements SmartLifecycle {
 
 	private final DeviceAuthorization authorization;
 
+	private final ServerAddress address;
+
 	private final Settings settings;
 
 	private final ServerProperties legacy;
@@ -90,9 +92,10 @@ public class Connections implements SmartLifecycle {
 
 	private volatile boolean started;
 
-	public Connections(ServerLink link, DeviceAuthorization authorization, Settings settings, ServerProperties legacy,
-			LocalMachine machine) {
+	public Connections(ServerLink link, DeviceAuthorization authorization, ServerAddress address, Settings settings,
+			ServerProperties legacy, LocalMachine machine) {
 		this.link = link;
+		this.address = address;
 		this.machine = machine;
 		this.authorization = authorization;
 		this.settings = settings;
@@ -203,7 +206,8 @@ public class Connections implements SmartLifecycle {
 		}
 		LOG.info("Disconnecting from {}", current.server());
 		set(ConnectionState.offline(current.server(), clock.instant(),
-				current.phase() == ConnectionState.Phase.AUTHORIZING ? "the authorization was cancelled" : "disconnected"));
+				current.phase() == ConnectionState.Phase.AUTHORIZING ? ConnectionState.CANCELLED
+						: ConnectionState.DISCONNECTED));
 		emit(new Command(null, false, false, false));
 	}
 
@@ -241,6 +245,31 @@ public class Connections implements SmartLifecycle {
 		if (!command.connect()) {
 			return Flux.empty();
 		}
+		return moved(command.server()).defaultIfEmpty(command.server())
+			.flatMapMany(server -> connect(new Command(server, true, command.authorize(), command.signInOnly())));
+	}
+
+	/**
+	 * The server with the address its site moved to for good, written to the settings file; empty when it did not
+	 * move.
+	 */
+	private Mono<ServersProperties.Server> moved(ServersProperties.Server server) {
+		String id = server.id();
+		return address.moved(server)
+			.flatMap(url -> settings.update(current -> current.server(id)
+					.map(stored -> current.withServer(id, new ServersProperties.Server(id, url, stored.name(),
+							stored.token(), stored.connectTimeout())))
+					.orElse(current))
+				.doOnNext(changed -> LOG.info("{} moved from {} to {}; the new address is in {}", id, server.url(), url,
+						settings.file()))
+				.flatMap(changed -> Mono.justOrEmpty(changed.server(id))))
+			.onErrorResume(error -> {
+				LOG.warn("The new address of {} could not be saved: {}", id, error.getMessage());
+				return Mono.empty();
+			});
+	}
+
+	private Flux<Void> connect(Command command) {
 		if (command.authorize()) {
 			return authorized(command.server()).flatMapMany(approved -> {
 				if (command.signInOnly()) {
@@ -250,7 +279,7 @@ public class Connections implements SmartLifecycle {
 						.withAccount(approved.account()));
 					return Flux.empty();
 				}
-				return run(new Command(approved.server(), true, false, false));
+				return connect(new Command(approved.server(), true, false, false));
 			});
 		}
 		// Each attempt yields the server to try next, or nothing; expand loops without nesting the attempts. The

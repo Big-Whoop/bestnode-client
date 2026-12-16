@@ -44,6 +44,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.server.HttpServer;
 
 /**
  * Connecting by hand (F10): one server at a time, disconnecting now or after the running games, a refusal, a
@@ -63,6 +65,15 @@ class ConnectionsApplicationTests {
 	private static final FakeServer GONE = new FakeServer();
 
 	private static final Path PIDS = temporary().resolve("pids");
+
+	/** A site that moved for good to {@link #SERVER}, as www.bestnode.org to play.bestnode.org. */
+	private static final DisposableServer MOVED = HttpServer.create()
+		.host("127.0.0.1")
+		.port(0)
+		.handle((request, response) -> response.status(301)
+			.header("Location", "http://127.0.0.1:" + SERVER.url().getPort() + "/")
+			.send())
+		.bindNow();
 
 	@Autowired
 	private Connections connections;
@@ -93,6 +104,9 @@ class ConnectionsApplicationTests {
 		registry.add("bestnode.servers[2].id", () -> "gone");
 		registry.add("bestnode.servers[2].name", () -> "box-3");
 		registry.add("bestnode.servers[2].url", () -> GONE.url().toString());
+		registry.add("bestnode.servers[3].id", () -> "moved");
+		registry.add("bestnode.servers[3].name", () -> "box-3");
+		registry.add("bestnode.servers[3].url", () -> "ws://127.0.0.1:" + MOVED.port() + "/ws/client");
 		registry.add("bestnode.server.url", () -> "ws://legacy.example:8080/ws/client");
 	}
 
@@ -106,6 +120,7 @@ class ConnectionsApplicationTests {
 	static void stopServer() {
 		SERVER.close();
 		GONE.close();
+		MOVED.disposeNow();
 		FakeEngines.pids(PIDS).forEach(pid -> ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly));
 	}
 
@@ -125,6 +140,14 @@ class ConnectionsApplicationTests {
 		signIn();
 		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
 		assertThat(connections.state().software()).isEqualTo("bestnode-server");
+	}
+
+	@Test
+	void connectsWhereASiteMovedForGoodAndKeepsTheNewAddress() {
+		connections.connect("moved");
+		signIn();
+		assertThat(connections.state().server()).isEqualTo("moved");
+		assertThat(settings.current().server("moved").orElseThrow().url()).isEqualTo(SERVER.url());
 	}
 
 	@Test

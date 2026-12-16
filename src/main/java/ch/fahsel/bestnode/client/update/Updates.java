@@ -41,8 +41,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * does), then asks the launcher to close this version and start the new one in the same JVM.
  * <p>
  * A version started by the launcher after an update writes {@code started} once it answers and, when the version
- * before it was connected, it signed in again; one that does not within {@code bestnode.update.start-timeout} marks
- * itself broken and the launcher returns to the previous one. Automatic installation (on unless {@code manual} exists
+ * before it was connected, it signed in again (or the user disconnected it); one that does not within
+ * {@code bestnode.update.start-timeout}, or that the server refused, marks itself broken and the launcher returns to
+ * the previous one. Automatic installation (on unless {@code manual} exists
  * in the app folder) installs a ready version by itself, at most once a day.
  */
 @Component
@@ -386,7 +387,11 @@ public class Updates implements SmartLifecycle {
 		});
 	}
 
-	/** Connects to the server, as the version before was, and completes once it is connected. */
+	/**
+	 * Connects to the server, as the version before was, and completes once it is connected, or once the user
+	 * disconnected; fails when the server refused this version, the connection was lost before it signed in or the
+	 * server could not be reached.
+	 */
 	private Mono<Void> reconnect(String id) {
 		Mono<Void> connect = Mono.defer(() -> {
 			if (!connections.state().active() && !id.equals(settings.current().connectAtStart())) {
@@ -404,8 +409,18 @@ public class Updates implements SmartLifecycle {
 				.filter(state -> id.equals(state.server()))
 				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED || !state.active())
 				.next()
-				.flatMap(state -> state.phase() == ConnectionState.Phase.CONNECTED ? Mono.<Void>empty()
-						: Mono.error(new UpdateException("it could not connect to " + id + " again: " + state.reason()))));
+				.flatMap(state -> {
+					if (state.phase() == ConnectionState.Phase.CONNECTED) {
+						return Mono.<Void>empty();
+					}
+					if (state.disconnectedByUser()) {
+						// no fault of this version
+						LOG.info("The user disconnected from {} before it connected again; the start of BestNode "
+								+ "client {} counts", id, version);
+						return Mono.<Void>empty();
+					}
+					return Mono.error(new UpdateException("it could not connect to " + id + " again: " + state.reason()));
+				}));
 	}
 
 	/**
