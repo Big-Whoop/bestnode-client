@@ -2,9 +2,12 @@ package ch.fahsel.bestnode.client.reactive;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** The one entry each system reads at login (F25). */
 class LoginItemsTests {
@@ -47,6 +50,31 @@ class LoginItemsTests {
 		assertThat(LoginItems.content(LoginItems.Platform.WINDOWS, Path.of("C:/Program Files/BestNode/BestNode.exe")))
 			.endsWith("BestNode.exe\" --bestnode.ui.open-browser=false")
 			.startsWith("\"");
+	}
+
+	@Test
+	void readsBackTheProgramAnEntryStarts() {
+		Path linux = Path.of("/home/anna/My $Apps/100%/BestNode Client/bin/BestNode Client");
+		assertThat(LoginItems.target(LoginItems.Platform.LINUX, LoginItems.content(LoginItems.Platform.LINUX, linux)))
+			.contains(linux);
+		Path mac = Path.of("/Applications/BestNode & Co.app/Contents/MacOS/BestNode Client");
+		assertThat(LoginItems.target(LoginItems.Platform.MACOS, LoginItems.content(LoginItems.Platform.MACOS, mac)))
+			.contains(mac);
+		Path windows = Path.of("/Users/anna/AppData/Local/BestNode Client/BestNode Client.exe");
+		assertThat(LoginItems.target(LoginItems.Platform.WINDOWS,
+				LoginItems.content(LoginItems.Platform.WINDOWS, windows)))
+			.contains(windows);
+		assertThat(LoginItems.target(LoginItems.Platform.LINUX, "[Desktop Entry]\nExec=bestnode\n")).isEmpty();
+		assertThat(LoginItems.target(LoginItems.Platform.WINDOWS, "bestnode.exe")).isEmpty();
+		assertThat(LoginItems.target(LoginItems.Platform.MACOS, "<plist/>")).isEmpty();
+	}
+
+	@Test
+	void readsTheEntryFile(@TempDir Path folder) throws Exception {
+		Path file = folder.resolve("bestnode-client.desktop");
+		assertThat(LoginItems.read(LoginItems.Platform.LINUX, Optional.of(file))).isEmpty();
+		Files.writeString(file, "Exec=x");
+		assertThat(LoginItems.read(LoginItems.Platform.LINUX, Optional.of(file))).contains("Exec=x");
 	}
 
 	@Test

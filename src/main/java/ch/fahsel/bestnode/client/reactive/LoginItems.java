@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.client.reactive;
 
+import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -122,6 +123,45 @@ final class LoginItems {
 		return system == Platform.WINDOWS ? windowsValue().isPresent() : file.map(Files::isRegularFile).orElse(false);
 	}
 
+	/** The entry as it stands: the file's content, or the registry value on Windows; empty when there is none. */
+	static Optional<String> read(Platform system, Optional<Path> file) throws LoginItemException {
+		if (system == Platform.WINDOWS) {
+			return windowsValue();
+		}
+		if (file.isEmpty() || !Files.isRegularFile(file.get())) {
+			return Optional.empty();
+		}
+		try {
+			return Optional.of(Files.readString(file.get()));
+		}
+		catch (IOException ex) {
+			throw new LoginItemException("the login entry " + file.get() + " cannot be read: " + ex.getMessage());
+		}
+	}
+
+	/**
+	 * The program an entry starts, read back from what {@link #content} wrote; empty when it names none the client
+	 * wrote.
+	 */
+	static Optional<Path> target(Platform system, String content) {
+		return switch (system) {
+			case WINDOWS -> content.startsWith("\"") && content.indexOf('"', 1) > 1
+					? Optional.of(Path.of(content.substring(1, content.indexOf('"', 1)))) : Optional.empty();
+			case LINUX -> content.lines()
+				.filter(line -> line.startsWith("Exec=\""))
+				.findFirst()
+				.flatMap(line -> desktopUnquoted(line.substring("Exec=".length())))
+				.map(Path::of);
+			case MACOS -> {
+				int array = content.indexOf("<array>");
+				int start = array < 0 ? -1 : content.indexOf("<string>", array);
+				int end = start < 0 ? -1 : content.indexOf("</string>", start);
+				yield end < 0 ? Optional.empty()
+						: Optional.of(Path.of(unxml(content.substring(start + "<string>".length(), end))));
+			}
+		};
+	}
+
 	/** Writes the Windows entry, or removes it with {@code null}. */
 	static void windows(String command) throws LoginItemException {
 		try (Arena arena = Arena.ofConfined()) {
@@ -193,6 +233,27 @@ final class LoginItems {
 			quoted.append(c);
 		}
 		return quoted.append('"').toString();
+	}
+
+	/** The path at the start of a desktop entry's {@code Exec}, as {@link #desktopQuoted} quoted it. */
+	private static Optional<String> desktopUnquoted(String exec) {
+		StringBuilder path = new StringBuilder();
+		for (int i = 1; i < exec.length(); i++) {
+			char c = exec.charAt(i);
+			if (c == '"') {
+				return Optional.of(path.toString());
+			}
+			if ((c == '\\' || c == '%') && i + 1 < exec.length()) {
+				i++;
+				c = exec.charAt(i);
+			}
+			path.append(c);
+		}
+		return Optional.empty();
+	}
+
+	private static String unxml(String text) {
+		return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
 	}
 
 	private static String xml(String text) {

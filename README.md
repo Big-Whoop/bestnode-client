@@ -18,11 +18,11 @@ runtime; nothing else needs to be installed.
 | System | File | |
 |---|---|---|
 | Windows 10/11, x64 | `BestNode-Client-<version>.msi` | installs for your user only, no administrator rights; Start menu group *BestNode*, desktop shortcut on request |
-| macOS, Apple silicon | `BestNode-Client-<version>-arm64.dmg` | drag *BestNode Client* into *Applications* |
+| macOS, Apple silicon | `BestNode-Client-<version>-arm64.dmg` | drag *BestNode-Client* into *Applications* |
 | macOS, Intel | `BestNode-Client-<version>-x64.dmg` | |
 | Linux, x86-64 | `BestNode-Client-<version>-x86_64.AppImage` | `chmod +x` and start it; no libfuse2 needed (without FUSE at all: `--appimage-extract-and-run`) |
 | Linux, ARM64 | `BestNode-Client-<version>-aarch64.AppImage` | |
-| Linux, portable | `BestNode-Client-<version>-linux-<arch>.tar.gz` | unpack and start `BestNode Client/bin/BestNode Client` |
+| Linux, portable | `BestNode-Client-<version>-linux-<arch>.tar.gz` | unpack and start `BestNode-Client/bin/BestNode-Client` |
 | any, with Java 25 | `bestnode-client-<version>.jar` | `java -jar bestnode-client-<version>.jar`; does not update itself |
 
 `SHA256SUMS` in the release lists the checksum of every file (`sha256sum -c SHA256SUMS --ignore-missing`).
@@ -31,7 +31,7 @@ runtime; nothing else needs to be installed.
 
 - **Windows** SmartScreen says *Windows protected your PC*: click *More info*, then *Run anyway*.
 - **macOS** says the app cannot be checked for malicious software: close the message, open *System Settings →
-  Privacy & Security*, and click *Open Anyway* next to *BestNode Client*; confirm once more.
+  Privacy & Security*, and click *Open Anyway* next to *BestNode-Client*; confirm once more.
 - **Linux** has no such check.
 
 ### With Docker or Podman
@@ -143,7 +143,7 @@ Everything is in `.bestnode` in your home folder (`%USERPROFILE%\.bestnode` on W
 
 ### Uninstall
 
-Remove the program as usual for your system (Windows: *Settings → Apps*; macOS: move *BestNode Client* from
+Remove the program as usual for your system (Windows: *Settings → Apps*; macOS: move *BestNode-Client* from
 *Applications* to the bin; Linux: delete the AppImage). Switch *start at login* off before, or delete its entry
 (see [Start at login](#start-at-login)). Delete `.bestnode` in your home folder to remove settings, downloaded
 engines and updates as well.
@@ -167,6 +167,9 @@ The installed client keeps itself current (F25, server ADR 0041).
   installer. An AppImage with automatic updates on replaces its own file instead, and the new version runs from the
   next start.
 - **The plain jar.** It runs without the launcher, so it only shows new versions.
+- **The name without a space.** Older installers named the program *BestNode Client*, now it is *BestNode-Client*.
+  Installing a newer installer on Windows replaces the old one; on macOS move the old *BestNode Client* to the bin.
+  A start-at-login entry that still names the removed program starts the new one from its first start.
 
 How a release is made and signed: [`docs/releasing.md`](docs/releasing.md).
 

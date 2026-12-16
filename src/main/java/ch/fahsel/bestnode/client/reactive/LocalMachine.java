@@ -357,6 +357,42 @@ public final class LocalMachine implements AutoCloseable {
 		}).subscribeOn(scheduler);
 	}
 
+	/**
+	 * Points an existing login entry (F25) at this client's launcher when the program it names is gone, as after an
+	 * installation under a new name; any other entry stays as it is. Emits whether it was rewritten.
+	 *
+	 * @throws LoginItemRefusedException in the Mono when the entry cannot be read or written
+	 */
+	public Mono<Boolean> moveLoginItem() {
+		return Mono.fromCallable(() -> {
+			Optional<LoginItems.Platform> platform = LoginItems.Platform.of(System.getProperty("os.name", ""));
+			Optional<Path> launcher = LoginItems.launcher(System.getenv(), System.getProperty("jpackage.app-path"));
+			if (platform.isEmpty() || launcher.isEmpty()) {
+				return false;
+			}
+			Optional<Path> file = LoginItems.file(platform.get(), home(), System.getenv());
+			try {
+				Optional<Path> named = LoginItems.read(platform.get(), file)
+					.flatMap(content -> LoginItems.target(platform.get(), content));
+				if (named.isEmpty() || named.get().equals(launcher.get()) || Files.exists(named.get())) {
+					return false;
+				}
+				String content = LoginItems.content(platform.get(), launcher.get());
+				if (file.isEmpty()) {
+					LoginItems.windows(content);
+				}
+				else {
+					Files.writeString(file.get(), content);
+				}
+				LOG.info("The login entry started {}, which is gone; it starts {} now", named.get(), launcher.get());
+				return true;
+			}
+			catch (LoginItems.LoginItemException ex) {
+				throw new LoginItemRefusedException(ex.getMessage());
+			}
+		}).subscribeOn(scheduler);
+	}
+
 	private LoginItem readLoginItem() {
 		Optional<LoginItems.Platform> platform = LoginItems.Platform.of(System.getProperty("os.name", ""));
 		if (platform.isEmpty()) {
