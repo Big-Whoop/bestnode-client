@@ -8,6 +8,8 @@ import ch.fahsel.bestnode.client.play.MachineLimits;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.protocol.Footprint;
 import ch.fahsel.bestnode.protocol.Limits;
+import ch.fahsel.bestnode.protocol.LimitsState;
+import ch.fahsel.bestnode.protocol.Lowering;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +51,15 @@ public class Settings implements EngineCatalog, MachineLimits {
 
 	private final Sinks.Many<ClientSettings> changes = Sinks.many().replay().latest();
 
+	/** The limits in force on the server the client is connected to, as it last said (F44); empty while offline. */
+	private final AtomicReference<Optional<InForce>> inForce = new AtomicReference<>(Optional.empty());
+
+	/**
+	 * The limits of a change sent to the server and not answered yet (F44): the server may assign the games a raise
+	 * makes room for before its answer arrives, so the guard admits up to them meanwhile.
+	 */
+	private final AtomicReference<Optional<Limits>> asked = new AtomicReference<>(Optional.empty());
+
 	/** The stamps of the engines' command files, by engine, as last checked (F22). */
 	private final Map<String, String> binaries = new ConcurrentHashMap<>();
 
@@ -57,15 +68,15 @@ public class Settings implements EngineCatalog, MachineLimits {
 	 *         does not start
 	 */
 	public Settings(SettingsProperties properties, EngineProperties engines, LimitsProperties limits,
-			ServersProperties servers, StartProperties start, TrayProperties tray, LocalMachine machine, HardwareSource hardware,
-			Environment environment) {
+			ServersProperties servers, StartProperties start, TrayProperties tray, ServerLimitsProperties serverLimits,
+			LocalMachine machine, HardwareSource hardware, Environment environment) {
 		this.file = properties.settingsFile().toAbsolutePath().normalize();
 		this.uci = engines.uci();
 		this.machine = machine;
 		this.hardware = hardware;
 		warnAboutLegacy(environment, engines.engines().size());
 		ClientSettings initial = new ClientSettings(engines.engines(), limits, servers.servers(), start.connectAtStart(),
-				tray.enabled());
+				tray.enabled(), serverLimits);
 		this.container = start.container();
 		checkLimits(initial, hardware.hardware(), container);
 		this.current = new AtomicReference<>(initial);
@@ -86,10 +97,193 @@ public class Settings implements EngineCatalog, MachineLimits {
 		return new EngineProperties(current().engines(), uci);
 	}
 
+	/**
+	 * The limits the guard checks every assign against (F22): while connected those in force on the server, which
+	 * during a lowering after the running tournaments are still the limits before it (F44); else those set.
+	 */
 	@Override
 	public Limits limits() {
+		Optional<InForce> live = inForce.get();
+		if (live.isEmpty()) {
+			return configuredLimits();
+		}
+		Limits limits = live.get().current();
+		Lowering lowering = live.get().lowering();
+		if (lowering != null && lowering.when() == Lowering.When.AFTER_GAMES) {
+			// the running games exceed the new limits by design until they end; the server starts none beyond them
+			Optional<ServerLimitsProperties.ServerLimits> before = current().serverLimits()
+				.of(live.get().server())
+				.filter(known -> known.lowering() != null);
+			if (before.isPresent()) {
+				limits = atLeast(limits, before.get().limits(limits.autoJoinPick()));
+			}
+		}
+		Optional<Limits> change = asked.get();
+		return change.isPresent() ? atLeast(limits, change.get()) : limits;
+	}
+
+	/**
+	 * Lets the guard admit up to these limits while the server has not answered the change that asks for them (F44).
+	 */
+	public <T> Mono<T> asking(Limits limits, Mono<T> change) {
+		return Mono.defer(() -> {
+			asked.set(Optional.of(limits));
+			return change.doFinally(signal -> asked.set(Optional.empty()));
+		});
+	}
+
+	/** The larger of both in threads, memory and the auto-join share. */
+	private static Limits atLeast(Limits limits, Limits other) {
+		return new Limits(Math.max(limits.threads(), other.threads()), Math.max(limits.memoryMb(), other.memoryMb()),
+				Math.max(limits.autoJoinPercent(), other.autoJoinPercent()), limits.autoJoinPick());
+	}
+
+	/** The limits as set, automatic values resolved on this machine. */
+	public Limits configuredLimits() {
 		Hardware known = hardware.hardware();
 		return current().limits().limits(known.cores(), known.memoryMb());
+	}
+
+	/**
+	 * These limits as set, automatic values resolved on this machine (F44).
+	 *
+	 * @throws IllegalArgumentException naming the property when they exceed the machine
+	 */
+	public Limits resolved(LimitsProperties limits) {
+		checkLimits(current().withLimits(limits), hardware.hardware(), container);
+		Hardware known = hardware.hardware();
+		return limits.limits(known.cores(), known.memoryMb());
+	}
+
+	/**
+	 * The limits as set that give these on this machine (F44), automatic where the automatic value is the same, with
+	 * the number of announced engines and the pick as set now.
+	 */
+	public LimitsProperties settable(Limits limits) {
+		Hardware known = hardware.hardware();
+		LimitsProperties automatic = LimitsProperties.automatic();
+		LimitsProperties now = current().limits();
+		double memoryGb = Math.round(limits.memoryMb() / 1024.0 * 10) / 10.0;
+		return new LimitsProperties(now.announced(),
+				automatic.threads(known.cores()) == limits.threads() ? null : limits.threads(),
+				automatic.memoryMb(known.memoryMb()) == limits.memoryMb() ? null : memoryGb,
+				automatic.percent() == limits.autoJoinPercent() ? null : limits.autoJoinPercent(), now.autoJoinPick());
+	}
+
+	/** The limits in force on the server the client is connected to, and a pending lowering there (F44). */
+	public Optional<InForce> inForce() {
+		return inForce.get();
+	}
+
+	/**
+	 * What the client announces to this server with its engines (F44): the limits set; but when they are lower than
+	 * those in force there before, those as current and the ones set as a lowering, the one pending or else after the
+	 * running tournaments, so that limits lowered offline cost nothing.
+	 */
+	public Announcement announcement(String server) {
+		Limits configured = configuredLimits();
+		Optional<ServerLimitsProperties.ServerLimits> known = current().serverLimits().of(server);
+		if (known.isEmpty()) {
+			return new Announcement(configured, null);
+		}
+		Limits before = known.get().limits(configured.autoJoinPick());
+		if (!lowers(before, configured)) {
+			return new Announcement(configured, null);
+		}
+		return new Announcement(before,
+				new Lowering(configured, known.get().when().orElse(Lowering.When.AFTER_TOURNAMENTS)));
+	}
+
+	/** Whether {@code to} is lower than {@code from} in threads, memory or the auto-join share. */
+	public static boolean lowers(Limits from, Limits to) {
+		return to.threads() < from.threads() || to.memoryMb() < from.memoryMb()
+				|| to.autoJoined().threads() < from.autoJoined().threads()
+				|| to.autoJoined().memoryMb() < from.autoJoined().memoryMb();
+	}
+
+	/**
+	 * The client signed in to this server and announced these limits (F44); remembered for the server unless a
+	 * lowering is pending, whose limits before it stay.
+	 *
+	 * @param changeable whether the server takes changes of the limits while connected (protocol 0.17)
+	 */
+	public Mono<Void> connected(String server, Announcement announced, boolean changeable) {
+		return Mono.defer(() -> {
+			synchronized (this) {
+				inForce.set(Optional.of(new InForce(server, announced.limits(), announced.lowering(), changeable)));
+				changes.tryEmitNext(current.get());
+			}
+			if (announced.lowering() != null) {
+				return Mono.empty();
+			}
+			return remember(ServerLimitsProperties.ServerLimits.inForce(server, announced.limits()));
+		});
+	}
+
+	/**
+	 * The server said which limits are in force and which lowering is pending (F44): the guard uses them, and they
+	 * are remembered for the server. A lowering that just began is remembered with the limits before it.
+	 */
+	public Mono<Void> inForce(String server, LimitsState state) {
+		return Mono.defer(() -> {
+			Limits before;
+			synchronized (this) {
+				Optional<InForce> was = inForce.get().filter(live -> live.server().equals(server));
+				if (was.isEmpty() || state.current() == null) {
+					return Mono.empty();
+				}
+				before = was.get().current();
+				inForce.set(Optional.of(new InForce(server, state.current(), state.lowering(), was.get().changeable())));
+				changes.tryEmitNext(current.get());
+			}
+			if (state.lowering() == null) {
+				return remember(ServerLimitsProperties.ServerLimits.inForce(server, state.current()));
+			}
+			Limits from = current().serverLimits()
+				.of(server)
+				.filter(known -> known.lowering() != null)
+				.map(known -> known.limits(before.autoJoinPick()))
+				.orElse(before);
+			return remember(ServerLimitsProperties.ServerLimits.lowering(server, from, state.lowering()));
+		});
+	}
+
+	/** The connection to this server ended: the limits set apply again (F44). */
+	public void disconnected(String server) {
+		synchronized (this) {
+			if (inForce.get().filter(live -> live.server().equals(server)).isPresent()) {
+				inForce.set(Optional.empty());
+				changes.tryEmitNext(current.get());
+			}
+		}
+	}
+
+	/** Remembers the limits for their server, writing the settings file only when they changed. */
+	private Mono<Void> remember(ServerLimitsProperties.ServerLimits limits) {
+		if (current().serverLimits().of(limits.server()).filter(limits::equals).isPresent()) {
+			return Mono.empty();
+		}
+		return update(settings -> settings.withServerLimits(settings.serverLimits().with(limits))).then();
+	}
+
+	/**
+	 * The limits a client announces with its engines (F44).
+	 *
+	 * @param limits the limits in force from the start
+	 * @param lowering the lowering pending, or {@code null}
+	 */
+	public record Announcement(Limits limits, Lowering lowering) {
+	}
+
+	/**
+	 * The limits in force on a server while connected to it (F44).
+	 *
+	 * @param server the server's id
+	 * @param current the limits in force
+	 * @param lowering the lowering pending, or {@code null}
+	 * @param changeable whether the server takes changes of the limits while connected (protocol 0.17)
+	 */
+	public record InForce(String server, Limits current, Lowering lowering, boolean changeable) {
 	}
 
 	@Override

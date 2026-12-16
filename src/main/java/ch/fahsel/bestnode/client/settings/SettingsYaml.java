@@ -46,6 +46,9 @@ final class SettingsYaml {
 		bestnode.put("limits", limits);
 		bestnode.put("servers", settings.servers().stream().map(SettingsYaml::server).toList());
 		putIfSet(bestnode, "connect-at-start", settings.connectAtStart());
+		if (!settings.serverLimits().serverLimits().isEmpty()) {
+			bestnode.put("server-limits", settings.serverLimits().serverLimits().stream().map(SettingsYaml::serverLimits).toList());
+		}
 		if (!settings.tray()) {
 			// shown is the default; only switching it off is written (F29)
 			bestnode.put("tray", Map.of("enabled", false));
@@ -131,6 +134,18 @@ final class SettingsYaml {
 			map.put("token", server.token());
 		}
 		map.put("connect-timeout", duration(server.connectTimeout()));
+		return map;
+	}
+
+	/** The limits in force on a server and a pending lowering there (F44). */
+	private static Map<String, Object> serverLimits(ServerLimitsProperties.ServerLimits limits) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		map.put("server", limits.server());
+		map.put("threads", limits.threads());
+		map.put("memory-mb", limits.memoryMb());
+		map.put("auto-join-percent", limits.autoJoinPercent());
+		putIfSet(map, "lowering", limits.lowering());
+		putIfSet(map, "tournaments", limits.tournaments().isEmpty() ? null : limits.tournaments());
 		return map;
 	}
 

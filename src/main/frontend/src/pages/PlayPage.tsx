@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LockedBanner } from '@/components/LockedBanner';
+import { LowerLimitsDialog } from '@/components/LowerLimitsDialog';
+import { PendingLowering } from '@/components/PendingLowering';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ErrorText, Input, Select } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
-import { api } from '@/lib/api';
+import { api, refusedLimits } from '@/lib/api';
 import { FORMATS, VARIANTS, autoJoinOf, formOf, problems, type AutoJoinForm } from '@/lib/autoJoin';
 import {
   HEAT_NOTICE,
@@ -20,7 +22,7 @@ import {
   memoryText,
   type LimitsForm,
 } from '@/lib/footprint';
-import type { AutoJoinPick, EngineView, Settings } from '@/lib/types';
+import type { AutoJoinPick, EngineView, LimitsImpact, LoweringWhen, Settings } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 type Row = AutoJoinForm;
@@ -132,6 +134,9 @@ export function PlayPage({
   const { machine, locked } = settings;
   const measuring = settings.measuring;
   const busy = locked || measuring !== null;
+  // while connected to a server that takes changed limits, only the limits may change (F44)
+  const limitsOnly = locked && settings.limitsChangeable === true;
+  const limitsBusy = (locked && !limitsOnly) || measuring !== null;
 
   const savedLimits = limitsFormOf(settings.limits);
   const [limits, setLimits] = useState<LimitsForm>(savedLimits);
@@ -147,6 +152,10 @@ export function PlayPage({
   /** When the tab was saved last, until it is changed again: the feedback of Save. */
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [saving, setSaving] = useState(false);
+  /** The lowering the owner chooses for, with why it was shown again (F44). */
+  const [lowering, setLowering] = useState<{ impact: LimitsImpact; updated: string | null; error: string | null } | null>(null);
+  /** Whether the limits saved last while connected are in force at once (F44). */
+  const [inForceNow, setInForceNow] = useState(false);
 
   // engines added or removed on the Engines tab meanwhile: kept in the order, new ones at the end
   const order = [...localOrder.filter((key) => saved[key]), ...savedOrder.filter((key) => !localOrder.includes(key))];
@@ -252,7 +261,57 @@ export function PlayPage({
     api.measureAgain().catch((e: Error) => setError(e.message));
   };
 
+  const limitsSaved = (next: Settings, now: boolean) => {
+    onSaved(next);
+    setLowering(null);
+    setSavedAt(new Date());
+    setInForceNow(now);
+  };
+
+  /** Saves the limits while connected (F44): a lowering that does not fit asks how first. */
+  const saveLimits = () => {
+    setError(null);
+    setSaving(true);
+    const body = limitsBody(limits);
+    api
+      .checkLimits(body)
+      .then((check) => {
+        if (check.impact && check.lowering) {
+          setLowering({ impact: check.impact, updated: null, error: null });
+          return undefined;
+        }
+        return api.savePlay({ limits: body }).then((next) => limitsSaved(next, true));
+      })
+      .catch((e: Error) => {
+        const refused = refusedLimits(e);
+        if (refused?.lowering) {
+          setLowering({ impact: refused.impact, updated: refused.message, error: null });
+        } else {
+          setError(e.message);
+        }
+      })
+      .finally(() => setSaving(false));
+  };
+
+  const lower = (when: LoweringWhen, endGames: string[]) => {
+    if (!lowering) return;
+    setSaving(true);
+    api
+      .savePlay({ limits: limitsBody(limits), when, endGames, impact: lowering.impact.requestId })
+      .then((next) => limitsSaved(next, when === 'now'))
+      .catch((e: Error) => {
+        const refused = refusedLimits(e);
+        if (refused?.lowering) {
+          setLowering({ impact: refused.impact, updated: refused.message, error: null });
+        } else {
+          setLowering((was) => (was ? { ...was, error: e.message } : was));
+        }
+      })
+      .finally(() => setSaving(false));
+  };
+
   const save = () => {
+    setInForceNow(false);
     setError(null);
     setSaving(true);
     api
@@ -321,7 +380,7 @@ export function PlayPage({
       <span className="flex items-center gap-1.5">
         <Input
           className="w-24"
-          disabled={busy}
+          disabled={limitsBusy}
           value={limits[field]}
           placeholder={placeholder}
           onChange={(event) => setLimits((was) => ({ ...was, [field]: event.target.value }))}
@@ -342,7 +401,7 @@ export function PlayPage({
 
   return (
     <div className="space-y-3">
-      <LockedBanner settings={settings} server={server} />
+      {!limitsOnly && <LockedBanner settings={settings} server={server} />}
       <Card>
         <CardHeader>
           <h2 className="font-semibold">Limits</h2>
@@ -370,8 +429,43 @@ export function PlayPage({
               </p>
             </div>
           </div>
+          <PendingLowering
+            settings={settings}
+            onSaved={(next) => {
+              onSaved(next);
+              setLimits(limitsFormOf(next.limits));
+            }}
+          />
+          {limitsOnly && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button disabled={limitsBusy || saving || !dirty || errorList.length > 0} onClick={saveLimits}>
+                Save
+              </Button>
+              <Button variant="outline" disabled={saving || !dirty} onClick={discard}>
+                Discard changes
+              </Button>
+              {!dirty && savedAt !== null ? (
+                <span className="text-success text-sm font-medium" role="status" data-saved>
+                  ✓ Saved at {savedAt.toLocaleTimeString()} · {inForceNow ? 'in force now' : 'lowering as chosen'}
+                </span>
+              ) : (
+                <span className="text-muted-foreground text-sm">{dirty ? 'Limits not saved' : 'No unsaved changes.'}</span>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
+      {limitsOnly && <LockedBanner settings={settings} server={server} onPlayTab />}
+      {lowering && (
+        <LowerLimitsDialog
+          impact={lowering.impact}
+          updated={lowering.updated}
+          busy={saving}
+          error={lowering.error}
+          onLower={lower}
+          onClose={() => setLowering(null)}
+        />
+      )}
       <Card>
         <CardHeader>
           <h2 className="font-semibold">Engines</h2>
@@ -681,7 +775,7 @@ export function PlayPage({
                       changedEngines.size > 0 ? ` in ${changedEngines.size} ${changedEngines.size === 1 ? 'engine' : 'engines'}` : ''
                     } not saved`}
             </span>
-            {!measuring && !dirty && savedAt !== null && (
+            {!limitsOnly && !measuring && !dirty && savedAt !== null && (
               <span className="text-success text-sm font-medium" role="status" data-saved>
                 ✓ Saved at {savedAt.toLocaleTimeString()}. The client sends limits and footprints to the server when it connects.
               </span>

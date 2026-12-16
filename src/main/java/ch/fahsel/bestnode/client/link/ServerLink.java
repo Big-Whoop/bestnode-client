@@ -18,6 +18,10 @@ import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Maintenance;
 import ch.fahsel.bestnode.protocol.Hello;
 import ch.fahsel.bestnode.protocol.Limits;
+import ch.fahsel.bestnode.protocol.LimitsChange;
+import ch.fahsel.bestnode.protocol.LimitsCheck;
+import ch.fahsel.bestnode.protocol.LimitsImpact;
+import ch.fahsel.bestnode.protocol.LimitsState;
 import ch.fahsel.bestnode.protocol.Message;
 import ch.fahsel.bestnode.protocol.Ping;
 import ch.fahsel.bestnode.protocol.Pong;
@@ -28,15 +32,19 @@ import ch.fahsel.bestnode.protocol.TimeControl;
 import ch.fahsel.bestnode.protocol.Version;
 import io.netty.channel.ChannelOption;
 import java.net.URI;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -81,6 +89,15 @@ public class ServerLink {
 
 	private final Sinks.Many<List<GameView>> playing = Sinks.many().replay().latest();
 
+	/** How long the server may take to answer a check or a change of the limits (F44). */
+	static final Duration LIMITS_TIMEOUT = Duration.ofSeconds(30);
+
+	/** The connection the limits are checked and changed over while connected (F44), or null. */
+	private final AtomicReference<Live> live = new AtomicReference<>();
+
+	/** The server's answers to checks and changes of the limits, and its notices of the limits in force (F44). */
+	private final Sinks.Many<Message> limitsAnswers = Sinks.many().multicast().directBestEffort();
+
 	public ServerLink(Settings settings, Games games, JsonMapper json, LocalMachine machine) {
 		this.machine = machine;
 		this.settings = settings;
@@ -115,19 +132,67 @@ public class ServerLink {
 
 	private Mono<Void> connect(ServersProperties.Server server, List<EngineDescription> descriptions, Table table,
 			Consumer<Event> events) {
-		Limits limits = settings.limits();
-		LOG.info("Connecting to {} with {} engines ({}), at most {} threads and {} MB, auto-join {} %, pick {}",
+		Settings.Announcement announcement = settings.announcement(server.id());
+		Limits limits = announcement.limits();
+		LOG.info("Connecting to {} with {} engines ({}), at most {} threads and {} MB, auto-join {} %, pick {}{}",
 				server.url(), descriptions.size(), logged(descriptions), limits.threads(), limits.memoryMb(),
-				limits.autoJoinPercent(), limits.pickOrDefault().value());
+				limits.autoJoinPercent(), limits.pickOrDefault().value(), announcement.lowering() == null ? ""
+						: ", lowering to " + announcement.lowering().limits().threads() + " threads and "
+								+ announcement.lowering().limits().memoryMb() + " MB "
+								+ announcement.lowering().when().name().toLowerCase(Locale.ROOT).replace('_', ' '));
 		var http = HttpClient.create()
 			.resolver(machine.hostNames())
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
 		return new ReactorNettyWebSocketClient(http).execute(server.url(),
-				session -> session(session, server, descriptions, limits, table, events));
+				session -> session(session, server, descriptions, announcement, table, events));
+	}
+
+	/**
+	 * Asks the connected server what lowering the limits to these costs, or changes them (F44); completes with its
+	 * answer, a {@code limitsImpact} or a {@code limitsState}.
+	 *
+	 * @param request the request with the request id it is given
+	 * @throws LimitsUnavailableException (as the error) when no server that takes changed limits is connected, or it
+	 *         does not answer in time
+	 */
+	public Mono<Message> limits(Function<UUID, Message> request) {
+		return Mono.defer(() -> {
+			Live now = live.get();
+			if (now == null || !now.changeable()) {
+				return Mono.error(new LimitsUnavailableException(now == null ? "the client is not connected"
+						: "the server is older than protocol 0.17 and cannot change the limits while connected"));
+			}
+			UUID requestId = UUID.randomUUID();
+			Message sent = request.apply(requestId);
+			Mono<Message> answer = limitsAnswers.asFlux()
+				.filter(each -> requestId.equals(requestId(each)))
+				.next()
+				.doOnSubscribe(subscription -> now.outbound().send(sent))
+				.timeout(LIMITS_TIMEOUT)
+				.onErrorMap(TimeoutException.class,
+						ex -> new LimitsUnavailableException("the server did not answer within " + LIMITS_TIMEOUT.toSeconds() + " s"));
+			// a raise frees room the server may assign before its answer arrives
+			return sent instanceof LimitsChange change ? settings.asking(change.limits(), answer) : answer;
+		});
+	}
+
+	/** Whether the client is connected to a server that takes changed limits (F44). */
+	public boolean limitsChangeable() {
+		Live now = live.get();
+		return now != null && now.changeable();
+	}
+
+	private static UUID requestId(Message answer) {
+		return switch (answer) {
+			case LimitsImpact impact -> impact.requestId();
+			case LimitsState state -> state.requestId();
+			default -> null;
+		};
 	}
 
 	private Mono<Void> session(WebSocketSession session, ServersProperties.Server server,
-			List<EngineDescription> descriptions, Limits limits, Table table, Consumer<Event> events) {
+			List<EngineDescription> descriptions, Settings.Announcement announcement, Table table,
+			Consumer<Event> events) {
 		return Mono.defer(() -> {
 			var outbound = new Outbound();
 			outbound.send(new Hello(Version.current(), SOFTWARE, server.name(), server.token()));
@@ -135,7 +200,7 @@ public class ServerLink {
 			Mono<Void> sending = session.send(outbound.messages().map(message -> session.textMessage(encode(message))));
 			Mono<Void> receiving = session.receive()
 				.map(WebSocketMessage::getPayloadAsText)
-				.doOnNext(text -> receive(text, server, descriptions, limits, outbound, table, events))
+				.concatMap(text -> receive(text, server, descriptions, announcement, outbound, table, events))
 				.then();
 			// Once the last game has ended while draining, every engine has quit: the connection is closed.
 			Mono<Void> drained = table.played()
@@ -163,20 +228,25 @@ public class ServerLink {
 				.doFinally(signal -> {
 					table.detach(outbound);
 					outbound.complete();
+					Live ended = live.get();
+					if (ended != null && ended.outbound() == outbound) {
+						live.compareAndSet(ended, null);
+						settings.disconnected(server.id());
+					}
 				})
 				.and(sending);
 		});
 	}
 
-	private void receive(String text, ServersProperties.Server server, List<EngineDescription> descriptions,
-			Limits limits, Outbound outbound, Table table, Consumer<Event> events) {
+	private Mono<Void> receive(String text, ServersProperties.Server server, List<EngineDescription> descriptions,
+			Settings.Announcement announcement, Outbound outbound, Table table, Consumer<Event> events) {
 		Message message;
 		try {
 			message = json.readValue(text, Message.class);
 		}
 		catch (JacksonException ex) {
 			LOG.warn("Ignoring a message from the server that cannot be read: {}", ex.getOriginalMessage());
-			return;
+			return Mono.empty();
 		}
 		switch (message) {
 			case Hello hello -> {
@@ -188,9 +258,29 @@ public class ServerLink {
 				LOG.info("Connected to {} ({})", server.url(), hello.software());
 				events.accept(new Event.SignedIn(hello.software(),
 						hello.protocol().major() + "." + hello.protocol().minor(), hello.name()));
-				outbound.send(new Engines(withCriteria(descriptions), limits));
+				// a server before protocol 0.17 knows no lowering and keeps the limits locked while connected (F44)
+				boolean changeable = hello.protocol().minor() >= LimitsCheck.SINCE_MINOR;
+				Settings.Announcement announced = changeable ? announcement
+						: new Settings.Announcement(settings.configuredLimits(), null);
+				outbound.send(new Engines(withCriteria(descriptions), announced.limits(), announced.lowering()));
+				live.set(new Live(server.id(), outbound, changeable));
 				table.signedIn();
+				return settings.connected(server.id(), announced, changeable).onErrorResume(error -> {
+					LOG.warn("The limits in force on {} could not be remembered: {}", server.id(), error.getMessage());
+					return Mono.empty();
+				});
 			}
+			case LimitsState state -> {
+				LOG.info("{}: the limits in force are {} threads and {} MB{}", server.id(), state.current().threads(),
+						state.current().memoryMb(), state.lowering() == null ? ""
+								: ", lowering to " + state.lowering().limits().threads() + " threads and "
+										+ state.lowering().limits().memoryMb() + " MB");
+				return settings.inForce(server.id(), state).onErrorResume(error -> {
+					LOG.warn("The limits in force on {} could not be remembered: {}", server.id(), error.getMessage());
+					return Mono.empty();
+				}).then(Mono.fromRunnable(() -> limitsAnswers.tryEmitNext(state)));
+			}
+			case LimitsImpact impact -> limitsAnswers.tryEmitNext(impact);
 			case Ping ping -> outbound.send(new Pong(ping.nonce()));
 			case Maintenance maintenance -> {
 				LOG.info("{} says: update {} at {}, client {}, reconnect from {}", server.id(), maintenance.phase(),
@@ -205,6 +295,7 @@ public class ServerLink {
 			}
 			default -> LOG.warn("Ignoring {} from the server", message.getClass().getSimpleName());
 		}
+		return Mono.empty();
 	}
 
 	/**
@@ -484,6 +575,10 @@ public class ServerLink {
 		Flux<Message> messages() {
 			return sink.asFlux();
 		}
+	}
+
+	/** The connection the limits are checked and changed over (F44). */
+	private record Live(String server, Outbound outbound, boolean changeable) {
 	}
 
 	/** What happens to the connection, for {@link Connections}. */

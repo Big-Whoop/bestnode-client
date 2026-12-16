@@ -247,6 +247,92 @@ export interface Settings {
   locked: boolean;
   /** The client shows its icon in the tray or menu bar (F29). */
   tray?: boolean;
+  /** While connected, the limits may still be changed: the server speaks protocol 0.17 (F44). */
+  limitsChangeable?: boolean;
+  /** The limits in force on the server while connected, null offline (F44). */
+  inForce?: ResolvedLimits | null;
+  /** The lowering pending there, null for none (F44). */
+  lowering?: PendingLowering | null;
+}
+
+/** Limits as the server knows them, automatic values resolved (F22). */
+export interface ResolvedLimits {
+  threads: number;
+  memoryMb: number;
+  autoJoinPercent: number;
+  autoJoinPick?: AutoJoinPick | null;
+}
+
+/** When a lowering of the limits takes effect (F44). */
+export type LoweringWhen = 'now' | 'after-games' | 'after-tournaments';
+
+/** A lowering of the limits that waits (F44). */
+export interface PendingLowering {
+  /** The limits it lowers to. */
+  limits: ResolvedLimits;
+  when: 'after-games' | 'after-tournaments';
+  /** The names of the tournaments it waits for. */
+  tournaments: string[];
+  /** The limits before it. */
+  from: ResolvedLimits;
+}
+
+/** A running game a lowering may end (F44). */
+export interface ImpactGame {
+  gameId: string;
+  tournamentId: string | null;
+  tournament: string | null;
+  round: string | null;
+  white: string;
+  black: string;
+  started: string | null;
+  /** What it uses on this client. */
+  cost: Footprint;
+  /** What it uses of the auto-join share. */
+  autoCost: Footprint;
+  /** Both seats play on this client: it is aborted and played again. */
+  bothSeats: boolean;
+  /** It ends anyway: its entry is withdrawn. */
+  forced: boolean;
+}
+
+/** A tournament entry a lowering withdraws (F44). */
+export interface ImpactEntry {
+  tournamentId: string;
+  tournament: string;
+  engine: string;
+  gamesLeft: number;
+}
+
+/** What one choice of a lowering costs (F44). */
+export interface ImpactChoice {
+  games: ImpactGame[];
+  entries: ImpactEntry[];
+  tournaments: { id: string; name: string }[];
+  /** At least this must be freed now. */
+  free?: Footprint | null;
+  /** At least this of the auto-join share must be freed now. */
+  autoFree?: Footprint | null;
+}
+
+/** The server's answer to a check of lower limits (F44). */
+export interface LimitsImpact {
+  requestId: string;
+  limits: ResolvedLimits;
+  /** Whether the lowering needs a choice: what is committed does not fit it. */
+  lowering: boolean;
+  committed?: {
+    inUse: Footprint;
+    reserved: Footprint;
+    autoInUse: Footprint;
+    autoReserved: Footprint;
+    games: number;
+    reservations: number;
+  } | null;
+  now?: ImpactChoice | null;
+  afterGames?: ImpactChoice | null;
+  afterTournaments?: ImpactChoice | null;
+  refused?: string | null;
 }
 
 export type OptionType = 'check' | 'spin' | 'combo' | 'button' | 'string';

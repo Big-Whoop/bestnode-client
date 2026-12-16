@@ -1,13 +1,30 @@
-import type { AutoJoin, AutoJoinPick, CatalogueView, FilesView, LoginItem, OptionsView, Settings, SetupView, Share, UpdateView } from '@/lib/types';
+import type { AutoJoin, AutoJoinPick, CatalogueView, FilesView, LimitsImpact, LoginItem, LoweringWhen, OptionsView, Settings, SetupView, Share, UpdateView } from '@/lib/types';
 
 /** An error the client answered, with its message. */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The answer's body, if it was JSON. */
+    readonly body?: unknown,
   ) {
     super(message);
   }
+}
+
+/** A change of the limits the server did not take, with its fresh impact (F44). */
+export interface RefusedLimits {
+  message: string;
+  lowering: boolean;
+  impact: LimitsImpact;
+}
+
+/** The fresh impact of a refused change of the limits, if the error carries one (F44). */
+export function refusedLimits(error: unknown): RefusedLimits | null {
+  if (error instanceof ApiError && error.status === 409 && typeof error.body === 'object' && error.body !== null && 'impact' in error.body) {
+    return error.body as RefusedLimits;
+  }
+  return null;
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -19,15 +36,18 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (!response.ok) {
     let message = `${response.status} ${response.statusText}`;
+    let problem: { error?: string; message?: string } | undefined;
     try {
-      const problem = (await response.json()) as { error?: string };
+      problem = (await response.json()) as { error?: string; message?: string };
       if (problem.error) {
         message = problem.error;
+      } else if (problem.message) {
+        message = problem.message;
       }
     } catch {
       // not JSON
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, problem);
   }
   if (response.status === 204 || response.status === 202) {
     return undefined as T;
@@ -44,14 +64,29 @@ export interface EngineBody {
   enabled?: boolean;
 }
 
-/** The Play tab as it is saved (F22): all or nothing. */
+export interface LimitsBody {
+  threads: number | null;
+  memoryGb: number | null;
+  autoJoinPercent: number | null;
+}
+
+/**
+ * The Play tab as it is saved (F22): all or nothing. While connected only the limits, with the owner's choice for a
+ * lowering that does not fit (F44).
+ */
 export interface PlayBody {
-  limits: { threads: number | null; memoryGb: number | null; autoJoinPercent: number | null };
-  autoJoinPick: AutoJoinPick;
+  limits: LimitsBody;
+  autoJoinPick?: AutoJoinPick;
   /** Every engine's key once, in the order they are listed and announced. */
-  order: string[];
+  order?: string[];
   /** The auto-join criteria by engine key. */
-  autoJoin: Record<string, AutoJoin>;
+  autoJoin?: Record<string, AutoJoin>;
+  /** For a lowering that does not fit: when (F44). */
+  when?: LoweringWhen;
+  /** For a lowering now: the games the owner ticked (F44). */
+  endGames?: string[];
+  /** The impact the owner chose from (F44). */
+  impact?: string;
 }
 
 export interface ServerBody {
@@ -83,6 +118,10 @@ export const api = {
   savePlay: (body: PlayBody) => call<Settings>('PUT', '/api/play', body),
   /** Measures every enabled engine again, also unchanged ones; answers 202 at once. */
   measureAgain: () => call<void>('POST', '/api/play/measure', {}),
+  /** What lowering the limits to these costs now (F44); offline `lowering` is false. */
+  checkLimits: (body: LimitsBody) => call<{ lowering: boolean; impact: LimitsImpact | null }>('POST', '/api/play/limits/check', body),
+  /** Keeps the current limits: ends the pending lowering (F44). */
+  keepLimits: () => call<Settings>('DELETE', '/api/play/lowering'),
   addServer: (body: ServerBody) => call<Settings>('POST', '/api/servers', body),
   changeServer: (id: string, body: ServerBody) => call<Settings>('PUT', `/api/servers/${enc(id)}`, body),
   removeServer: (id: string) => call<Settings>('DELETE', `/api/servers/${enc(id)}`),

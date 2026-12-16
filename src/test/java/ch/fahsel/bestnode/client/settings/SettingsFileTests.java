@@ -8,6 +8,8 @@ import ch.fahsel.bestnode.client.engine.CatalogueEntry;
 import ch.fahsel.bestnode.client.engine.EngineProperties;
 import ch.fahsel.bestnode.client.engine.FootprintProperties;
 import ch.fahsel.bestnode.protocol.Limits;
+import ch.fahsel.bestnode.protocol.LimitsState;
+import ch.fahsel.bestnode.protocol.Lowering;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import java.io.IOException;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +31,7 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.FileSystemResource;
+import reactor.core.publisher.Mono;
 
 /** The settings file: written by the UI, read back by the client's own configuration binding. */
 class SettingsFileTests {
@@ -123,6 +127,113 @@ class SettingsFileTests {
 	}
 
 	@Test
+	void theLimitsInForceOnAServerAndAPendingLoweringAreWrittenAndReadBack() throws IOException {
+		Settings settings = settings();
+		var lowering = new Lowering(new Limits(2, 4096, 50), Lowering.When.AFTER_TOURNAMENTS,
+				List.of(new Lowering.Tournament(UUID.randomUUID(), "Cup A")));
+		var known = ServerLimitsProperties.none()
+			.with(ServerLimitsProperties.ServerLimits.lowering("homelab", new Limits(8, 16384, 25), lowering))
+			.with(ServerLimitsProperties.ServerLimits.inForce("dev", new Limits(4, 8192, 50)));
+		settings.update(current -> current.withServerLimits(known)).block();
+
+		var read = binder(settings.file()).bindOrCreate("bestnode", ServerLimitsProperties.class);
+
+		assertThat(read).isEqualTo(known);
+		assertThat(read.of("homelab").orElseThrow().when()).contains(Lowering.When.AFTER_TOURNAMENTS);
+		assertThat(read.of("homelab").orElseThrow().tournaments()).containsExactly("Cup A");
+		assertThat(read.of("dev").orElseThrow().when()).isEmpty();
+	}
+
+	@Test
+	void theLimitsOfARenamedServerMoveWithItAndThoseOfARemovedOneGo() {
+		var server = new ServersProperties.Server("homelab", URI.create("wss://bestnode.example.org/ws/client"), "ryzen",
+				null, Duration.ofSeconds(10));
+		ClientSettings settings = settings().current().withServer(server).withServerLimits(ServerLimitsProperties.none()
+			.with(ServerLimitsProperties.ServerLimits.inForce("homelab", new Limits(8, 16384, 25))));
+		var renamed = new ServersProperties.Server("lab", server.url(), "ryzen", null, Duration.ofSeconds(10));
+
+		assertThat(settings.withServer("homelab", renamed).serverLimits().of("lab")).isPresent();
+		assertThat(settings.withServer("homelab", renamed).serverLimits().of("homelab")).isEmpty();
+		assertThat(settings.withoutServer("homelab").serverLimits().serverLimits()).isEmpty();
+	}
+
+	@Test
+	void limitsLowerThanThoseInForceBeforeAreAnnouncedAsALoweringAfterTheRunningTournaments() {
+		Settings settings = settings();
+		// 2 threads set; 8 in force when last connected to homelab
+		settings.update(current -> current.withServerLimits(ServerLimitsProperties.none()
+			.with(ServerLimitsProperties.ServerLimits.inForce("homelab", new Limits(8, 16384, 50))))).block();
+
+		Settings.Announcement homelab = settings.announcement("homelab");
+		Settings.Announcement elsewhere = settings.announcement("elsewhere");
+
+		assertThat(homelab.limits().threads()).isEqualTo(8);
+		assertThat(homelab.lowering().limits().threads()).isEqualTo(2);
+		assertThat(homelab.lowering().when()).isEqualTo(Lowering.When.AFTER_TOURNAMENTS);
+		assertThat(elsewhere.limits().threads()).isEqualTo(2);
+		assertThat(elsewhere.lowering()).isNull();
+	}
+
+	@Test
+	void theGuardUsesTheLimitsInForceWhileConnectedAndThoseSetOffline() {
+		Settings settings = settings();
+		var before = new Limits(8, 16384, 50, Limits.AutoJoinPick.FIRST);
+		settings.connected("homelab", new Settings.Announcement(before, new Lowering(settings.configuredLimits(),
+				Lowering.When.AFTER_TOURNAMENTS)), true).block();
+		assertThat(settings.limits()).isEqualTo(before);
+		assertThat(settings.current().serverLimits().of("homelab")).as("a pending lowering keeps what was remembered")
+			.isEmpty();
+
+		settings.inForce("homelab", new LimitsState(null, settings.configuredLimits(), null)).block();
+		assertThat(settings.limits()).isEqualTo(settings.configuredLimits());
+		assertThat(settings.current().serverLimits().of("homelab").orElseThrow().threads()).isEqualTo(2);
+
+		settings.disconnected("homelab");
+		assertThat(settings.inForce()).isEmpty();
+	}
+
+	@Test
+	void theGuardAdmitsWhatARaiseAsksForBeforeTheServerAnswersAndTheLimitsBeforeALoweringAfterTheGames() {
+		Settings settings = settings();
+		Limits two = settings.configuredLimits();
+		settings.connected("homelab", new Settings.Announcement(two, null), true).block();
+		var raised = new Limits(6, two.memoryMb(), two.autoJoinPercent(), two.autoJoinPick());
+		assertThat(settings.asking(raised, Mono.fromSupplier(() -> settings.limits().threads())).block()).isEqualTo(6);
+		assertThat(settings.limits().threads()).isEqualTo(2);
+
+		// after the running games: 8 before, 2 in force; the running games may still come back
+		var before = new Limits(8, 16384, 50, Limits.AutoJoinPick.FIRST);
+		settings.update(current -> current.withServerLimits(ServerLimitsProperties.none()
+			.with(ServerLimitsProperties.ServerLimits.lowering("homelab", before, new Lowering(two, Lowering.When.AFTER_GAMES)))))
+			.block();
+		settings.inForce("homelab", new LimitsState(null, two, new Lowering(two, Lowering.When.AFTER_GAMES))).block();
+		assertThat(settings.limits().threads()).isEqualTo(8);
+	}
+
+	@Test
+	void limitsSetAgainOfflineTurnALoweringAfterTheGamesIntoOneAfterTheTournaments() {
+		var lowering = new Lowering(new Limits(2, 4096, 50), Lowering.When.AFTER_GAMES);
+		ClientSettings settings = settings().current().withServerLimits(ServerLimitsProperties.none()
+			.with(ServerLimitsProperties.ServerLimits.lowering("homelab", new Limits(8, 16384, 50), lowering)));
+
+		assertThat(settings.withLimitsSetOffline(settings.limits()).serverLimits().of("homelab").orElseThrow().lowering())
+			.isEqualTo("after-games");
+		assertThat(settings.withLimitsSetOffline(new LimitsProperties(null, 1, null, null, null)).serverLimits()
+			.of("homelab").orElseThrow().lowering()).isEqualTo("after-tournaments");
+	}
+
+	@Test
+	void settableLimitsStayAutomaticWhereTheAutomaticValueIsTheSame() {
+		Settings settings = settings();
+		LimitsProperties settable = settings.settable(new Limits(8, 16794, 50));
+		// 8 physical cores and 50 % are automatic; 16794 MB is 16.4 GB
+		assertThat(settable.threads()).isNull();
+		assertThat(settable.memoryGb()).isEqualTo(16.4);
+		assertThat(settable.autoJoinPercent()).isNull();
+		assertThat(settable.limits(8, 32_000).memoryMb()).isEqualTo(16794);
+	}
+
+	@Test
 	void aDisplayNameWrittenByHandIsReadInEitherSpelling() throws IOException {
 		Path file = folder.resolve("names.yaml");
 		Files.writeString(file, """
@@ -190,7 +301,7 @@ class SettingsFileTests {
 	void theClientDoesNotStartWithLimitsBeyondTheMachine() {
 		assertThatThrownBy(() -> new Settings(new SettingsProperties(folder.resolve("client.yaml")),
 				new EngineProperties(List.of(), UCI), new LimitsProperties(null, null, 40.0, null, null),
-				new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), machine, () -> HARDWARE, new StandardEnvironment()))
+				new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), ServerLimitsProperties.none(), machine, () -> HARDWARE, new StandardEnvironment()))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageStartingWith("bestnode.limits.memory-gb must be at most this machine's 31.3 GB");
 	}
@@ -270,7 +381,7 @@ class SettingsFileTests {
 
 	private Settings settings() {
 		return new Settings(new SettingsProperties(folder.resolve("client.yaml")), new EngineProperties(List.of(), UCI),
-				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), machine, () -> HARDWARE,
+				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), ServerLimitsProperties.none(), machine, () -> HARDWARE,
 				new StandardEnvironment());
 	}
 
