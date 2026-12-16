@@ -24,9 +24,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # what the client needs from the JDK (jdeps --print-module-deps, plus java.logging for the launcher, and jdk.net,
-  # which dbus-java reads the session bus's peer credentials with: F29's tray icon on Linux)
-  MODULES: java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,jdk.jfr,jdk.management,jdk.net,jdk.unsupported,jdk.zipfs
+  # what the client needs from the JDK (jdeps --print-module-deps, plus java.logging for the launcher, and what dbus-java
+  # loads by name for F29's tray icon and the desktop portal on Linux: jdk.net for the session bus's peer credentials,
+  # jdk.security.auth for the user id of its login; without it neither works in the AppImage, client ADR 1010).
+  # ReleaseModulesTests checks that this list has them.
+  MODULES: java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,jdk.jfr,jdk.management,jdk.net,jdk.security.auth,jdk.unsupported,jdk.zipfs
   APP: BestNode Client
 
 jobs:

@@ -126,6 +126,9 @@ final class StatusNotifier implements AutoCloseable {
 		catch (DBusException | RuntimeException ex) {
 			throw new NoTrayException("the session D-Bus could not be reached: " + ex.getMessage());
 		}
+		catch (LinkageError ex) {
+			throw new NoTrayException(DBusRuntime.missing(ex));
+		}
 		Session session = new Session(connection, pixmaps());
 		open.add(session);
 		try {
