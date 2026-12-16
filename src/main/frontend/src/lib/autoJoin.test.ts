@@ -37,6 +37,12 @@ describe('the auto-join form', () => {
     expect(autoJoinOf(formOf(undefined))).toEqual(AUTO_JOIN_OFF);
   });
 
+  it('shows no formats named as every format ticked and saves every format ticked as none named', () => {
+    expect(formOf({ ...criteria, formats: [] }).formats).toEqual(['round-robin', 'gauntlet', 'swiss']);
+    expect(autoJoinOf({ ...formOf(criteria), formats: ['swiss', 'round-robin', 'gauntlet'] }).formats).toEqual([]);
+    expect(autoJoinOf({ ...formOf(criteria), formats: ['round-robin', 'gauntlet'] }).formats).toEqual(['round-robin', 'gauntlet']);
+  });
+
   it('finds values out of range', () => {
     const form = { ...formOf(criteria), minTime: '5:00', maxTime: '1:00', maxMultiPv: '9', maxGames: '0' };
     expect(problems(form)).toEqual({

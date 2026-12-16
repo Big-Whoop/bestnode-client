@@ -85,7 +85,8 @@ export function formOf(autoJoin: AutoJoin | undefined): AutoJoinForm {
     maxTime: formatTime(criteria.maxSecondsPerSide),
     maxMultiPv: criteria.maxMultiPv === null ? '' : String(criteria.maxMultiPv),
     ponder: criteria.ponder ?? 'any',
-    formats: criteria.formats,
+    // no formats named means every format, also those added later: shown with every box ticked
+    formats: criteria.formats.length === 0 ? FORMATS.map((format) => format.value) : criteria.formats,
     maxGames: criteria.maxGames === null ? '' : String(criteria.maxGames),
     owners: criteria.owners.join(', '),
     moveTime: criteria.moveTime !== false,
@@ -100,7 +101,8 @@ export function autoJoinOf(form: AutoJoinForm): AutoJoin {
     maxSecondsPerSide: parseTime(form.maxTime),
     maxMultiPv: parseCount(form.maxMultiPv),
     ponder: form.ponder === 'any' ? null : form.ponder,
-    formats: form.formats,
+    // every box ticked is saved as no formats named, so that a format added later is joined as well
+    formats: FORMATS.every((format) => form.formats.includes(format.value)) ? [] : form.formats,
     maxGames: parseCount(form.maxGames),
     owners: form.owners
       .split(',')
