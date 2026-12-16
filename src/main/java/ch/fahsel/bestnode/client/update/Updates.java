@@ -41,8 +41,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * does), then asks the launcher to close this version and start the new one in the same JVM.
  * <p>
  * A version started by the launcher after an update writes {@code started} once it answers and, when the version
- * before it was connected, it signed in again; one that does not within {@code bestnode.update.start-timeout} marks
- * itself broken and the launcher returns to the previous one. Automatic installation (on unless {@code manual} exists
+ * before it was connected, it signed in again (or the user disconnected it); one that does not within
+ * {@code bestnode.update.start-timeout}, or that the server refused, marks itself broken and the launcher returns to
+ * the previous one. Automatic installation (on unless {@code manual} exists
  * in the app folder) installs a ready version by itself, at most once a day.
  */
 @Component
@@ -386,7 +387,11 @@ public class Updates implements SmartLifecycle {
 		});
 	}
 
-	/** Connects to the server, as the version before was, and completes once it is connected. */
+	/**
+	 * Connects to the server, as the version before was, and completes once it is connected; fails when the server
+	 * refused this version, the connection was lost before it signed in or the server could not be reached. A
+	 * disconnect by the user decides nothing: it waits for the next connect.
+	 */
 	private Mono<Void> reconnect(String id) {
 		Mono<Void> connect = Mono.defer(() -> {
 			if (!connections.state().active() && !id.equals(settings.current().connectAtStart())) {
@@ -402,7 +407,9 @@ public class Updates implements SmartLifecycle {
 		return measured.then(connect)
 			.then(connections.states()
 				.filter(state -> id.equals(state.server()))
-				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED || !state.active())
+				// a disconnect by the user decides nothing: the version is judged by the next connect, or not at all
+				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED
+						|| (!state.active() && !state.disconnectedByUser()))
 				.next()
 				.flatMap(state -> state.phase() == ConnectionState.Phase.CONNECTED ? Mono.<Void>empty()
 						: Mono.error(new UpdateException("it could not connect to " + id + " again: " + state.reason()))));
@@ -423,12 +430,18 @@ public class Updates implements SmartLifecycle {
 
 	/**
 	 * The start timeout passed while the client still tries to reach the server: the server is not back (an update
-	 * that takes longer, a server down), which is no fault of this version, so its start counts; a refusal or an
-	 * incompatible server ends the connection instead and undoes it.
+	 * that takes longer, a server down), which is no fault of this version, so its start counts, as it does when the
+	 * user disconnected and did not connect again; a refusal or an incompatible server ends the connection instead
+	 * and undoes it.
 	 */
 	private Mono<Void> notBack(java.util.concurrent.TimeoutException timeout) {
 		if (connections.state().phase() == ConnectionState.Phase.RECONNECTING) {
 			LOG.info("The server is not back yet; the start of BestNode client {} counts, it keeps reconnecting",
+					version);
+			return Mono.empty();
+		}
+		if (connections.state().disconnectedByUser()) {
+			LOG.info("The user disconnected and did not connect again; the start of BestNode client {} counts",
 					version);
 			return Mono.empty();
 		}

@@ -56,8 +56,19 @@ public record ConnectionState(String server, Phase phase, Instant since, String 
 			Instant expiresAt) {
 	}
 
+	/** The reason of the state a disconnect by the user leaves. */
+	static final String DISCONNECTED = "disconnected";
+
+	/** The reason of the state a disconnect by the user leaves while the client waited for the approval. */
+	static final String CANCELLED = "the authorization was cancelled";
+
 	public static ConnectionState offline(String server, Instant since, String reason) {
 		return new ConnectionState(server, Phase.OFFLINE, since, null, null, null, reason);
+	}
+
+	/** Whether the user disconnected, also while the client waited for the approval, rather than a failure. */
+	public boolean disconnectedByUser() {
+		return phase == Phase.OFFLINE && (DISCONNECTED.equals(reason) || CANCELLED.equals(reason));
 	}
 
 	/** Whether the client is on its way to, on, or on its way off a server. */

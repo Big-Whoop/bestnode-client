@@ -159,7 +159,8 @@ The installed client keeps itself current (F25, server ADR 0041).
   manifest's SHA-256. It then installs it once no game runs: it disconnects after the running games, and the
   installation's launcher starts the new version in the same JVM (client ADR 1005).
 - **The safety net.** A new version that does not start, or does not sign in again within 2 minutes, is undone, and
-  the previous one runs again. *General → Use previous version* steps back by hand.
+  the previous one runs again; disconnecting it yourself meanwhile does not undo it. *General → Use previous version*
+  steps back by hand.
 - **Settings.** **Install updates automatically** on the General tab is on by default; with it off, the header
   offers **Update now**. `bestnode.update.check: false` switches checking off.
 - **A new Java runtime.** A release that needs a newer runtime is not installed by itself; the client links the new
@@ -277,6 +278,11 @@ bestnode:
     auto-join-percent: 25     # share of both for auto-joined tournaments; empty: 50
     announced:                # the first n measured engines are offered to the server; empty: all
 ```
+
+A server whose site moved for good answers its old address with a permanent redirect (301 or 308); before it
+connects, the client asks its address once over https and, when the redirect stays within the same site and keeps
+TLS (say `www.bestnode.org` to `play.bestnode.org`), connects to the new address and writes it to the settings. Any
+other redirect is not followed, since the client sends its token to the server it connects to.
 
 Run **one client per machine** with all its engines: the limits are what keep the engines of one machine from
 sharing its CPU and memory, and the server cannot see that two clients share a machine. The client measures each
