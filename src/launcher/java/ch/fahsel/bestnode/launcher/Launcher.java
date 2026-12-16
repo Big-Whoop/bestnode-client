@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.launcher;
 
+import java.awt.AWTError;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
@@ -132,7 +133,9 @@ public final class Launcher {
 			// creates AWT's app context and event queue on this thread, whose context class loader is the launcher's
 			EventQueue.isDispatchThread();
 		}
-		catch (RuntimeException | LinkageError ex) {
+		// AWTError or InternalError where DISPLAY names no reachable X server (a stale DISPLAY, ssh, Wayland without
+		// XWayland): the client starts all the same
+		catch (RuntimeException | LinkageError | AWTError | InternalError ex) {
 			LOG.log(Level.FINE, "AWT could not be prepared; the client does without it then", ex);
 		}
 	}

@@ -33,7 +33,10 @@ started the AppImage from the file manager sees no log.
   container, Linux without `DISPLAY` or `WAYLAND_DISPLAY`) or AWT cannot be loaded, the address is logged as before.
 - AWT is used on Linux for this window, as `Desktop` already did. The launcher therefore touches AWT first on every
   desktop, not only on Windows and macOS, so that AWT's app context keeps the launcher's class loader (ADR 1005).
-- The window uses the system's look, no colours of its own: the palette rule is about the web UI.
+- `LinkWindow` hands its work to AWT's event thread with `EventQueue.invokeLater`, so it is a `@SchedulerWrapper`, as
+  `AwtTray` is (ADR 1008). A show still queued when the subscriber cancels or the client closes creates no window.
+- The window uses Swing's default look (the system look would need GTK on Linux) and no colours of its own: the
+  palette rule is about the web UI.
 
 ## Consequences
 

@@ -4,6 +4,7 @@ import java.awt.AWTError;
 import java.awt.BorderLayout;
 import java.awt.EventQueue;
 import java.awt.FlowLayout;
+import java.awt.Frame;
 import java.awt.GraphicsEnvironment;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
@@ -15,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JFrame;
@@ -33,15 +35,19 @@ import reactor.core.publisher.Mono;
  * there with {@code EventQueue.invokeLater}; closing the client disposes the window, so that no AWT object keeps this
  * version's classes after the update launcher switched to another (ADR 1005).
  */
+@SchedulerWrapper
 final class LinkWindow implements AutoCloseable {
 
 	private static final Logger LOG = LoggerFactory.getLogger(LinkWindow.class);
 
 	/** The window while shown, with its address field. */
-	private record Shown(JFrame frame, JTextField link) {
+	private record Shown(JFrame frame, JTextField link, JButton copy) {
 	}
 
 	private final Set<Shown> shown = ConcurrentHashMap.newKeySet();
+
+	/** Set by {@link #close()}: a show still queued on the event thread then creates no window. */
+	private volatile boolean closed;
 
 	private final Map<String, String> environment;
 
@@ -60,10 +66,12 @@ final class LinkWindow implements AutoCloseable {
 				sink.success(false);
 				return;
 			}
+			AtomicBoolean cancelled = new AtomicBoolean();
+			sink.onCancel(() -> cancelled.set(true));
 			try {
-				EventQueue.invokeLater(() -> sink.success(onEventThread(address.toString())));
+				EventQueue.invokeLater(() -> sink.success(!cancelled.get() && onEventThread(address.toString())));
 			}
-			catch (AWTError | LinkageError | RuntimeException ex) {
+			catch (AWTError | InternalError | LinkageError | RuntimeException ex) {
 				LOG.debug("No window can be shown on this machine", ex);
 				sink.success(false);
 			}
@@ -77,7 +85,7 @@ final class LinkWindow implements AutoCloseable {
 				return false;
 			}
 		}
-		catch (AWTError | LinkageError ex) {
+		catch (AWTError | InternalError | LinkageError ex) {
 			LOG.debug("AWT cannot be loaded on this machine", ex);
 			return false;
 		}
@@ -92,10 +100,15 @@ final class LinkWindow implements AutoCloseable {
 
 	private boolean onEventThread(String address) {
 		try {
+			if (closed) {
+				return false;
+			}
 			Shown open = shown.stream().findFirst().orElse(null);
 			if (open == null) {
 				open = create();
 			}
+			open.frame().setExtendedState(Frame.NORMAL);
+			open.copy().setText("Copy link");
 			open.link().setText(address);
 			open.link().selectAll();
 			open.frame().setVisible(true);
@@ -103,7 +116,7 @@ final class LinkWindow implements AutoCloseable {
 			open.link().requestFocusInWindow();
 			return true;
 		}
-		catch (AWTError | LinkageError | RuntimeException ex) {
+		catch (AWTError | InternalError | LinkageError | RuntimeException ex) {
 			LOG.debug("The window with the web UI's address could not be shown", ex);
 			return false;
 		}
@@ -142,7 +155,7 @@ final class LinkWindow implements AutoCloseable {
 		frame.pack();
 		frame.setLocationRelativeTo(null);
 		frame.getRootPane().setDefaultButton(copy);
-		Shown added = new Shown(frame, link);
+		Shown added = new Shown(frame, link, copy);
 		shown.add(added);
 		frame.addWindowListener(new WindowAdapter() {
 
@@ -157,6 +170,7 @@ final class LinkWindow implements AutoCloseable {
 	/** Disposes the window still shown, on the closing thread: the event thread may not run any more. */
 	@Override
 	public void close() {
+		closed = true;
 		for (Shown window : List.copyOf(shown)) {
 			shown.remove(window);
 			try {

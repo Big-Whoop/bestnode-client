@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /**
  * ADR 1010: the AppImage's jlink runtime has every module dbus-java loads by name, else neither the tray icon nor the
@@ -21,8 +23,9 @@ class ReleaseModulesTests {
 	}
 
 	@Test
+	@EnabledOnOs({ OS.LINUX, OS.MAC })
 	void dbusRuntimeNamesTheModulesOfTheClassesDBusJavaLoads() throws ClassNotFoundException {
-		// SASL EXTERNAL's user id
+		// SASL EXTERNAL's user id; the class is in the Unix builds of the JDK only
 		assertThat(DBusRuntime.MODULES)
 			.contains(Class.forName("com.sun.security.auth.module.UnixSystem").getModule().getName());
 		// the peer credentials of the Unix socket
