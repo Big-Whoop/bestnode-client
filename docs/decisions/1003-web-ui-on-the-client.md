@@ -31,6 +31,7 @@ when reachable from the network, for everyone on it.
   hands it only to the browser that asked; deleting the file and restarting forgets all. A remembered browser that
   opens an address with an earlier start's key is let in without the key being checked. One session for all
   browsers rather than one per browser: forgetting is all or nothing, which is enough for a few browsers of one user.
+  The cookie is named per port, so a new `bestnode.ui.port` forgets the browsers too.
 - Beyond loopback the UI is plain HTTP and is meant for a trusted network only; the client says so at WARN.
 - The settings the UI edits live in one YAML file in the client's own property format, imported at startup and
   rewritten atomically, readable only by the user, on every save. The client still starts only programs from its

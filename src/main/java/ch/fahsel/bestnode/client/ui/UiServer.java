@@ -152,6 +152,9 @@ public class UiServer implements SmartLifecycle {
 			if (session.isPresent()) {
 				return Mono.just(session.get());
 			}
+			if (saved.isPresent()) {
+				LOG.warn("{} is not a session the client made; a new one forgets every browser let in before", sessionFile);
+			}
 			String made = UiAccess.newSession();
 			return machine.replace(sessionFile, () -> made).thenReturn(made);
 		}).doOnNext(access::remember).then();
@@ -165,10 +168,19 @@ public class UiServer implements SmartLifecycle {
 					return UiGuard.problem(HttpStatus.CONFLICT, "on loopback the UI remembers no browsers");
 				}
 				String made = UiAccess.newSession();
-				return machine.replace(sessionFile, () -> made)
-					.then(Mono.fromRunnable(() -> access.remember(made)))
+				// taken while the file is written, under the machine's lock, so that two forgets at once leave the
+				// session in memory and in the file the same
+				return machine.replace(sessionFile, () -> {
+					access.remember(made);
+					return made;
+				})
 					.doOnSuccess(ignored -> LOG.info("The web UI forgot every browser but the one that asked"))
-					.then(Mono.defer(() -> ServerResponse.noContent().cookie(access.sessionCookie()).build()));
+					.then(Mono.defer(() -> ServerResponse.noContent().cookie(access.sessionCookie(made)).build()))
+					.onErrorResume(error -> {
+						LOG.error("The web UI could not forget the browsers: {}", error.getMessage(), error);
+						return UiGuard.problem(HttpStatus.INTERNAL_SERVER_ERROR,
+								"the client could not save the new session: " + error.getMessage());
+					});
 			})
 			.build();
 	}

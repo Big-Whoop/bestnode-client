@@ -68,11 +68,11 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 		if (cookie != null && access.validSession(cookie.getValue())) {
 			if (entering) {
 				// a remembered browser with an address of an earlier start, e.g. a bookmark, needs no key
-				return ServerResponse.seeOther(URI.create("/")).cookie(access.sessionCookie()).build();
+				return ServerResponse.seeOther(URI.create("/")).cookie(access.sessionCookie(cookie.getValue())).build();
 			}
 			if (reading && request.path().equals("/")) {
 				// a browser that opens the UI stays remembered for as long again
-				request.exchange().getResponse().addCookie(access.sessionCookie());
+				request.exchange().getResponse().addCookie(access.sessionCookie(cookie.getValue()));
 			}
 			return next.handle(request);
 		}

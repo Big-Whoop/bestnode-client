@@ -91,9 +91,17 @@ final class UiAccess {
 		return session != null && session.matches("[A-Za-z0-9_-]{43}");
 	}
 
-	/** The cookie that lets a browser in, kept by the browser for {@link #REMEMBERED}. */
+	/** The cookie that lets a browser in with the current session, kept by the browser for {@link #REMEMBERED}. */
 	ResponseCookie sessionCookie() {
-		return ResponseCookie.from(cookie, session)
+		return sessionCookie(session);
+	}
+
+	/**
+	 * The cookie with a session the browser presented: renewing it never hands a browser forgotten meanwhile the
+	 * session that replaced its own.
+	 */
+	ResponseCookie sessionCookie(String value) {
+		return ResponseCookie.from(cookie, value)
 			.httpOnly(true)
 			.sameSite("Strict")
 			.path("/")

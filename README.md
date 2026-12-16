@@ -212,7 +212,7 @@ that opens such an address gets a cookie, and 10 wrong keys within a minute lock
 client remembers a browser it let in across restarts (the cookie's secret is in `ui-session` next to the settings
 file), until the browser has not opened the UI for 400 days or *Forget other browsers* on the General tab (or
 deleting `ui-session` and restarting) forgets it; an address with an earlier start's key still opens the UI in a
-remembered browser. It is plain HTTP: whoever can read the traffic can take the key, so use this only in a trusted network (home
+remembered browser. A new `bestnode.ui.port` forgets them too: the cookie is per port. It is plain HTTP: whoever can read the traffic can take the key, so use this only in a trusted network (home
 LAN, VPN).
 
 ## The engine catalogue
