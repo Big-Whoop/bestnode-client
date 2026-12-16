@@ -280,9 +280,9 @@ bestnode:
 ```
 
 A server whose site moved for good answers its old address with a permanent redirect (301 or 308); before it
-connects, the client asks the site once and, when the redirect stays within the same site and keeps TLS (say
-`www.bestnode.org` to `play.bestnode.org`), connects to the new address and writes it to the settings. Any other
-redirect is not followed, since the client sends its token to the server it connects to.
+connects, the client asks its address once over https and, when the redirect stays within the same site and keeps
+TLS (say `www.bestnode.org` to `play.bestnode.org`), connects to the new address and writes it to the settings. Any
+other redirect is not followed, since the client sends its token to the server it connects to.
 
 Run **one client per machine** with all its engines: the limits are what keep the engines of one machine from
 sharing its CPU and memory, and the server cannot see that two clients share a machine. The client measures each

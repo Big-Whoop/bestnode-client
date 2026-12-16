@@ -26,7 +26,7 @@ import reactor.netty.http.server.HttpServer;
 
 /**
  * A version started after an update whose user disconnects it while it still connects again is not undone: that is
- * no fault of the version, and it counts as started.
+ * no fault of the version; without another connect within the start timeout it counts as started.
  */
 @SpringBootTest
 @DirtiesContext
@@ -40,7 +40,8 @@ class UpdateSafetyNetDisconnectApplicationTests {
 	private static final DisposableServer SILENT = HttpServer.create()
 		.host("127.0.0.1")
 		.port(0)
-		.handle((request, response) -> Mono.never())
+		.handle((request, response) -> request.method().name().equals("HEAD") ? response.status(404).send()
+				: Mono.never())
 		.bindNow();
 
 	@Autowired
@@ -52,7 +53,7 @@ class UpdateSafetyNetDisconnectApplicationTests {
 		registry.add("bestnode.servers[0].url", () -> "ws://127.0.0.1:" + SILENT.port() + "/ws/client");
 		registry.add("bestnode.servers[0].name", () -> "box");
 		registry.add("bestnode.servers[0].connect-timeout", () -> "1s");
-		registry.add("bestnode.update.start-timeout", () -> "20s");
+		registry.add("bestnode.update.start-timeout", () -> "8s");
 	}
 
 	@TestConfiguration
@@ -77,7 +78,8 @@ class UpdateSafetyNetDisconnectApplicationTests {
 					&& "lab".equals(connections.state().server()));
 		connections.disconnect(false);
 		Path version = APP.resolve("9.9.0");
-		await().atMost(Duration.ofSeconds(15)).until(() -> Files.exists(version.resolve("started")));
+		// decided only when the start timeout ends without another connect
+		await().atMost(Duration.ofSeconds(30)).until(() -> Files.exists(version.resolve("started")));
 		assertThat(version.resolve("broken")).doesNotExist();
 		assertThat(LAUNCHER.switches).isEmpty();
 	}

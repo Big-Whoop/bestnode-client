@@ -65,5 +65,8 @@ class ServerAddressTests {
 		assertThat(ServerAddress.sameSite("play.bestnode.org", "bestnode.org")).isFalse();
 		assertThat(ServerAddress.sameSite("bestnode.org", "notbestnode.org")).isFalse();
 		assertThat(ServerAddress.sameSite(null, "bestnode.org")).isFalse();
+		assertThat(ServerAddress.sameSite("127.0.0.1", "x.127.0.0.1")).isFalse();
+		assertThat(ServerAddress.sameSite("localhost", "x.localhost")).isFalse();
+		assertThat(ServerAddress.sameSite("127.0.0.1", "127.0.0.1")).isTrue();
 	}
 }

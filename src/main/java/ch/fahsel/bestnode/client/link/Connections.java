@@ -262,11 +262,14 @@ public class Connections implements SmartLifecycle {
 					.orElse(current))
 				.doOnNext(changed -> LOG.info("{} moved from {} to {}; the new address is in {}", id, server.url(), url,
 						settings.file()))
-				.flatMap(changed -> Mono.justOrEmpty(changed.server(id))))
-			.onErrorResume(error -> {
-				LOG.warn("The new address of {} could not be saved: {}", id, error.getMessage());
-				return Mono.empty();
-			});
+				.flatMap(changed -> Mono.justOrEmpty(changed.server(id)))
+				.onErrorResume(error -> {
+					// the old address is the one that moved: connect to the new one all the same
+					LOG.warn("{} moved from {} to {}, which could not be saved: {}", id, server.url(), url,
+							error.getMessage());
+					return Mono.just(new ServersProperties.Server(id, url, server.name(), server.token(),
+							server.connectTimeout()));
+				}));
 	}
 
 	private Flux<Void> connect(Command command) {

@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -17,11 +18,12 @@ import reactor.netty.http.client.HttpClient;
 /**
  * Where a server's site lives now: a site that answers its address with a permanent redirect (301 or 308), such as
  * {@code www.bestnode.org} to {@code play.bestnode.org}, has moved, and the client connects to the new address. A
- * WebSocket handshake follows no redirect, so the client asks the site once before it connects.
+ * WebSocket handshake follows no redirect, so the client asks the WebSocket's address over http(s) once before it
+ * connects; a server there answers anything but a permanent redirect.
  *
  * <p>The client sends its token to the server it connects to, so it follows a redirect only within the same site:
- * to the same host, to the host without a leading {@code www.}, or to a host below that; never from {@code wss} to
- * {@code ws}. Anything else, and a site that cannot be reached, leaves the address as it is.
+ * to the same host, to the host without a leading {@code www.}, or to a host below that (an IP address or a name
+ * without a dot only to itself); never from {@code wss} to {@code ws}. Anything else, and a site that cannot be reached, leaves the address as it is.
  */
 @Component
 public class ServerAddress {
@@ -29,6 +31,8 @@ public class ServerAddress {
 	private static final Logger LOG = LoggerFactory.getLogger(ServerAddress.class);
 
 	private static final String WWW = "www.";
+
+	private static final Pattern IP_V4 = Pattern.compile("[0-9.]+");
 
 	private final LocalMachine machine;
 
@@ -38,18 +42,20 @@ public class ServerAddress {
 
 	/** The server's new WebSocket URL when its site moved for good; empty when it did not, or cannot be asked. */
 	public Mono<URI> moved(ServersProperties.Server server) {
-		URI origin = DeviceAuthorization.originOf(server.url());
+		// the WebSocket's own address over http(s): a redirect of the site's pages alone (say from the apex to www)
+		// does not move the server, a site that moved as a whole does
+		URI asked = DeviceAuthorization.originOf(server.url()).resolve(server.url().getRawPath());
 		return HttpClient.create()
 			.resolver(machine.hostNames())
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis())
 			.responseTimeout(server.connectTimeout())
 			.head()
-			.uri(origin.toString())
+			.uri(asked.toString())
 			.response()
 			.flatMap(response -> Mono.justOrEmpty(movedTo(server.url(), response.status().code(),
 					response.responseHeaders().get(HttpHeaderNames.LOCATION))))
 			.onErrorResume(error -> {
-				LOG.debug("Asking {} whether it moved failed: {}", origin, error.toString());
+				LOG.debug("Asking {} whether it moved failed: {}", asked, error.toString());
 				return Mono.empty();
 			});
 	}
@@ -95,7 +101,13 @@ public class ServerAddress {
 		}
 		String host = from.toLowerCase(Locale.ROOT);
 		String target = to.toLowerCase(Locale.ROOT);
+		if (target.equals(host)) {
+			return true;
+		}
+		if (!host.contains(".") || host.contains(":") || IP_V4.matcher(host).matches()) {
+			return false;
+		}
 		String site = host.startsWith(WWW) ? host.substring(WWW.length()) : host;
-		return target.equals(host) || target.equals(site) || target.endsWith("." + site);
+		return target.equals(site) || target.endsWith("." + site);
 	}
 }

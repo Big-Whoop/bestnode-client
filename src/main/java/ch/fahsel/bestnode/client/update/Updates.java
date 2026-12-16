@@ -388,9 +388,9 @@ public class Updates implements SmartLifecycle {
 	}
 
 	/**
-	 * Connects to the server, as the version before was, and completes once it is connected, or once the user
-	 * disconnected; fails when the server refused this version, the connection was lost before it signed in or the
-	 * server could not be reached.
+	 * Connects to the server, as the version before was, and completes once it is connected; fails when the server
+	 * refused this version, the connection was lost before it signed in or the server could not be reached. A
+	 * disconnect by the user decides nothing: it waits for the next connect.
 	 */
 	private Mono<Void> reconnect(String id) {
 		Mono<Void> connect = Mono.defer(() -> {
@@ -407,20 +407,12 @@ public class Updates implements SmartLifecycle {
 		return measured.then(connect)
 			.then(connections.states()
 				.filter(state -> id.equals(state.server()))
-				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED || !state.active())
+				// a disconnect by the user decides nothing: the version is judged by the next connect, or not at all
+				.filter(state -> state.phase() == ConnectionState.Phase.CONNECTED
+						|| (!state.active() && !state.disconnectedByUser()))
 				.next()
-				.flatMap(state -> {
-					if (state.phase() == ConnectionState.Phase.CONNECTED) {
-						return Mono.<Void>empty();
-					}
-					if (state.disconnectedByUser()) {
-						// no fault of this version
-						LOG.info("The user disconnected from {} before it connected again; the start of BestNode "
-								+ "client {} counts", id, version);
-						return Mono.<Void>empty();
-					}
-					return Mono.error(new UpdateException("it could not connect to " + id + " again: " + state.reason()));
-				}));
+				.flatMap(state -> state.phase() == ConnectionState.Phase.CONNECTED ? Mono.<Void>empty()
+						: Mono.error(new UpdateException("it could not connect to " + id + " again: " + state.reason()))));
 	}
 
 	/**
@@ -438,12 +430,18 @@ public class Updates implements SmartLifecycle {
 
 	/**
 	 * The start timeout passed while the client still tries to reach the server: the server is not back (an update
-	 * that takes longer, a server down), which is no fault of this version, so its start counts; a refusal or an
-	 * incompatible server ends the connection instead and undoes it.
+	 * that takes longer, a server down), which is no fault of this version, so its start counts, as it does when the
+	 * user disconnected and did not connect again; a refusal or an incompatible server ends the connection instead
+	 * and undoes it.
 	 */
 	private Mono<Void> notBack(java.util.concurrent.TimeoutException timeout) {
 		if (connections.state().phase() == ConnectionState.Phase.RECONNECTING) {
 			LOG.info("The server is not back yet; the start of BestNode client {} counts, it keeps reconnecting",
+					version);
+			return Mono.empty();
+		}
+		if (connections.state().disconnectedByUser()) {
+			LOG.info("The user disconnected and did not connect again; the start of BestNode client {} counts",
 					version);
 			return Mono.empty();
 		}
