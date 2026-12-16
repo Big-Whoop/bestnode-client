@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_JOIN_OFF, autoJoinOf, formOf, formatTime, parseTime, problems, summary } from '@/lib/autoJoin';
+import { AUTO_JOIN_OFF, autoJoinOf, formOf, formatTime, ordered, parseTime, problems, summary } from '@/lib/autoJoin';
 
 describe('times per side', () => {
   it('reads minutes, hours and plain seconds', () => {
@@ -35,6 +35,22 @@ describe('the auto-join form', () => {
   it('round-trips the criteria', () => {
     expect(autoJoinOf(formOf(criteria))).toEqual(criteria);
     expect(autoJoinOf(formOf(undefined))).toEqual(AUTO_JOIN_OFF);
+  });
+
+  it('shows no formats named as every format ticked and saves every format ticked as none named', () => {
+    expect(formOf({ ...criteria, formats: [] }).formats).toEqual(['round-robin', 'gauntlet', 'swiss']);
+    expect(autoJoinOf({ ...formOf(criteria), formats: ['swiss', 'round-robin', 'gauntlet'] }).formats).toEqual([]);
+    expect(autoJoinOf({ ...formOf(criteria), formats: ['round-robin', 'gauntlet'] }).formats).toEqual(['round-robin', 'gauntlet']);
+  });
+
+  it('keeps the order of the check boxes, so that ticking a box again changes nothing', () => {
+    expect(ordered('formats', ['round-robin', 'swiss', 'gauntlet'])).toEqual(['round-robin', 'gauntlet', 'swiss']);
+    expect(ordered('variants', ['chess960', 'standard'])).toEqual(['standard', 'chess960']);
+    expect(ordered('formats', ['later', 'swiss'])).toEqual(['swiss', 'later']);
+  });
+
+  it('asks for at least one format', () => {
+    expect(problems({ ...formOf(criteria), formats: [] }).formats).toBeDefined();
   });
 
   it('finds values out of range', () => {

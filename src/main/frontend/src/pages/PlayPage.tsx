@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ErrorText, Input, Select } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
 import { api, refusedLimits } from '@/lib/api';
-import { FORMATS, VARIANTS, autoJoinOf, formOf, problems, type AutoJoinForm } from '@/lib/autoJoin';
+import { FORMATS, VARIANTS, autoJoinOf, formOf, ordered, problems, type AutoJoinForm } from '@/lib/autoJoin';
 import {
   HEAT_NOTICE,
   automatic,
@@ -186,7 +186,7 @@ export function PlayPage({
           if (on && value === 'chess960' && noChess960(engines.find((engine) => engine.key === key) as EngineView)) {
             return [key, row];
           }
-          const list = on ? [...new Set([...row[field], value])] : row[field].filter((each) => each !== value);
+          const list = on ? ordered(field, [...row[field], value]) : row[field].filter((each) => each !== value);
           return [key, { ...row, [field]: list }];
         }),
       ),
@@ -648,7 +648,7 @@ export function PlayPage({
                       disabled={disabled}
                       title={title}
                       onChange={(checked) =>
-                        set(engine.key, field, checked ? [...row[field], value] : row[field].filter((each) => each !== value))
+                        set(engine.key, field, checked ? ordered(field, [...row[field], value]) : row[field].filter((each) => each !== value))
                       }
                     />
                   </Cell>

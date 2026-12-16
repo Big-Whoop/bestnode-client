@@ -25,6 +25,15 @@ export const FORMATS = [
   { value: 'swiss', label: 'Swiss' },
 ];
 
+/**
+ * A list of variants or formats in the order of the check boxes, those this client does not know at the end, so that
+ * ticking a box again gives the same list as before.
+ */
+export function ordered(field: 'variants' | 'formats', values: string[]): string[] {
+  const known = (field === 'variants' ? VARIANTS : FORMATS).map((each) => each.value);
+  return [...known.filter((each) => values.includes(each)), ...values.filter((each) => !known.includes(each))];
+}
+
 /** The criteria as the form edits them: numbers and times as typed text, owners as one comma-separated line. */
 export interface AutoJoinForm {
   enabled: boolean;
@@ -85,7 +94,8 @@ export function formOf(autoJoin: AutoJoin | undefined): AutoJoinForm {
     maxTime: formatTime(criteria.maxSecondsPerSide),
     maxMultiPv: criteria.maxMultiPv === null ? '' : String(criteria.maxMultiPv),
     ponder: criteria.ponder ?? 'any',
-    formats: criteria.formats,
+    // no formats named means every format, also those added later: shown with every box ticked
+    formats: criteria.formats.length === 0 ? FORMATS.map((format) => format.value) : criteria.formats,
     maxGames: criteria.maxGames === null ? '' : String(criteria.maxGames),
     owners: criteria.owners.join(', '),
     moveTime: criteria.moveTime !== false,
@@ -100,7 +110,9 @@ export function autoJoinOf(form: AutoJoinForm): AutoJoin {
     maxSecondsPerSide: parseTime(form.maxTime),
     maxMultiPv: parseCount(form.maxMultiPv),
     ponder: form.ponder === 'any' ? null : form.ponder,
-    formats: form.formats,
+    // every box ticked is saved as no formats named, so that a format added later is joined as well
+    formats:
+      form.formats.length === FORMATS.length && FORMATS.every((format) => form.formats.includes(format.value)) ? [] : form.formats,
     maxGames: parseCount(form.maxGames),
     owners: form.owners
       .split(',')
@@ -135,6 +147,9 @@ export function problems(form: AutoJoinForm): Partial<Record<keyof AutoJoinForm,
   }
   if (outside(criteria.maxGames, 1, 100_000)) {
     found.maxGames = 'A whole number from 1 to 100000.';
+  }
+  if (form.formats.length === 0) {
+    found.formats = 'Tick at least one format.';
   }
   if (criteria.owners.length > 32) {
     found.owners = 'At most 32 users.';
