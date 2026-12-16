@@ -105,6 +105,9 @@ wizard**:
 4. **Play.** Whether engines join matching tournaments by themselves, whether the client connects at start,
    whether it starts when you log in and whether it installs updates by itself.
 
+When no browser can be opened (at start or from the tray icon's menu), a small window shows the web UI's address
+with a *Copy link* button: paste it into a browser. Without a display the address is in the log.
+
 *General → Run setup again* opens the wizard later; it removes nothing. Closing the browser tab does not stop the
 client: start it again to get the tab back (a second start opens the running client and exits), and stop it with
 *Quit client* in the header, which asks first while games are running.
@@ -122,6 +125,8 @@ dialog that asks first (F29).
 - **Linux** shows it through StatusNotifierItem over the session D-Bus, without GTK: KDE, Ubuntu, Cinnamon, XFCE and
   the bars of Sway and Hyprland (e.g. Waybar's tray) show it. Vanilla GNOME (e.g. Fedora) needs the AppIndicator
   extension; without a panel that shows such icons the client runs as before, and the icon appears once one does.
+  AppImages up to 0.11.0 lacked a part of Java that D-Bus needs, so neither the icon nor the browser worked there: an
+  update of the client inside does not fix that, install the current AppImage.
 - **Off.** *General → Show the BestNode icon* switches it off, `bestnode.tray.enabled: false` from the start.
 
 ### Where it keeps its files

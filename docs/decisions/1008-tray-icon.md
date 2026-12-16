@@ -5,6 +5,8 @@
 - **Decided by:** Peter, merging the F29 spec ([bestnode-server PR 106](https://github.com/Big-Whoop/bestnode-server/pull/106)) with its recommendations
 - **Amends:** [1007](1007-desktop-portal-opens-the-browser.md) (its last consequence: more D-Bus belongs in a library;
   the portal now speaks through it), [1005](1005-launcher-is-its-own-program.md) (the launcher prepares AWT on Windows and macOS)
+- **Amended by:** [1010](1010-window-with-the-link.md) (the release runtime needs `jdk.security.auth`; AWT on Linux for
+  the window with the link)
 
 ## Context
 

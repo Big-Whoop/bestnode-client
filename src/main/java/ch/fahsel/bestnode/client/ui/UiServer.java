@@ -160,12 +160,25 @@ public class UiServer implements SmartLifecycle {
 	 * @param fragment {@code #/servers?ask=disconnect}, or empty for the start page
 	 */
 	public Mono<Boolean> open(String fragment) {
-		return address().flatMap(local -> machine.browse(URI.create(local + (firstRun() ? "#/setup" : fragment)))
-			.doOnNext(opened -> {
-				if (!opened) {
-					LOG.info("No browser can be opened on this machine; the web UI is at {}", local);
-				}
-			}));
+		return address().flatMap(local -> {
+			URI page = URI.create(local + (firstRun() ? "#/setup" : fragment));
+			return machine.browse(page).flatMap(opened -> opened ? Mono.just(true) : linkShown(page));
+		});
+	}
+
+	/**
+	 * Shows the address in a window when no browser could be opened (Peter, 2026-12-16; ADR 1010), and logs it where
+	 * no window can be shown either. Emits false: the browser did not open.
+	 */
+	private Mono<Boolean> linkShown(URI page) {
+		return machine.showLink(page).doOnNext(shown -> {
+			if (shown) {
+				LOG.info("No browser can be opened on this machine; a window shows the web UI's address {}", page);
+			}
+			else {
+				LOG.info("No browser can be opened on this machine; the web UI is at {}", page);
+			}
+		}).thenReturn(false);
 	}
 
 	private Mono<Void> listening(DisposableServer bound, Path keyFile) {
@@ -199,13 +212,7 @@ public class UiServer implements SmartLifecycle {
 			}
 		})
 			.then(machine.replace(keyFile, local::toString))
-			.then(properties.openBrowser() ? machine.browse(firstRun() ? URI.create(local + "#/setup") : local)
-					: Mono.just(true))
-			.doOnNext(opened -> {
-				if (!opened) {
-					LOG.info("No browser can be opened on this machine; open the address above");
-				}
-			})
+			.then(properties.openBrowser() ? open("") : Mono.just(true))
 			.then();
 	}
 

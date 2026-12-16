@@ -1,5 +1,6 @@
 package ch.fahsel.bestnode.launcher;
 
+import java.awt.AWTError;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
@@ -18,7 +19,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -119,22 +119,24 @@ public final class Launcher {
 	}
 
 	/**
-	 * On Windows and macOS the tray icon (F29, client ADR 1008) uses AWT, whose app context and event thread outlive
-	 * the client versions and keep the context class loader of the thread that first touched AWT. Touched here first,
-	 * they keep the launcher's own loader and not a client version's, which would then never be released. Linux is
-	 * left alone: the client uses no AWT there (ADR 1007).
+	 * The client uses AWT: for the tray icon on Windows and macOS (F29, client ADR 1008), for Java's {@code Desktop} and
+	 * for the window with the web UI's address when no browser opens (client ADR 1010). AWT's app context and event
+	 * thread outlive the client versions and keep the context class loader of the thread that first touched AWT.
+	 * Touched here first, they keep the launcher's own loader and not a client version's, which would then never be
+	 * released. Where AWT cannot be loaded (a Linux runtime without the X libraries) the client does without it.
 	 */
 	static void prepareDesktop() {
-		String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-		if (!(os.startsWith("windows") || os.startsWith("mac")) || GraphicsEnvironment.isHeadless()) {
+		if (GraphicsEnvironment.isHeadless()) {
 			return;
 		}
 		try {
 			// creates AWT's app context and event queue on this thread, whose context class loader is the launcher's
 			EventQueue.isDispatchThread();
 		}
-		catch (RuntimeException | LinkageError ex) {
-			LOG.log(Level.FINE, "AWT could not be prepared; the client shows no tray icon then", ex);
+		// AWTError or InternalError where DISPLAY names no reachable X server (a stale DISPLAY, ssh, Wayland without
+		// XWayland): the client starts all the same
+		catch (RuntimeException | LinkageError | AWTError | InternalError ex) {
+			LOG.log(Level.FINE, "AWT could not be prepared; the client does without it then", ex);
 		}
 	}
 

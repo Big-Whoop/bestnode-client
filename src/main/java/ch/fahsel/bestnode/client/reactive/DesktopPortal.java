@@ -89,6 +89,10 @@ final class DesktopPortal {
 				sink.success(new Answer(false, "the session bus could not be reached: " + ex.getMessage()));
 				return;
 			}
+			catch (LinkageError ex) {
+				sink.success(new Answer(false, DBusRuntime.missing(ex)));
+				return;
+			}
 			sink.onDispose(() -> close(connection));
 			ask(connection, address, sink);
 		});

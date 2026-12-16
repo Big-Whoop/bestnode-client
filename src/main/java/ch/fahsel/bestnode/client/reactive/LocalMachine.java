@@ -55,8 +55,8 @@ import reactor.core.scheduler.Schedulers;
 
 /**
  * The blocking calls on this machine other than the processes' pipes: files, folders, the host name, the
- * network addresses, the names of other hosts and the default browser. They run on virtual threads (ADR 1002,
- * ADR 1003, ADR 1006, ADR 1007). Closing it, as
+ * network addresses, the names of other hosts, the default browser and the window that shows the web UI's address
+ * when no browser opens. They run on virtual threads (ADR 1002, ADR 1003, ADR 1006, ADR 1007, ADR 1010). Closing it, as
  * Spring does with the context, disposes them and releases the locks it holds.
  */
 @SchedulerWrapper
@@ -82,6 +82,8 @@ public final class LocalMachine implements AutoCloseable {
 	public static final String UNKNOWN = "unknown";
 
 	private final List<FileChannel> locks = Collections.synchronizedList(new ArrayList<>());
+
+	private final LinkWindow linkWindow = new LinkWindow(System.getenv());
 
 	/** Writes a new file, with the directories it needs; fails if the file exists. Emits its path. */
 	public Mono<Path> write(Path file, String content) {
@@ -624,6 +626,14 @@ public final class LocalMachine implements AutoCloseable {
 			}));
 	}
 
+	/**
+	 * Shows the address in a small window, for a desktop on which no browser could be opened (ADR 1010). Emits false
+	 * when this machine has no display for it either.
+	 */
+	public Mono<Boolean> showLink(URI address) {
+		return linkWindow.show(address).subscribeOn(scheduler).publishOn(scheduler);
+	}
+
 	private static boolean linux() {
 		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("linux");
 	}
@@ -641,6 +651,7 @@ public final class LocalMachine implements AutoCloseable {
 			}
 			locks.clear();
 		}
+		linkWindow.close();
 		hostNames.close();
 		scheduler.dispose();
 	}
