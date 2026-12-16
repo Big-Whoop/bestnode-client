@@ -3,7 +3,8 @@
 /*
  * The palette: every colour the UI uses, by name, the same names and values as the server's web UI (its
  * index.css, ADR 0024 in bestnode-server). A name is the colour family and its OKLCH lightness in percent. Slate
- * (neutrals tinted towards the server board's blue), mist (near white), graphite (the logo's black piece), blue
+ * (neutrals tinted towards the server board's blue), ice (the light theme's page and cards: the same blue
+ * with a little more colour), mist (near white), graphite (the logo's black piece), blue
  * (running), bright blue (the logo's face), indigo (the accent), and green, amber and red for success, warnings
  * and errors at matching lightness and chroma; no pure black or white.
  * Only the server's colours that this UI uses are here. The theme tokens below take only these names;
@@ -20,10 +21,10 @@
   --slate-44: #475369;
   --slate-80: #b4bed2;
   --slate-84: #c2cbdb;
-  --slate-88: #cdd8ec;
-  --slate-92: #dfe6f4;
   --slate-94: #e7ebf3;
-  --slate-96: #eef2f9;
+  --ice-86: #c1d2ef;
+  --ice-90: #d0ddf5;
+  --ice-93: #dee8fb;
   --mist-99: #f8faff;
   --graphite-24: #1d1f23;
   --blue-48: #3e5c96;
@@ -46,13 +47,13 @@
 @theme {
   --color-info-strong: var(--indigo-50);
   --color-info-foreground: var(--mist-99);
-  --color-background: var(--slate-92);
+  --color-background: var(--ice-86); /* light: a little colour, no near-white cards (Peter, 2026-12-16) */
   --color-foreground: var(--slate-24);
-  --color-card: var(--mist-99);
+  --color-card: var(--ice-93);
   --color-card-foreground: var(--slate-24);
-  --color-muted: var(--slate-96);
+  --color-muted: var(--ice-90);
   --color-muted-foreground: var(--slate-44);
-  --color-border: var(--slate-84);
+  --color-border: var(--slate-80);
   --color-primary: var(--indigo-50);
   --color-primary-foreground: var(--mist-99);
   --color-ring: var(--indigo-50);
@@ -60,7 +61,7 @@
   --color-success: var(--green-53);
   --color-warning: var(--amber-56);
   --color-danger: var(--red-53);
-  --color-track: var(--slate-88);
+  --color-track: var(--slate-84);
   /* behind a dialog: the dark theme's page background, translucent */
   --color-scrim: color-mix(in oklab, var(--slate-20) 60%, transparent);
   --color-brand: var(--indigo-50);
