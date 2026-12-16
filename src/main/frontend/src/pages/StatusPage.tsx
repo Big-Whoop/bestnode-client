@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { PendingLowering } from '@/components/PendingLowering';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { api } from '@/lib/api';
@@ -63,6 +64,7 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
           </a>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
+          <PendingLowering settings={settings} />
           <Meter label="Threads" value={load?.threads} max={load?.maxThreads} />
           <Meter label="of which auto-joined" value={load?.autoThreads} max={load?.shareThreads} small />
           <Meter label="Memory" value={load?.memoryMb} max={load?.maxMemoryMb} format={memoryText} />

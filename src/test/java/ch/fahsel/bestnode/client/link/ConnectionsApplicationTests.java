@@ -19,6 +19,7 @@ import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hello;
 import ch.fahsel.bestnode.protocol.Info;
 import ch.fahsel.bestnode.protocol.Notation;
+import ch.fahsel.bestnode.protocol.ProtocolVersion;
 import ch.fahsel.bestnode.protocol.Ready;
 import ch.fahsel.bestnode.protocol.Result;
 import ch.fahsel.bestnode.protocol.Termination;
@@ -195,11 +196,12 @@ class ConnectionsApplicationTests {
 	}
 
 	@Test
-	void theEnginesAndThePlayTabAreLockedWhileConnectedAndTheServersAreNot() {
+	void theEnginesAndThePlayTabAreLockedWhileConnectedToAServerBeforeProtocol017AndTheServersAreNot() {
 		WebTestClient client = WebTestClient.bindToServer().baseUrl("http://localhost:" + ui.port())
 			.responseTimeout(WAIT).build();
 		connections.connect("one");
-		signIn();
+		// a server of protocol 0.17 takes changed limits while connected (F44, LimitsWhileConnectedApplicationTests)
+		signIn(new Version(ProtocolVersion.MAJOR, 16));
 		String origin = "http://localhost:" + ui.port();
 		client.put().uri("/api/play").header(HttpHeaders.ORIGIN, origin).contentType(MediaType.APPLICATION_JSON)
 			.bodyValue("{\"limits\": {\"threads\": 1}}").exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT)
@@ -285,8 +287,12 @@ class ConnectionsApplicationTests {
 	}
 
 	private void signIn() {
+		signIn(Version.current());
+	}
+
+	private void signIn(Version version) {
 		SERVER.next(Hello.class, WAIT);
-		SERVER.send(new Hello(Version.current(), "bestnode-server", null, null));
+		SERVER.send(new Hello(version, "bestnode-server", null, null));
 		Engines engines = SERVER.next(Engines.class, WAIT);
 		assertThat(engines.engines()).extracting(engine -> engine.name()).containsExactly("fake");
 		await().atMost(WAIT).until(() -> connections.state().phase() == ConnectionState.Phase.CONNECTED);

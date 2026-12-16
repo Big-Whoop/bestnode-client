@@ -11,6 +11,8 @@ import ch.fahsel.bestnode.client.engine.ShownNames;
 import ch.fahsel.bestnode.client.engine.UciOption;
 import ch.fahsel.bestnode.client.link.ConnectionState;
 import ch.fahsel.bestnode.client.link.Connections;
+import ch.fahsel.bestnode.client.link.LimitsUnavailableException;
+import ch.fahsel.bestnode.client.link.ServerLink;
 import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
@@ -24,6 +26,12 @@ import ch.fahsel.bestnode.client.settings.SettingsConflictException;
 import ch.fahsel.bestnode.client.settings.SettingsNotFoundException;
 import ch.fahsel.bestnode.protocol.Color;
 import ch.fahsel.bestnode.protocol.Limits;
+import ch.fahsel.bestnode.protocol.LimitsChange;
+import ch.fahsel.bestnode.protocol.LimitsCheck;
+import ch.fahsel.bestnode.protocol.LimitsImpact;
+import ch.fahsel.bestnode.protocol.LimitsState;
+import ch.fahsel.bestnode.protocol.Lowering;
+import ch.fahsel.bestnode.protocol.Message;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.InvalidPathException;
@@ -110,9 +118,12 @@ class UiApi {
 
 	private final Updates updates;
 
+	private final ServerLink link;
+
 	UiApi(Settings settings, EngineOptions options, LocalMachine machine, LogTail log, UiProperties properties,
 			Connections connections, Games games, Measurements measurements, Installs installs, SetupProperties setup,
-			Quit quit, Updates updates) {
+			Quit quit, Updates updates, ServerLink link) {
+		this.link = link;
 		this.updates = updates;
 		this.installs = installs;
 		this.setup = setup;
@@ -178,6 +189,8 @@ class UiApi {
 			.POST("/api/disconnect", this::disconnect)
 			.POST("/api/games/{gameId}/{color}/release", this::release)
 			.PUT("/api/play", this::savePlay)
+			.POST("/api/play/limits/check", this::checkLimits)
+			.DELETE("/api/play/lowering", this::keepLimits)
 			.POST("/api/play/measure", this::measureAgain)
 			.GET("/api/files", this::files)
 			.GET("/api/events", request -> ServerResponse.ok()
@@ -416,6 +429,11 @@ class UiApi {
 	 * {@code UCI_Chess960}.
 	 */
 	private Mono<ServerResponse> savePlay(ServerRequest request) {
+		return Mono.defer(() -> locked() ? request.bodyToMono(PlayBody.class).flatMap(this::changeLimits)
+				: savePlayOffline(request));
+	}
+
+	private Mono<ServerResponse> savePlayOffline(ServerRequest request) {
 		return unlocked().then(idle()).then(request.bodyToMono(PlayBody.class)).flatMap(body -> {
 			Map<String, AutoJoinProperties> criteria = body.autoJoin() == null ? Map.of() : body.autoJoin();
 			criteria.forEach((name, autoJoin) -> {
@@ -446,6 +464,128 @@ class UiApi {
 				return changed;
 			});
 		}).flatMap(changed -> ok(view(changed)));
+	}
+
+	/**
+	 * Changes the limits while connected (F44, ADR 0060 of bestnode-server): only the limits may differ from the
+	 * settings; the server applies a raise and a lowering that everything committed fits at once, and a lowering that
+	 * does not only with the owner's choice. The limits set are saved once the server took them.
+	 */
+	private Mono<ServerResponse> changeLimits(PlayBody body) {
+		return changeable().then(Mono.defer(() -> {
+			ClientSettings current = settings.current();
+			lockedPartProblem(body, current).ifPresent(problem -> {
+				throw new SettingsConflictException(
+						"Disconnect first: engines and auto-join are locked while connected (" + problem + ").");
+			});
+			LimitsProperties changed = limitsOf(body.limits(), current);
+			Limits target = settings.resolved(changed);
+			Lowering.When when = body.when() == null || body.when().isBlank() ? null : when(body.when());
+			return link.limits(id -> new LimitsChange(id, target, when, body.endGames(), body.impact()))
+				.flatMap(answer -> switch (answer) {
+					case LimitsState ignored -> settings.update(before -> before.withLimits(changed))
+						.flatMap(saved -> ok(view(saved)));
+					case LimitsImpact impact -> refused(impact);
+					default -> Mono.error(new LimitsUnavailableException("the server answered " + answer.getClass().getSimpleName()));
+				});
+		}));
+	}
+
+	/** What lowering the limits to these costs now (F44); offline nothing. */
+	private Mono<ServerResponse> checkLimits(ServerRequest request) {
+		return request.bodyToMono(LimitsBody.class).flatMap(body -> {
+			if (!link.limitsChangeable()) {
+				return ok(new CheckView(false, null));
+			}
+			Limits target = settings.resolved(limitsOf(body, settings.current()));
+			return link.limits(id -> new LimitsCheck(id, target)).flatMap(answer -> answer instanceof LimitsImpact impact
+					&& impact.refused() == null ? ok(new CheckView(impact.lowering(), impact))
+							: answer instanceof LimitsImpact impact ? refused(impact)
+									: Mono.error(new LimitsUnavailableException("the server answered " + answer.getClass().getSimpleName())));
+		});
+	}
+
+	/**
+	 * Ends the pending lowering (F44): the limits before it are set again, as the server takes them, and saved as the
+	 * limits set.
+	 */
+	private Mono<ServerResponse> keepLimits(ServerRequest request) {
+		return changeable().then(Mono.defer(() -> {
+			Settings.InForce live = settings.inForce().orElseThrow(() -> new LimitsUnavailableException("the client is not connected"));
+			if (live.lowering() == null) {
+				throw new SettingsConflictException("no lowering of the limits is pending");
+			}
+			Limits from = loweringFrom(live);
+			return link.limits(id -> new LimitsChange(id, from, null, List.of(), null)).flatMap(answer -> switch (answer) {
+				case LimitsState state -> settings.update(before -> before.withLimits(settings.settable(state.current())))
+					.flatMap(saved -> ok(view(saved)));
+				case LimitsImpact impact -> refused(impact);
+				default -> Mono.error(new LimitsUnavailableException("the server answered " + answer.getClass().getSimpleName()));
+			});
+		}));
+	}
+
+	/** Completes when the limits can be changed while connected: the server speaks protocol 0.17 or later (F44). */
+	private Mono<Void> changeable() {
+		return Mono.defer(() -> link.limitsChangeable() ? Mono.empty()
+				: Mono.error(new SettingsConflictException("Disconnect first: the configuration is locked while connected.")));
+	}
+
+	/** The limits in force before the pending lowering: remembered for the server, else those in force. */
+	private Limits loweringFrom(Settings.InForce live) {
+		return settings.current()
+			.serverLimits()
+			.of(live.server())
+			.filter(known -> known.lowering() != null)
+			.map(known -> known.limits(live.current().autoJoinPick()))
+			.orElse(live.current());
+	}
+
+	/** A change the server did not take: 409 with its fresh impact, for the dialog. */
+	private static Mono<ServerResponse> refused(LimitsImpact impact) {
+		return ServerResponse.status(HttpStatus.CONFLICT)
+			.contentType(MediaType.APPLICATION_JSON)
+			.bodyValue(new RefusedView(impact.refused() == null ? "the lowering needs a choice" : impact.refused(),
+					impact.lowering(), impact));
+	}
+
+	/** The limits of the body with the number of announced engines and the pick as set. */
+	private static LimitsProperties limitsOf(LimitsBody body, ClientSettings current) {
+		LimitsBody limits = body == null ? new LimitsBody(null, null, null) : body;
+		return new LimitsProperties(current.limits().announced(), limits.threads(), limits.memoryGb(),
+				limits.autoJoinPercent(), current.limits().autoJoinPick());
+	}
+
+	/** What of the Play tab apart from the limits differs from the settings, which are locked while connected. */
+	private static Optional<String> lockedPartProblem(PlayBody body, ClientSettings current) {
+		if (body.autoJoinPick() != null && !body.autoJoinPick().isBlank()
+				&& Limits.AutoJoinPick.of(body.autoJoinPick().strip()).orElse(null) != current.limits().pick()) {
+			return Optional.of("the pick");
+		}
+		if (body.order() != null && !body.order().equals(current.engines().stream().map(EngineProperties.Engine::name).toList())) {
+			return Optional.of("the order");
+		}
+		if (body.autoJoin() != null) {
+			for (var entry : body.autoJoin().entrySet()) {
+				AutoJoinProperties saved = current.engine(entry.getKey())
+					.map(EngineProperties.Engine::autoJoin)
+					.orElse(null);
+				AutoJoinProperties shown = saved == null ? AutoJoinProperties.off() : saved;
+				if (!Objects.equals(entry.getValue(), shown) && !Objects.equals(entry.getValue(), saved)) {
+					return Optional.of("auto-join of " + entry.getKey());
+				}
+			}
+		}
+		return Optional.empty();
+	}
+
+	private static Lowering.When when(String value) {
+		return switch (value.strip()) {
+			case "now" -> Lowering.When.NOW;
+			case "after-games" -> Lowering.When.AFTER_GAMES;
+			case "after-tournaments" -> Lowering.When.AFTER_TOURNAMENTS;
+			default -> throw new IllegalArgumentException("when must be now, after-games or after-tournaments: " + value);
+		};
 	}
 
 	/**
@@ -628,7 +768,18 @@ class UiApi {
 				processor.arch().label(), List.copyOf(processor.features()), settings.container());
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
-				machineView, measurements.progress(), locked(), current.tray(), current.connectAtStart());
+				machineView, measurements.progress(), locked(), current.tray(), current.connectAtStart(),
+				link.limitsChangeable(), settings.inForce().map(Settings.InForce::current).orElse(null),
+				settings.inForce().filter(live -> live.lowering() != null).map(this::loweringView).orElse(null));
+	}
+
+	private LoweringView loweringView(Settings.InForce live) {
+		Lowering lowering = live.lowering();
+		return new LoweringView(lowering.limits(),
+				lowering.when() == Lowering.When.AFTER_GAMES ? "after-games" : "after-tournaments",
+				lowering.tournaments() == null ? List.of()
+						: lowering.tournaments().stream().map(Lowering.Tournament::name).toList(),
+				loweringFrom(live));
 	}
 
 	/** What a tournament may ask of an engine: MultiPV up to its maximum, Ponder and Chess960 (F14). */
@@ -668,6 +819,7 @@ class UiApi {
 		return switch (error) {
 			case SettingsNotFoundException ex -> UiGuard.problem(HttpStatus.NOT_FOUND, ex.getMessage());
 			case SettingsConflictException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
+			case LimitsUnavailableException ex -> UiGuard.problem(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
 			case LocalMachine.LoginItemRefusedException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
 			case EngineException ex -> UiGuard.problem(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
 			case IllegalArgumentException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, ex.getMessage());
@@ -762,7 +914,41 @@ class UiApi {
 	 * @param autoJoin the auto-join criteria by engine; an engine left out keeps its criteria
 	 */
 	record PlayBody(LimitsBody limits, String autoJoinPick, List<String> order,
-			Map<String, AutoJoinProperties> autoJoin) {
+			Map<String, AutoJoinProperties> autoJoin, String when, List<UUID> endGames, UUID impact) {
+
+		PlayBody(LimitsBody limits, String autoJoinPick, List<String> order, Map<String, AutoJoinProperties> autoJoin) {
+			this(limits, autoJoinPick, order, autoJoin, null, null, null);
+		}
+	}
+
+	/**
+	 * What lowering the limits costs (F44).
+	 *
+	 * @param lowering whether the lowering needs a choice: what is committed does not fit it
+	 * @param impact the server's answer, {@code null} offline
+	 */
+	record CheckView(boolean lowering, LimitsImpact impact) {
+	}
+
+	/**
+	 * A change of the limits the server did not take (F44).
+	 *
+	 * @param message why
+	 * @param lowering whether the impact holds the choices of a lowering
+	 * @param impact the fresh impact
+	 */
+	record RefusedView(String message, boolean lowering, LimitsImpact impact) {
+	}
+
+	/**
+	 * A pending lowering (F44).
+	 *
+	 * @param limits the limits it lowers to
+	 * @param when {@code after-games} or {@code after-tournaments}
+	 * @param tournaments the tournaments it waits for
+	 * @param from the limits before it
+	 */
+	record LoweringView(Limits limits, String when, List<String> tournaments, Limits from) {
 	}
 
 	record DisconnectBody(String when) {
@@ -774,10 +960,13 @@ class UiApi {
 	 * @param locked whether the configuration is locked because the client is connected (F22)
 	 * @param tray whether the client shows its icon in the tray or menu bar (F29)
 	 * @param connectAtStart the id of the server the client connects to after start, {@code null} for none (F25)
+	 * @param limitsChangeable whether the limits may be changed while connected (F44)
+	 * @param inForce the limits in force on the server while connected, {@code null} offline (F44)
+	 * @param lowering the lowering pending there, {@code null} for none (F44)
 	 */
 	record SettingsView(String file, List<EngineView> engines, LimitsProperties limits, List<ServerView> servers,
 			UiView ui, MachineView machine, Measurements.Progress measuring, boolean locked, boolean tray,
-			String connectAtStart) {
+			String connectAtStart, boolean limitsChangeable, Limits inForce, LoweringView lowering) {
 	}
 
 	/**

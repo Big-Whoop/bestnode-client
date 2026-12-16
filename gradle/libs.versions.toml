@@ -2,7 +2,7 @@
 spring-boot = "4.2.0"
 archunit = "1.5.1"
 chesslib = "1.3.7"
-bestnode-protocol = "0.16.0"
+bestnode-protocol = "0.17.0"
 node-gradle = "7.1.0"
 dbus-java = "5.2.2"
 
