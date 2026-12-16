@@ -29,7 +29,8 @@ env:
   # jdk.security.auth for the user id of its login; without it neither works in the AppImage, client ADR 1010).
   # ReleaseModulesTests checks that this list has them.
   MODULES: java.base,java.compiler,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.scripting,java.sql,jdk.jfr,jdk.management,jdk.net,jdk.security.auth,jdk.unsupported,jdk.zipfs
-  APP: BestNode Client
+  # no space: the name is the folder and the launcher in every package
+  APP: BestNode-Client
 
 jobs:
   jar:
@@ -219,7 +220,7 @@ jobs:
             'Comment=Lets your chess engines play on a BestNode server' 'Exec=bestnode' 'Icon=bestnode' \
             'Categories=Game;BoardGame;' 'Terminal=false' > "$appdir/bestnode.desktop"
           printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' \
-            'exec "$HERE/bin/BestNode Client" "$@"' > "$appdir/AppRun"
+            'exec "$HERE/bin/BestNode-Client" "$@"' > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
           ARCH=$arch ./appimagetool --appimage-extract-and-run --runtime-file runtime-file "$appdir" "dist/BestNode-Client-$VERSION-$arch.AppImage"
           # the AppImage itself starts and answers too
