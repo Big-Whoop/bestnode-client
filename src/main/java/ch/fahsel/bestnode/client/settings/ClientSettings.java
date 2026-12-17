@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.settings;
 
 import ch.fahsel.bestnode.client.engine.EngineProperties;
+import ch.fahsel.bestnode.client.i18n.Messages;
 import ch.fahsel.bestnode.client.play.LimitsProperties;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -18,9 +19,12 @@ import java.util.stream.Collectors;
  * @param connectAtStart the id of the server the client connects to after it started, {@code null} for none (F25)
  * @param tray whether the client shows its icon in the tray or menu bar (F29)
  * @param serverLimits per server, the limits in force there when last connected and a pending lowering (F44)
+ * @param language the language of the web UI and the tray, {@code null} for Automatic: the browser's for the web UI,
+ *        the system's for the tray (F48)
  */
 public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
-		List<ServersProperties.Server> servers, String connectAtStart, boolean tray, ServerLimitsProperties serverLimits) {
+		List<ServersProperties.Server> servers, String connectAtStart, boolean tray, ServerLimitsProperties serverLimits,
+		String language) {
 
 	/** The length of an engine's key (F23). */
 	public static final int KEY_LENGTH = 8;
@@ -39,6 +43,16 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 		if (id != null && servers.stream().noneMatch(server -> server.id().equals(id))) {
 			throw new IllegalArgumentException("bestnode.connect-at-start names no server: " + id);
 		}
+		language = language == null || language.isBlank() ? null : language.strip();
+		if (language != null && !Messages.BUNDLED.has(language)) {
+			throw new IllegalArgumentException("bestnode.language names no language file: " + language);
+		}
+	}
+
+	/** Settings in the automatic language. */
+	public ClientSettings(List<EngineProperties.Engine> engines, LimitsProperties limits,
+			List<ServersProperties.Server> servers, String connectAtStart, boolean tray, ServerLimitsProperties serverLimits) {
+		this(engines, limits, servers, connectAtStart, tray, serverLimits, null);
 	}
 
 	/** Settings that remember no limits of a server. */
@@ -82,51 +96,51 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 	/** With the engine added at the end. */
 	public ClientSettings withEngine(EngineProperties.Engine engine) {
 		if (engine(engine.name()).isPresent()) {
-			throw new SettingsConflictException("an engine named " + engine.name() + " exists");
+			throw new SettingsConflictException("client.engineExists", "name", engine.name());
 		}
 		List<EngineProperties.Engine> changed = new ArrayList<>(engines);
 		changed.add(engine);
-		return new ClientSettings(changed, limits, servers, connectAtStart, tray, serverLimits);
+		return new ClientSettings(changed, limits, servers, connectAtStart, tray, serverLimits, language);
 	}
 
 	/** With the engine of this name changed in place. */
 	public ClientSettings withEngine(String name, UnaryOperator<EngineProperties.Engine> change) {
-		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+		engine(name).orElseThrow(() -> new SettingsNotFoundException("client.noEngine", "name", name));
 		return new ClientSettings(engines.stream().map(engine -> engine.name().equals(name) ? change.apply(engine) : engine)
-			.toList(), limits, servers, connectAtStart, tray, serverLimits);
+			.toList(), limits, servers, connectAtStart, tray, serverLimits, language);
 	}
 
 	public ClientSettings withoutEngine(String name) {
-		engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+		engine(name).orElseThrow(() -> new SettingsNotFoundException("client.noEngine", "name", name));
 		return new ClientSettings(engines.stream().filter(engine -> !engine.name().equals(name)).toList(), limits,
-				servers, connectAtStart, tray, serverLimits);
+				servers, connectAtStart, tray, serverLimits, language);
 	}
 
 	/** With the server added at the end. */
 	public ClientSettings withServer(ServersProperties.Server server) {
 		if (server.id() != null && server(server.id()).isPresent()) {
-			throw new SettingsConflictException("a server with the id " + server.id() + " exists");
+			throw new SettingsConflictException("client.serverExists", "id", server.id());
 		}
 		List<ServersProperties.Server> changed = new ArrayList<>(servers);
 		changed.add(server);
-		return new ClientSettings(engines, limits, changed, connectAtStart, tray, serverLimits);
+		return new ClientSettings(engines, limits, changed, connectAtStart, tray, serverLimits, language);
 	}
 
 	/** With the server of this id replaced. */
 	public ClientSettings withServer(String id, ServersProperties.Server server) {
-		server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+		server(id).orElseThrow(() -> new SettingsNotFoundException("client.noServer", "id", id));
 		if (!id.equals(server.id()) && server(server.id()).isPresent()) {
-			throw new SettingsConflictException("a server with the id " + server.id() + " exists");
+			throw new SettingsConflictException("client.serverExists", "id", server.id());
 		}
 		return new ClientSettings(engines, limits,
 				servers.stream().map(existing -> existing.id().equals(id) ? server : existing).toList(),
-				id.equals(connectAtStart) ? server.id() : connectAtStart, tray, serverLimits.renamed(id, server.id()));
+				id.equals(connectAtStart) ? server.id() : connectAtStart, tray, serverLimits.renamed(id, server.id()), language);
 	}
 
 	public ClientSettings withoutServer(String id) {
-		server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+		server(id).orElseThrow(() -> new SettingsNotFoundException("client.noServer", "id", id));
 		return new ClientSettings(engines, limits, servers.stream().filter(server -> !server.id().equals(id)).toList(),
-				id.equals(connectAtStart) ? null : connectAtStart, tray, serverLimits.without(id));
+				id.equals(connectAtStart) ? null : connectAtStart, tray, serverLimits.without(id), language);
 	}
 
 	/**
@@ -137,10 +151,10 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 	public ClientSettings withOrder(List<String> order) {
 		if (order.size() != engines.size() || order.stream().distinct().count() != order.size()
 				|| !order.stream().allMatch(name -> engine(name).isPresent())) {
-			throw new IllegalArgumentException("order must name every configured engine exactly once");
+			throw new InvalidInputException("client.order");
 		}
 		return new ClientSettings(order.stream().map(name -> engine(name).orElseThrow()).toList(), limits, servers,
-				connectAtStart, tray, serverLimits);
+				connectAtStart, tray, serverLimits, language);
 	}
 
 	/**
@@ -153,21 +167,26 @@ public record ClientSettings(List<EngineProperties.Engine> engines, LimitsProper
 	}
 
 	public ClientSettings withLimits(LimitsProperties changed) {
-		return new ClientSettings(engines, changed, servers, connectAtStart, tray, serverLimits);
+		return new ClientSettings(engines, changed, servers, connectAtStart, tray, serverLimits, language);
 	}
 
 	/** Connecting after start to the server of this id, or to none with {@code null} (F25). */
 	public ClientSettings withConnectAtStart(String serverId) {
-		return new ClientSettings(engines, limits, servers, serverId, tray, serverLimits);
+		return new ClientSettings(engines, limits, servers, serverId, tray, serverLimits, language);
 	}
 
 	/** With the tray icon shown or not (F29). */
 	public ClientSettings withTray(boolean shown) {
-		return new ClientSettings(engines, limits, servers, connectAtStart, shown, serverLimits);
+		return new ClientSettings(engines, limits, servers, connectAtStart, shown, serverLimits, language);
+	}
+
+	/** In this language, or in the automatic one with {@code null} (F48). */
+	public ClientSettings withLanguage(String chosen) {
+		return new ClientSettings(engines, limits, servers, connectAtStart, tray, serverLimits, chosen);
 	}
 
 	/** With the limits remembered for one server changed (F44). */
 	public ClientSettings withServerLimits(ServerLimitsProperties changed) {
-		return new ClientSettings(engines, limits, servers, connectAtStart, tray, changed);
+		return new ClientSettings(engines, limits, servers, connectAtStart, tray, changed, language);
 	}
 }

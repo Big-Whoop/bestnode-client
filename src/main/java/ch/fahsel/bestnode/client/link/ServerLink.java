@@ -159,8 +159,7 @@ public class ServerLink {
 		return Mono.defer(() -> {
 			Live now = live.get();
 			if (now == null || !now.changeable()) {
-				return Mono.error(new LimitsUnavailableException(now == null ? "the client is not connected"
-						: "the server is older than protocol 0.17 and cannot change the limits while connected"));
+				return Mono.error(new LimitsUnavailableException(now == null ? "client.notConnected" : "client.serverTooOld"));
 			}
 			UUID requestId = UUID.randomUUID();
 			Message sent = request.apply(requestId);
@@ -170,7 +169,7 @@ public class ServerLink {
 				.doOnSubscribe(subscription -> now.outbound().send(sent))
 				.timeout(LIMITS_TIMEOUT)
 				.onErrorMap(TimeoutException.class,
-						ex -> new LimitsUnavailableException("the server did not answer within " + LIMITS_TIMEOUT.toSeconds() + " s"));
+						ex -> new LimitsUnavailableException("client.noAnswer", "seconds", LIMITS_TIMEOUT.toSeconds()));
 			// a raise frees room the server may assign before its answer arrives
 			return sent instanceof LimitsChange change ? settings.asking(change.limits(), answer) : answer;
 		});

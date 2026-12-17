@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { useEffect, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -28,7 +29,7 @@ export function Dialog({
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-2">
           <h2 className="font-semibold">{title}</h2>
-          <button type="button" aria-label="Close" className="text-muted-foreground hover:text-foreground text-xl leading-none" onClick={onClose}>
+          <button type="button" aria-label={t('common.close')} className="text-muted-foreground hover:text-foreground text-xl leading-none" onClick={onClose}>
             ×
           </button>
         </div>

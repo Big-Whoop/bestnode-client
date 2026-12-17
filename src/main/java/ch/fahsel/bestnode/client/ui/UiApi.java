@@ -1,6 +1,9 @@
 package ch.fahsel.bestnode.client.ui;
 
 import ch.fahsel.bestnode.client.catalogue.Installs;
+import ch.fahsel.bestnode.client.i18n.Messages;
+import ch.fahsel.bestnode.client.i18n.Text;
+import ch.fahsel.bestnode.client.i18n.Translatable;
 import ch.fahsel.bestnode.client.update.Updates;
 import ch.fahsel.bestnode.client.engine.AutoJoinProperties;
 import ch.fahsel.bestnode.client.engine.CatalogueEntry;
@@ -15,6 +18,7 @@ import ch.fahsel.bestnode.client.link.LimitsUnavailableException;
 import ch.fahsel.bestnode.client.link.ServerLink;
 import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
+import ch.fahsel.bestnode.client.settings.InvalidInputException;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
 import ch.fahsel.bestnode.client.settings.Hardware;
 import ch.fahsel.bestnode.client.settings.Measurements;
@@ -75,7 +79,7 @@ class UiApi {
 
 	/** The login item of a client in a container (F31): there is none. */
 	private static final LocalMachine.LoginItem IN_A_CONTAINER = new LocalMachine.LoginItem(false, false,
-			"the container's restart policy starts the client", null);
+			Text.of("client.loginItem.container"), null);
 
 	private static final Logger LOG = LoggerFactory.getLogger(UiApi.class);
 
@@ -165,6 +169,7 @@ class UiApi {
 			.PUT("/api/setup/play", this::savePlaySetup)
 			.PUT("/api/login-item", this::saveLoginItem)
 			.PUT("/api/tray", this::saveTray)
+			.PUT("/api/language", this::saveLanguage)
 			.PUT("/api/servers/{id}/connect-at-start", this::saveConnectAtStart)
 			.POST("/api/quit", request -> Mono.fromRunnable(quit::ask).then(ServerResponse.accepted().build()))
 			.GET("/api/update", request -> ok(updates.view()))
@@ -199,7 +204,7 @@ class UiApi {
 			.route(RequestPredicates.path("/").and(READ), request -> file(files, "index.html"))
 			.route(RequestPredicates.path("/**").and(READ), request -> file(files, request.path().substring(1)))
 			.build()
-			.filter((request, next) -> next.handle(request).onErrorResume(UiApi::failure));
+			.filter((request, next) -> next.handle(request).onErrorResume(error -> failure(error, request)));
 	}
 
 	private static Mono<ServerResponse> file(Map<String, byte[]> files, String path) {
@@ -242,7 +247,7 @@ class UiApi {
 			.filter(shown -> shown.equalsIgnoreCase(engine.displayName()))
 			.findFirst()
 			.ifPresent(shown -> {
-				throw new IllegalArgumentException("another engine of this client is called " + shown);
+				throw new InvalidInputException("client.nameTaken", "name", shown);
 			});
 	}
 
@@ -254,7 +259,7 @@ class UiApi {
 			var made = new AtomicReference<EngineProperties.Engine>();
 			return settings.update(current -> {
 				EngineProperties.Engine was = current.engine(name)
-					.orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+					.orElseThrow(() -> new SettingsNotFoundException("client.noEngine", "name", name));
 				EngineProperties.Engine changed = body
 					.engine(name, body.enabled() == null ? was.enabled() : body.enabled(), was.options(), was)
 					.withAutoJoin(was.autoJoin())
@@ -315,7 +320,7 @@ class UiApi {
 					Arrays.stream(Share.values())
 						.collect(Collectors.toMap(share -> share.name().toLowerCase(Locale.ROOT),
 								share -> share.limits(current.limits(), settings.hardware()))),
-					found.getT2()));
+					LoginItemView.of(found.getT2(), request)));
 		});
 	}
 
@@ -323,7 +328,7 @@ class UiApi {
 	private Mono<ServerResponse> saveShare(ServerRequest request) {
 		return unlocked().then(request.bodyToMono(ShareBody.class)).flatMap(body -> {
 			if (body.share() == null) {
-				throw new IllegalArgumentException("share must be little, half or most");
+				throw new InvalidInputException("client.share");
 			}
 			return settings.update(current -> current.withLimitsSetOffline(body.share().limits(current.limits(),
 					settings.hardware())));
@@ -348,7 +353,8 @@ class UiApi {
 
 	/** Starts the client at login, or no longer (F25). */
 	private Mono<ServerResponse> saveLoginItem(ServerRequest request) {
-		return request.bodyToMono(EnabledBody.class).flatMap(body -> loginItem(body.enabled())).flatMap(UiApi::ok);
+		return request.bodyToMono(EnabledBody.class).flatMap(body -> loginItem(body.enabled()))
+			.flatMap(item -> ok(LoginItemView.of(item, request)));
 	}
 
 	/** Shows the tray icon, or no longer (F29); not locked while connected, since it changes nothing of the play. */
@@ -358,12 +364,25 @@ class UiApi {
 			.flatMap(changed -> ok(view(changed)));
 	}
 
+	/**
+	 * Chooses the language of the web UI and the tray, or Automatic with {@code null} (F48); not locked while
+	 * connected, since it changes nothing of the play.
+	 */
+	private Mono<ServerResponse> saveLanguage(ServerRequest request) {
+		return request.bodyToMono(LanguageBody.class).flatMap(body -> {
+			if (body.language() != null && !body.language().isBlank() && !Messages.BUNDLED.has(body.language())) {
+				throw new InvalidInputException("client.noLanguage", "language", body.language());
+			}
+			return settings.update(current -> current.withLanguage(body.language()));
+		}).flatMap(changed -> ok(view(changed)));
+	}
+
 	/** Connects to this server after start, or to none (F25); one server at most. */
 	private Mono<ServerResponse> saveConnectAtStart(ServerRequest request) {
 		String id = request.pathVariable("id");
 		return request.bodyToMono(EnabledBody.class)
 			.flatMap(body -> settings.update(current -> {
-				current.server(id).orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+				current.server(id).orElseThrow(() -> new SettingsNotFoundException("client.noServer", "id", id));
 				return current.withConnectAtStart(body.enabled() ? id : id.equals(current.connectAtStart()) ? null
 						: current.connectAtStart());
 			}))
@@ -414,7 +433,7 @@ class UiApi {
 		String name = request.pathVariable("name");
 		return unlocked().then(request.bodyToMono(OptionsBody.class)).flatMap(body -> {
 			EngineInfo info = options.known(name)
-				.orElseThrow(() -> new SettingsConflictException("read the engine's options first"));
+				.orElseThrow(() -> new SettingsConflictException("client.readOptionsFirst"));
 			Map<String, String> keep = EngineOptions.toKeep(info, body.options() == null ? Map.of() : body.options());
 			return settings.update(current -> current.withEngine(name, engine -> engine.withOptions(keep)))
 				.doOnNext(changed -> measure(changed, name))
@@ -438,20 +457,19 @@ class UiApi {
 			Map<String, AutoJoinProperties> criteria = body.autoJoin() == null ? Map.of() : body.autoJoin();
 			criteria.forEach((name, autoJoin) -> {
 				if (autoJoin == null) {
-					throw new IllegalArgumentException(name + ".auto-join must not be empty");
+					throw new InvalidInputException("client.autoJoinEmpty", "engine", name);
 				}
 				autoJoin.problem().ifPresent(problem -> {
-					throw new IllegalArgumentException(name + ".auto-join." + problem);
+					throw new InvalidInputException("client.autoJoinProblem", "engine", name, "problem", problem);
 				});
 				boolean chess960 = options.known(name).map(info -> capabilities(info).contains("Chess960")).orElse(true);
 				if (autoJoin.wantsChess960() && !chess960) {
-					throw new IllegalArgumentException(name + ".auto-join.variants: " + name
-							+ " has no option UCI_Chess960, so it cannot play Chess960");
+					throw new InvalidInputException("client.noChess960", "engine", name);
 				}
 			});
 			return settings.update(current -> {
 				criteria.keySet().forEach(name -> current.engine(name)
-					.orElseThrow(() -> new IllegalArgumentException("auto-join: no engine named " + name)));
+					.orElseThrow(() -> new InvalidInputException("client.noEngine", "name", name)));
 				LimitsBody limits = body.limits() == null ? new LimitsBody(null, null, null) : body.limits();
 				ClientSettings changed = current.withLimitsSetOffline(new LimitsProperties(current.limits().announced(),
 						limits.threads(), limits.memoryGb(), limits.autoJoinPercent(), body.autoJoinPick()));
@@ -476,7 +494,7 @@ class UiApi {
 			ClientSettings current = settings.current();
 			lockedPartProblem(body, current).ifPresent(problem -> {
 				LOG.info("Refusing to change {} while connected", problem);
-				throw new SettingsConflictException("Disconnect first: engines and auto-join are locked while connected.");
+				throw new SettingsConflictException("client.lockedEngines");
 			});
 			LimitsProperties changed = limitsOf(body.limits(), current);
 			Limits target = settings.resolved(changed);
@@ -486,7 +504,7 @@ class UiApi {
 					case LimitsState ignored -> settings.update(before -> before.withLimits(changed))
 						.flatMap(saved -> ok(view(saved)));
 					case LimitsImpact impact -> refused(impact);
-					default -> Mono.error(new LimitsUnavailableException("the server answered " + answer.getClass().getSimpleName()));
+					default -> Mono.error(new LimitsUnavailableException("client.serverAnswered", "answer", answer.getClass().getSimpleName()));
 				});
 		}));
 	}
@@ -501,7 +519,7 @@ class UiApi {
 			return link.limits(id -> new LimitsCheck(id, target)).flatMap(answer -> answer instanceof LimitsImpact impact
 					&& impact.refused() == null ? ok(new CheckView(impact.lowering(), impact))
 							: answer instanceof LimitsImpact impact ? refused(impact)
-									: Mono.error(new LimitsUnavailableException("the server answered " + answer.getClass().getSimpleName())));
+									: Mono.error(new LimitsUnavailableException("client.serverAnswered", "answer", answer.getClass().getSimpleName())));
 		});
 	}
 
@@ -511,16 +529,16 @@ class UiApi {
 	 */
 	private Mono<ServerResponse> keepLimits(ServerRequest request) {
 		return changeable().then(Mono.defer(() -> {
-			Settings.InForce live = settings.inForce().orElseThrow(() -> new LimitsUnavailableException("the client is not connected"));
+			Settings.InForce live = settings.inForce().orElseThrow(() -> new LimitsUnavailableException("client.notConnected"));
 			if (live.lowering() == null) {
-				throw new SettingsConflictException("no lowering of the limits is pending");
+				throw new SettingsConflictException("client.noLowering");
 			}
 			Limits from = loweringFrom(live);
 			return link.limits(id -> new LimitsChange(id, from, null, List.of(), null)).flatMap(answer -> switch (answer) {
 				case LimitsState state -> settings.update(before -> before.withLimits(settings.settable(state.current())))
 					.flatMap(saved -> ok(view(saved)));
 				case LimitsImpact impact -> refused(impact);
-				default -> Mono.error(new LimitsUnavailableException("the server answered " + answer.getClass().getSimpleName()));
+				default -> Mono.error(new LimitsUnavailableException("client.serverAnswered", "answer", answer.getClass().getSimpleName()));
 			});
 		}));
 	}
@@ -528,7 +546,7 @@ class UiApi {
 	/** Completes when the limits can be changed while connected: the server speaks protocol 0.17 or later (F44). */
 	private Mono<Void> changeable() {
 		return Mono.defer(() -> link.limitsChangeable() ? Mono.empty()
-				: Mono.error(new SettingsConflictException("Disconnect first: the configuration is locked while connected.")));
+				: Mono.error(new SettingsConflictException("client.locked")));
 	}
 
 	/** The limits in force before the pending lowering: remembered for the server, else those in force. */
@@ -584,7 +602,7 @@ class UiApi {
 			case "now" -> Lowering.When.NOW;
 			case "after-games" -> Lowering.When.AFTER_GAMES;
 			case "after-tournaments" -> Lowering.When.AFTER_TOURNAMENTS;
-			default -> throw new IllegalArgumentException("when must be now, after-games or after-tournaments: " + value);
+			default -> throw new InvalidInputException("client.when", "value", value);
 		};
 	}
 
@@ -606,7 +624,7 @@ class UiApi {
 	 */
 	private Mono<Void> unlocked() {
 		return Mono.defer(() -> locked()
-				? Mono.error(new SettingsConflictException("Disconnect first: the configuration is locked while connected."))
+				? Mono.error(new SettingsConflictException("client.locked"))
 				: Mono.empty());
 	}
 
@@ -616,9 +634,9 @@ class UiApi {
 	 */
 	private Mono<Void> idle() {
 		return Mono.defer(() -> measurements.measuring()
-				? Mono.error(new SettingsConflictException("the engines are being measured; wait until that ends"))
+				? Mono.error(new SettingsConflictException("client.measuring"))
 				: installs.busy()
-						? Mono.error(new SettingsConflictException("engines are being installed; wait until that ends"))
+						? Mono.error(new SettingsConflictException("client.installing"))
 						: Mono.empty());
 	}
 
@@ -646,9 +664,9 @@ class UiApi {
 		String id = request.pathVariable("id");
 		return request.bodyToMono(ServerBody.class).flatMap(body -> {
 			ServersProperties.Server before = settings.current().server(id)
-				.orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+				.orElseThrow(() -> new SettingsNotFoundException("client.noServer", "id", id));
 			if (!id.equals(body.id()) && connections.holds(id)) {
-				return Mono.error(new SettingsConflictException("the server " + id + " is connected; disconnect to rename it"));
+				return Mono.error(new SettingsConflictException("client.connectedRename", "id", id));
 			}
 			return settings.update(current -> current.withServer(id, body.server(before)));
 		}).flatMap(changed -> ok(view(changed)));
@@ -657,7 +675,7 @@ class UiApi {
 	private Mono<ServerResponse> removeServer(ServerRequest request) {
 		String id = request.pathVariable("id");
 		if (connections.holds(id)) {
-			return Mono.error(new SettingsConflictException("the server " + id + " is connected; disconnect first"));
+			return Mono.error(new SettingsConflictException("client.connectedFirst", "id", id));
 		}
 		return settings.update(current -> current.withoutServer(id)).flatMap(changed -> ok(view(changed)));
 	}
@@ -695,10 +713,10 @@ class UiApi {
 			color = Color.valueOf(request.pathVariable("color").toUpperCase(Locale.ROOT));
 		}
 		catch (IllegalArgumentException ex) {
-			return UiGuard.problem(HttpStatus.NOT_FOUND, "no such seat");
+			return UiGuard.problem(HttpStatus.NOT_FOUND, Text.of("client.noSeat"), request);
 		}
 		return games.release(gameId, color, "released by the client's owner") ? ServerResponse.accepted().build()
-				: UiGuard.problem(HttpStatus.NOT_FOUND, "the seat is not held");
+				: UiGuard.problem(HttpStatus.NOT_FOUND, Text.of("client.notHeld"), request);
 	}
 
 	private Mono<ServerResponse> files(ServerRequest request) {
@@ -737,7 +755,7 @@ class UiApi {
 	}
 
 	private EngineProperties.Engine engine(String name) {
-		return settings.current().engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+		return settings.current().engine(name).orElseThrow(() -> new SettingsNotFoundException("client.noEngine", "name", name));
 	}
 
 	private SettingsView view(ClientSettings current) {
@@ -769,7 +787,7 @@ class UiApi {
 		return new SettingsView(settings.file().toString(), engines, current.limits(), servers,
 				new UiView(properties.port(), properties.address().getHostAddress(), properties.loopback()),
 				machineView, measurements.progress(), locked(), current.tray(), current.connectAtStart(),
-				link.limitsChangeable(), settings.inForce().map(Settings.InForce::current).orElse(null),
+				current.language(), link.limitsChangeable(), settings.inForce().map(Settings.InForce::current).orElse(null),
 				settings.inForce().filter(live -> live.lowering() != null).map(this::loweringView).orElse(null));
 	}
 
@@ -815,21 +833,31 @@ class UiApi {
 		return ServerResponse.status(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).bodyValue(body);
 	}
 
-	private static Mono<ServerResponse> failure(Throwable error) {
+	private static Mono<ServerResponse> failure(Throwable error, ServerRequest request) {
 		return switch (error) {
-			case SettingsNotFoundException ex -> UiGuard.problem(HttpStatus.NOT_FOUND, ex.getMessage());
-			case SettingsConflictException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
-			case LimitsUnavailableException ex -> UiGuard.problem(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
-			case LocalMachine.LoginItemRefusedException ex -> UiGuard.problem(HttpStatus.CONFLICT, ex.getMessage());
-			case EngineException ex -> UiGuard.problem(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
-			case IllegalArgumentException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, ex.getMessage());
-			case ServerWebInputException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, "the request cannot be read");
-			case CodecException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, "the request cannot be read");
+			case SettingsNotFoundException ex -> UiGuard.problem(HttpStatus.NOT_FOUND, said(ex), request);
+			case SettingsConflictException ex -> UiGuard.problem(HttpStatus.CONFLICT, said(ex), request);
+			case LimitsUnavailableException ex -> UiGuard.problem(HttpStatus.SERVICE_UNAVAILABLE, said(ex), request);
+			case LocalMachine.LoginItemRefusedException ex -> UiGuard.problem(HttpStatus.CONFLICT, said(ex), request);
+			case EngineException ex -> UiGuard.problem(HttpStatus.UNPROCESSABLE_CONTENT, said(ex), request);
+			case IllegalArgumentException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, said(ex), request);
+			case ServerWebInputException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, Text.of("client.unreadable"), request);
+			case CodecException ex -> UiGuard.problem(HttpStatus.BAD_REQUEST, Text.of("client.unreadable"), request);
 			default -> {
 				LOG.error("The UI's request failed: {}", error.getMessage(), error);
-				yield UiGuard.problem(HttpStatus.INTERNAL_SERVER_ERROR, "the client failed: " + error.getMessage());
+				yield UiGuard.problem(HttpStatus.INTERNAL_SERVER_ERROR,
+						Text.of("client.failed", "problem", String.valueOf(error.getMessage())), request);
 			}
 		};
+	}
+
+	/**
+	 * What an error says: its text by key where it has one, else its message as it is, which stays English (deep
+	 * errors such as an engine's own output, F48).
+	 */
+	private static Text said(Throwable error) {
+		return error instanceof Translatable translatable ? translatable.text()
+				: Text.of("client.problem", "problem", String.valueOf(error.getMessage()));
 	}
 
 	private static Path path(String text) {
@@ -837,7 +865,7 @@ class UiApi {
 			return Path.of(text);
 		}
 		catch (InvalidPathException ex) {
-			throw new IllegalArgumentException("not a path: " + text, ex);
+			throw new InvalidInputException("client.notPath", "path", text);
 		}
 	}
 
@@ -859,7 +887,7 @@ class UiApi {
 			String shown = displayName == null || displayName.isBlank() ? null : displayName.strip();
 			String problem = shown == null ? null : EngineProperties.displayNameProblem(shown);
 			if (problem != null) {
-				throw new IllegalArgumentException("the name " + problem);
+				throw new InvalidInputException("client.nameProblem", "problem", problem);
 			}
 			List<String> cleanArguments = arguments == null ? List.of()
 					: arguments.stream().filter(argument -> !argument.isBlank()).toList();
@@ -868,6 +896,26 @@ class UiApi {
 					options, enabled == null ? enabledByDefault : enabled, null, shown, null,
 					was != null && command != null && command.strip().equals(was.command()) ? was.catalogue() : null);
 		}
+	}
+
+	/**
+	 * Whether the client starts at login (F25), its reason in the language of the request (F48).
+	 *
+	 * @param available whether it can be set here
+	 * @param enabled whether the entry exists
+	 * @param reason why it cannot be set, {@code null} when it can
+	 * @param location the file or registry value of the entry
+	 */
+	record LoginItemView(boolean available, boolean enabled, String reason, String location) {
+
+		static LoginItemView of(LocalMachine.LoginItem item, ServerRequest request) {
+			return new LoginItemView(item.available(), item.enabled(), item.reason() == null ? null
+					: item.reason().in(Messages.BUNDLED.of(request.headers().asHttpHeaders())), item.location());
+		}
+	}
+
+	/** @param language a language with a file, {@code null} for Automatic (F48) */
+	record LanguageBody(String language) {
 	}
 
 	record EnabledBody(boolean enabled) {
@@ -885,7 +933,7 @@ class UiApi {
 				uri = url == null || url.isBlank() ? null : new URI(url.strip());
 			}
 			catch (URISyntaxException ex) {
-				throw new IllegalArgumentException("url is not a URL: " + url, ex);
+				throw new InvalidInputException("client.notUrl", "url", url);
 			}
 			Duration timeout;
 			try {
@@ -893,7 +941,7 @@ class UiApi {
 						: DurationStyle.detectAndParse(connectTimeout.strip().toLowerCase(Locale.ROOT));
 			}
 			catch (IllegalArgumentException ex) {
-				throw new IllegalArgumentException("connect-timeout is not a duration such as 10s: " + connectTimeout, ex);
+				throw new InvalidInputException("client.notDuration", "value", connectTimeout);
 			}
 			String keptToken = token != null && !token.isBlank() ? token.strip()
 					: Boolean.TRUE.equals(clearToken) || before == null ? null : before.token();
@@ -960,13 +1008,14 @@ class UiApi {
 	 * @param locked whether the configuration is locked because the client is connected (F22)
 	 * @param tray whether the client shows its icon in the tray or menu bar (F29)
 	 * @param connectAtStart the id of the server the client connects to after start, {@code null} for none (F25)
+	 * @param language the language chosen for the web UI and the tray, {@code null} for Automatic (F48)
 	 * @param limitsChangeable whether the limits may be changed while connected (F44)
 	 * @param inForce the limits in force on the server while connected, {@code null} offline (F44)
 	 * @param lowering the lowering pending there, {@code null} for none (F44)
 	 */
 	record SettingsView(String file, List<EngineView> engines, LimitsProperties limits, List<ServerView> servers,
 			UiView ui, MachineView machine, Measurements.Progress measuring, boolean locked, boolean tray,
-			String connectAtStart, boolean limitsChangeable, Limits inForce, LoweringView lowering) {
+			String connectAtStart, String language, boolean limitsChangeable, Limits inForce, LoweringView lowering) {
 	}
 
 	/**
@@ -1023,7 +1072,7 @@ class UiApi {
 	 * @param loginItem whether the client starts at login, and whether that can be set
 	 */
 	record SetupView(String hostName, String defaultServer, boolean firstRun, String connectAtStart, Share share,
-			Map<String, LimitsProperties> shares, LocalMachine.LoginItem loginItem) {
+			Map<String, LimitsProperties> shares, LoginItemView loginItem) {
 	}
 
 	record ShareBody(Share share) {

@@ -1,8 +1,8 @@
+import { t } from '@/lib/i18n';
 import type { EngineView, Footprint, GameView, Limits, MachineView } from '@/lib/types';
 
 /** Always shown where the limits are set (F20, Peter 2026-12-13). */
-export const HEAT_NOTICE =
-  'Parallel games keep many cores busy for hours. This produces a lot of heat. You are responsible for cooling that can carry this load continuously; BestNode does not watch temperatures.';
+export const HEAT_NOTICE = (): string => t('limits.heat');
 
 /** The automatic auto-join share, in percent, as the client takes it. */
 export const AUTOMATIC_PERCENT = 50;
@@ -17,19 +17,19 @@ export function memoryText(mb: number): string {
 export function machineText(machine: MachineView): string {
   if (machine.container) {
     // F31: what the container may use, beside what the host has
-    const cpus = `a container with ${machine.logicalCpus} ${machine.logicalCpus === 1 ? 'CPU' : 'CPUs'}`;
+    const cpus = t('machine.container', { count: machine.logicalCpus });
     return machine.physicalCores === null || machine.physicalCores <= machine.logicalCpus
       ? cpus
-      : `${cpus} (the host has ${machine.physicalCores} cores)`;
+      : t('machine.containerHost', { cpus, cores: machine.physicalCores });
   }
   return machine.physicalCores === null
-    ? `${machine.logicalCpus} threads (cores unknown)`
-    : `${machine.physicalCores} cores / ${machine.logicalCpus} threads`;
+    ? t('machine.threadsOnly', { threads: machine.logicalCpus })
+    : t('machine.cores', { cores: machine.physicalCores, threads: machine.logicalCpus });
 }
 
 /** "1 thread · 290 MB". */
 export function footprintText(footprint: Footprint): string {
-  return `${footprint.threads} ${footprint.threads === 1 ? 'thread' : 'threads'} · ${memoryText(footprint.memoryMb)}`;
+  return t('footprint.text', { count: footprint.threads, memory: memoryText(footprint.memoryMb) });
 }
 
 /** The engine's footprint as the server learns it, when it is measured for its configuration. */
@@ -98,23 +98,23 @@ export function limitsProblems(form: LimitsForm, machine: MachineView): Partial<
   const found: Partial<Record<keyof LimitsForm, string>> = {};
   const threads = number(form.threads);
   if (threads !== null) {
-    if (!Number.isInteger(threads) || threads < 1) found.threads = 'A whole number of at least 1, or empty.';
+    if (!Number.isInteger(threads) || threads < 1) found.threads = t('limits.threadsWhole');
     else if (threads > machine.logicalCpus)
       found.threads = machine.container
-        ? `More than the container allows (${machine.logicalCpus} CPUs).`
-        : `More than this machine has (${machine.logicalCpus} threads).`;
+        ? t('limits.threadsContainer', { count: machine.logicalCpus })
+        : t('limits.threadsMachine', { count: machine.logicalCpus });
   }
   const memoryGb = number(form.memoryGb);
   if (memoryGb !== null) {
-    if (Number.isNaN(memoryGb) || memoryGb < 1) found.memoryGb = 'At least 1 GB, or empty.';
+    if (Number.isNaN(memoryGb) || memoryGb < 1) found.memoryGb = t('limits.memoryMin');
     else if (machine.memoryMb > 0 && Math.round(Math.round(memoryGb * 10) / 10 * 1024) > machine.memoryMb)
       found.memoryGb = machine.container
-        ? `More than the container allows (${memoryText(machine.memoryMb)}).`
-        : `More than this machine has (${memoryText(machine.memoryMb)}).`;
+        ? t('limits.memoryContainer', { memory: memoryText(machine.memoryMb) })
+        : t('limits.memoryMachine', { memory: memoryText(machine.memoryMb) });
   }
   const percent = number(form.autoJoinPercent);
   if (percent !== null && (!Number.isInteger(percent) || percent < 0 || percent > 100)) {
-    found.autoJoinPercent = 'A whole number from 0 to 100, or empty.';
+    found.autoJoinPercent = t('limits.percent');
   }
   return found;
 }

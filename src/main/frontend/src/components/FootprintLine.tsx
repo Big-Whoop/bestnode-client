@@ -1,3 +1,4 @@
+import { locale, t } from '@/lib/i18n';
 import { summary as autoJoinSummary } from '@/lib/autoJoin';
 import { footprintText, gamesThatFit, measured } from '@/lib/footprint';
 import type { EngineView, Settings } from '@/lib/types';
@@ -9,22 +10,22 @@ export function FootprintLine({ engine, settings }: { engine: EngineView; settin
   const view = engine.footprint;
   const state =
     view.state === 'measuring' ? (
-      <span className="text-info-strong">measuring…</span>
+      <span className="text-info-strong">{t('footprint.measuring')}</span>
     ) : view.state === 'failed' ? (
-      <span className="text-danger">measuring failed: {view.failure}</span>
+      <span className="text-danger">{t('footprint.failed', { failure: view.failure })}</span>
     ) : footprint === null ? (
       <span className="text-muted-foreground">
-        {view.state === 'stale' ? 'changed since measured' : 'not measured'}: not announced to a server
+        {t(view.state === 'stale' ? 'footprint.stale' : 'footprint.notMeasured')}
       </span>
     ) : (
-      <span title={view.measuredAt ? `Measured ${new Date(view.measuredAt).toLocaleString()}` : undefined}>
+      <span title={view.measuredAt ? t('footprint.measuredAt', { when: new Date(view.measuredAt).toLocaleString(locale()) }) : undefined}>
         {footprintText(footprint)}
-        {view.estimated && ' (memory estimated)'} · up to {gamesThatFit(footprint, machine.threads, machine.limitMemoryMb)} games at once
+        {view.estimated && ` ${t('footprint.estimated')}`} · {t('footprint.upTo', { count: gamesThatFit(footprint, machine.threads, machine.limitMemoryMb) })}
       </span>
     );
   return (
     <div className="text-xs">
-      Footprint: {state} · <span className="text-muted-foreground">{autoJoinSummary(engine.autoJoin)}</span>
+      {t('footprint.label')} {state} · <span className="text-muted-foreground">{autoJoinSummary(engine.autoJoin)}</span>
     </div>
   );
 }

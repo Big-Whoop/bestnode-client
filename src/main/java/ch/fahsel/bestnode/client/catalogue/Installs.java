@@ -101,12 +101,12 @@ public class Installs implements SmartLifecycle {
 				CatalogueEngine engine = all.stream()
 					.filter(each -> each.id().equals(id))
 					.findFirst()
-					.orElseThrow(() -> new SettingsNotFoundException("the catalogue has no engine " + id));
+					.orElseThrow(() -> new SettingsNotFoundException("client.notInCatalogue", "id", id));
 				if (installed(id).isPresent()) {
-					throw new SettingsConflictException(engine.name() + " is installed already");
+					throw new SettingsConflictException("client.installedAlready", "engine", engine.name());
 				}
 				if (busy(id)) {
-					throw new SettingsConflictException(engine.name() + " is being installed");
+					throw new SettingsConflictException("client.beingInstalled", "engine", engine.name());
 				}
 			}
 			ids.stream().distinct().forEach(id -> ask(new Job(Kind.INSTALL, id, null)));
@@ -131,7 +131,7 @@ public class Installs implements SmartLifecycle {
 	public void stepBack(String key) {
 		EngineProperties.Engine engine = engine(key);
 		if (engine.catalogue() == null || engine.catalogue().previous() == null) {
-			throw new SettingsNotFoundException(key + " has no previous version");
+			throw new SettingsNotFoundException("client.noPreviousOf", "engine", key);
 		}
 		ask(new Job(Kind.STEP_BACK, engine.catalogue().id(), key));
 	}
@@ -146,7 +146,7 @@ public class Installs implements SmartLifecycle {
 	/** The bytes a catalogue engine's files take, 0 when it has none. */
 	public Mono<Long> size(String catalogueId) {
 		if (!CatalogueEngine.validId(catalogueId)) {
-			return Mono.error(new SettingsNotFoundException("the catalogue has no engine " + catalogueId));
+			return Mono.error(new SettingsNotFoundException("client.notInCatalogue", "id", catalogueId));
 		}
 		return machine.size(properties.folder().resolve(catalogueId));
 	}
@@ -241,7 +241,7 @@ public class Installs implements SmartLifecycle {
 		InstallView now = views.compute(job.id(),
 				(id, before) -> before == null || before.state().ended() ? queued : before);
 		if (now != queued) {
-			throw new SettingsConflictException(job.id() + " is being installed or updated; wait until that ends");
+			throw new SettingsConflictException("client.beingUpdated", "engine", job.id());
 		}
 		cancels.put(job.id(), Sinks.empty());
 		changed();
@@ -413,7 +413,7 @@ public class Installs implements SmartLifecycle {
 	private Mono<String> update(CatalogueEngine engine, String key) {
 		EngineProperties.Engine before = engine(key);
 		if (before.catalogue().version().equals(engine.version())) {
-			return Mono.error(new SettingsConflictException(engine.name() + " is at " + engine.version() + " already"));
+			return Mono.error(new SettingsConflictException("client.atVersion", "engine", engine.name(), "version", engine.version()));
 		}
 		List<CatalogueEngine.Build> builds = engine.fitting(settings.processor());
 		if (builds.isEmpty()) {
@@ -432,7 +432,7 @@ public class Installs implements SmartLifecycle {
 		return settings.update(current -> current.withEngine(key, now -> {
 			CatalogueEntry entry = now.catalogue();
 			if (entry == null || entry.previous() == null) {
-				throw new SettingsNotFoundException(key + " has no previous version");
+				throw new SettingsNotFoundException("client.noPreviousOf", "engine", key);
 			}
 			return now.withCatalogue(entry.previous(), new CatalogueEntry(entry.id(), entry.previousVersion(), null,
 					now.command(), entry.version()));
@@ -454,13 +454,13 @@ public class Installs implements SmartLifecycle {
 
 	private EngineProperties.Engine engine(String key) {
 		ClientSettings current = settings.current();
-		return current.engine(key).orElseThrow(() -> new SettingsNotFoundException("no engine named " + key));
+		return current.engine(key).orElseThrow(() -> new SettingsNotFoundException("client.noEngine", "name", key));
 	}
 
 	private String catalogueId(String key) {
 		EngineProperties.Engine engine = engine(key);
 		if (engine.catalogue() == null) {
-			throw new SettingsNotFoundException(key + " is not from the catalogue");
+			throw new SettingsNotFoundException("client.notFromCatalogue", "engine", key);
 		}
 		return engine.catalogue().id();
 	}

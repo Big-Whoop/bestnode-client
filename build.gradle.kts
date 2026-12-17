@@ -124,7 +124,7 @@ tasks.assemble {
 // from the jar's static resources, as in the server (its ADR 0009).
 val frontend = layout.projectDirectory.dir("src/main/frontend")
 val frontendSources = listOf("src", "public", "index.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts")
-    .map { frontend.file(it) }
+    .map { frontend.file(it) } + layout.projectDirectory.dir("src/main/resources/i18n") // the language files (F48)
 
 node {
     version = "24.24.0"

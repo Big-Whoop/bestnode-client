@@ -158,7 +158,7 @@ public class Updates implements SmartLifecycle {
 	/** Checks for a new version now. */
 	public void checkNow() {
 		if (view.get().checking() != null) {
-			throw new SettingsConflictException(view.get().checking());
+			throw new SettingsConflictException("client.problem", "problem", view.get().checking());
 		}
 		synchronized (checks) {
 			checks.tryEmitNext(true);
@@ -173,10 +173,10 @@ public class Updates implements SmartLifecycle {
 	public void install() {
 		UpdateView current = view.get();
 		if (current.state() != State.READY) {
-			throw new SettingsConflictException("no new version is ready to install");
+			throw new SettingsConflictException("client.noNewVersion");
 		}
 		if (!switching.compareAndSet(false, true)) {
-			throw new SettingsConflictException("the client is switching versions already");
+			throw new SettingsConflictException("client.switching");
 		}
 		ask(new Job(false, false));
 	}
@@ -188,10 +188,10 @@ public class Updates implements SmartLifecycle {
 	 */
 	public void stepBack() {
 		if (view.get().previous() == null || launcher.startedVersion().isEmpty()) {
-			throw new SettingsConflictException("there is no previous version to go back to");
+			throw new SettingsConflictException("client.noPrevious");
 		}
 		if (!switching.compareAndSet(false, true)) {
-			throw new SettingsConflictException("the client is switching versions already");
+			throw new SettingsConflictException("client.switching");
 		}
 		ask(new Job(true, false));
 	}

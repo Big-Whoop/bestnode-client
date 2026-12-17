@@ -1,3 +1,4 @@
+import { language } from './i18n';
 import type { AutoJoin, AutoJoinPick, CatalogueView, FilesView, LimitsImpact, LoginItem, LoweringWhen, OptionsView, Settings, SetupView, Share, UpdateView } from '@/lib/types';
 
 /** An error the client answered, with its message. */
@@ -30,7 +31,8 @@ export function refusedLimits(error: unknown): RefusedLimits | null {
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    // the client answers its errors in the language of the page (F48)
+    headers: body === undefined ? { 'Accept-Language': language() } : { 'Content-Type': 'application/json', 'Accept-Language': language() },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: 'same-origin',
   });
@@ -147,6 +149,8 @@ export const api = {
   loginItem: (enabled: boolean) => call<LoginItem>('PUT', '/api/login-item', { enabled }),
   /** Shows the tray icon, or no longer (F29). */
   tray: (enabled: boolean) => call<Settings>('PUT', '/api/tray', { enabled }),
+  /** Sets the language of the web UI and the tray menu, null for Automatic (F48). */
+  language: (language: string | null) => call<Settings>('PUT', '/api/language', { language }),
   connectAtStart: (id: string, enabled: boolean) =>
     call<Settings>('PUT', `/api/servers/${enc(id)}/connect-at-start`, { enabled }),
   quit: () => call<void>('POST', '/api/quit', {}),

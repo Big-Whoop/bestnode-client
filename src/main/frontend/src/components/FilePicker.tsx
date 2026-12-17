@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -64,30 +65,30 @@ export function FilePicker({
             open(typed);
           }}
         >
-          <Input aria-label="Folder" value={typed} onChange={(event) => setTyped(event.target.value)} className="font-mono" />
+          <Input aria-label={t('files.folder')} value={typed} onChange={(event) => setTyped(event.target.value)} className="font-mono" />
           <Button type="submit" variant="outline">
-            Go
+            {t('files.go')}
           </Button>
         </form>
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <Button type="button" variant="outline" disabled={!view?.parent} onClick={() => view?.parent && open(view.parent)}>
-            ↑ Parent folder
+            {t('files.parent')}
           </Button>
           {mode !== 'folder' && (
             <label className="inline-flex items-center gap-2">
               <input type="checkbox" checked={onlyExecutables} onChange={(event) => setOnlyExecutables(event.target.checked)} />
-              Executables only
+              {t('files.executables')}
             </label>
           )}
           {mode === 'folder' && view && (
             <Button type="button" onClick={() => onPick(view.path)}>
-              Choose this folder
+              {t('files.chooseFolder')}
             </Button>
           )}
         </div>
         <ErrorText error={error} />
         <ul className="max-h-[55vh] divide-y divide-border overflow-y-auto rounded-md border border-border text-sm">
-          {view?.entries.length === 0 && <li className="text-muted-foreground px-3 py-2">Nothing here.</li>}
+          {view?.entries.length === 0 && <li className="text-muted-foreground px-3 py-2">{t('files.empty')}</li>}
           {view?.entries
             .filter((entry) => mode !== 'folder' || entry.directory)
             .map((entry) => (

@@ -247,6 +247,8 @@ export interface Settings {
   locked: boolean;
   /** The client shows its icon in the tray or menu bar (F29). */
   tray?: boolean;
+  /** The language of the web UI and the tray menu, null for Automatic (F48). */
+  language?: string | null;
   /** While connected, the limits may still be changed: the server speaks protocol 0.17 (F44). */
   limitsChangeable?: boolean;
   /** The limits in force on the server while connected, null offline (F44). */

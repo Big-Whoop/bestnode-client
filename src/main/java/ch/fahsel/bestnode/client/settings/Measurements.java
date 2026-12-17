@@ -240,7 +240,7 @@ public class Measurements implements SmartLifecycle {
 			EngineProperties.Engine engine = settings.current().engine(name).orElse(null);
 			if (engine == null) {
 				if (done != null) {
-					done.tryEmitError(new SettingsNotFoundException("no engine named " + name));
+					done.tryEmitError(new SettingsNotFoundException("client.noEngine", "name", name));
 				}
 				return Mono.empty();
 			}

@@ -1,3 +1,4 @@
+import { locale, t } from '@/lib/i18n';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -29,16 +30,16 @@ export function ServersPage({
   return (
     <Card>
       <CardHeader>
-        <h2 className="font-semibold">Servers</h2>
-        <Button onClick={() => setEditing('new')}>Add server</Button>
+        <h2 className="font-semibold">{t('servers.title')}</h2>
+        <Button onClick={() => setEditing('new')}>{t('servers.add')}</Button>
       </CardHeader>
       <CardContent className="space-y-2 p-0">
         <div className="px-3 pt-2">
           <ErrorText error={error} />
-          {connection && <p className="text-muted-foreground text-sm">{describe(connection)}. Only one server can be connected at a time.</p>}
+          {connection && <p className="text-muted-foreground text-sm">{t('servers.onlyOne', { state: describe(connection) })}</p>}
         </div>
         {settings.servers.length === 0 ? (
-          <p className="text-muted-foreground px-3 pb-3 text-sm">No server yet. Add the BestNode server this client plays for.</p>
+          <p className="text-muted-foreground px-3 pb-3 text-sm">{t('servers.none')}</p>
         ) : (
           <ul className="divide-y divide-border">
             {settings.servers.map((server) => (
@@ -46,21 +47,22 @@ export function ServersPage({
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">
                     {server.id}
-                    {holds(server.id) && <span className={`${connection?.phase === 'CONNECTED' ? 'text-success' : 'text-muted-foreground'} font-normal`}> · {connection?.phase.toLowerCase()}</span>}
+                    {holds(server.id) && <span className={`${connection?.phase === 'CONNECTED' ? 'text-success' : 'text-muted-foreground'} font-normal`}> · {connection ? t(`phase.${connection.phase}`) : ''}</span>}
                   </div>
                   <div className="text-muted-foreground truncate font-mono text-xs">{server.url}</div>
                   <div className="text-muted-foreground text-xs">
                     {holds(server.id) && connection?.account ? (
-                      <span className="text-foreground">as {connection.account}</span>
+                      <span className="text-foreground">{t('servers.as', { name: connection.account })}</span>
                     ) : (
-                      <>as {server.name ?? '(token)'}</>
+                      t('servers.as', { name: server.name ?? t('servers.tokenName') })
                     )}
-                    {server.tokenSet ? ', with token' : ', no token yet'}, timeout {server.connectTimeout}
+                    {server.tokenSet ? t('servers.withToken') : t('servers.noToken')}
+                    {t('servers.timeout', { timeout: server.connectTimeout })}
                   </div>
                   <div className="mt-1">
                     <Switch
                       checked={settings.connectAtStart === server.id}
-                      label="Connect whenever the client starts"
+                      label={t('servers.connectAtStart')}
                       onCheckedChange={(enabled) =>
                         api
                           .connectAtStart(server.id, enabled)
@@ -78,22 +80,26 @@ export function ServersPage({
                 </div>
                 {holds(server.id) ? (
                   <Button variant="danger" onClick={onDisconnect}>
-                    {connection?.phase === 'DISCONNECTING' ? 'Leave now' : connection?.phase === 'AUTHORIZING' ? 'Cancel' : 'Disconnect'}
+                    {connection?.phase === 'DISCONNECTING'
+                      ? t('servers.leaveNow')
+                      : connection?.phase === 'AUTHORIZING'
+                        ? t('common.cancel')
+                        : t('servers.disconnect')}
                   </Button>
                 ) : tokenRefused(connection, server.id) ? (
                   <Button disabled={busy} onClick={() => api.authorize(server.id).then(() => setError(null)).catch((e: Error) => setError(e.message))}>
-                    Authorize again
+                    {t('servers.authorizeAgain')}
                   </Button>
                 ) : (
                   <Button disabled={busy} onClick={() => api.connect(server.id).then(() => setError(null)).catch((e: Error) => setError(e.message))}>
-                    Connect
+                    {t('servers.connect')}
                   </Button>
                 )}
                 <Button variant="outline" onClick={() => setEditing(server)}>
-                  Edit
+                  {t('common.edit')}
                 </Button>
                 <Button variant="danger" disabled={holds(server.id)} onClick={() => setRemoving(server)}>
-                  Remove
+                  {t('common.remove')}
                 </Button>
               </li>
             ))}
@@ -112,11 +118,11 @@ export function ServersPage({
         />
       )}
       {removing !== null && (
-        <Dialog title={`Remove ${removing.id}?`} onClose={() => setRemoving(null)}>
-          <p className="text-sm">The server and its token are removed from the settings file.</p>
+        <Dialog title={t('servers.removeTitle', { server: removing.id })} onClose={() => setRemoving(null)}>
+          <p className="text-sm">{t('servers.removeText')}</p>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="outline" onClick={() => setRemoving(null)}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               variant="danger"
@@ -125,7 +131,7 @@ export function ServersPage({
                 setRemoving(null);
               }}
             >
-              Remove
+              {t('common.remove')}
             </Button>
           </div>
         </Dialog>
@@ -153,7 +159,7 @@ function ServerDialog({
   const [timeout, setConnectTimeout] = useState(server?.connectTimeout ?? '10s');
   const [error, setError] = useState<string | null>(null);
   return (
-    <Dialog title={server ? `Server ${server.id}` : 'Add server'} onClose={onClose}>
+    <Dialog title={server ? t('servers.serverTitle', { server: server.id }) : t('servers.add')} onClose={onClose}>
       <form
         className="space-y-3"
         onSubmit={(event) => {
@@ -176,41 +182,37 @@ function ServerDialog({
           (server ? api.changeServer(server.id, body) : api.addServer(body)).then(onSaved).catch((e: Error) => setError(e.message));
         }}
       >
-        <Field label="Id" hint={connected ? 'Connected: disconnect to rename it.' : 'Your name for this server.'}>
-          <Input value={id} disabled={connected} onChange={(event) => setId(event.target.value)} placeholder="homelab" />
+        <Field label={t('servers.id')} hint={connected ? t('servers.idConnected') : t('servers.idHint')}>
+          <Input value={id} disabled={connected} onChange={(event) => setId(event.target.value)} placeholder={t('servers.idExample')} />
         </Field>
-        <Field label="URL" hint="The server's address, e.g. https://play.bestnode.org; /ws/client is added when it is missing. Behind a path prefix: wss://host/prefix/ws/client.">
+        <Field label={t('servers.url')} hint={t('servers.urlHint')}>
           <Input value={url} onChange={(event) => setUrl(event.target.value)} className="font-mono" />
         </Field>
-        <Field label="Client name" hint="This client's name on the server: the proposal when you approve it, and enough on a server in yolo mode.">
+        <Field label={t('servers.clientName')} hint={t('servers.clientNameHint')}>
           <Input value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
         <Field
-          label="Token"
-          hint={
-            server?.tokenSet
-              ? 'A token is stored; leave empty to keep it.'
-              : 'Optional: without one, Connect asks the server for a token that you approve in the browser. Or paste one from your account page on the server.'
-          }
+          label={t('servers.token')}
+          hint={server?.tokenSet ? t('servers.tokenStored') : t('servers.tokenHint')}
         >
           <Input type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
         </Field>
         {server?.tokenSet && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={clearToken} onChange={(event) => setClearToken(event.target.checked)} />
-            Remove the stored token
+            {t('servers.removeToken')}
           </label>
         )}
-        <Field label="Connect timeout">
+        <Field label={t('servers.connectTimeout')}>
           <Input value={timeout} onChange={(event) => setConnectTimeout(event.target.value)} />
         </Field>
-        {connected && <p className="text-muted-foreground text-sm">Changes apply at the next connect.</p>}
+        {connected && <p className="text-muted-foreground text-sm">{t('servers.nextConnect')}</p>}
         <ErrorText error={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
+            {t('common.cancel')}
           </Button>
-          <Button type="submit">Save</Button>
+          <Button type="submit">{t('common.save')}</Button>
         </div>
       </form>
     </Dialog>
@@ -227,17 +229,16 @@ function Approval({ authorization, loopback }: { authorization: Authorization; l
   }, [authorization.userCode, authorization.verificationUriComplete, loopback]);
   return (
     <div className="mt-2 space-y-2 rounded-md border border-border p-3">
-      <p className="text-sm font-medium">Approve this client in your browser</p>
+      <p className="text-sm font-medium">{t('approval.title')}</p>
       <p className="font-mono text-3xl font-bold tracking-widest" data-testid="user-code">
         {authorization.userCode}
       </p>
       <p className="text-muted-foreground text-xs">
-        Sign in on the server, check that it shows this code, and approve. The code expires at{' '}
-        {new Date(authorization.expiresAt).toLocaleTimeString()}.
+        {t('approval.text', { time: new Date(authorization.expiresAt).toLocaleTimeString(locale()) })}
       </p>
       {webPage(authorization.verificationUriComplete) && (
         <a href={authorization.verificationUriComplete} target="_blank" rel="noopener noreferrer">
-          <Button>Open the server</Button>
+          <Button>{t('approval.open')}</Button>
         </a>
       )}
     </div>

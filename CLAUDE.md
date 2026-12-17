@@ -50,6 +50,12 @@ configuration" and, in the client, "starts only programs from its own configurat
 the palette, which `palette.test.ts` checks. The rules are in `src/test/java/.../architecture/`, and every test fails when Reactor dropped a signal during it
 (`DroppedSignalsExtension`).
 
+**Every text in every language** (server ADR 0064, F48). No text a user sees is written in the code: the web UI takes
+it with `t()` and the Java side with `Text.of(key, ...)`, from the language files in `src/main/resources/i18n/`, one per
+language. A new or changed text goes into `en.json` and every other language file in the same pull request;
+German there uses Swiss "ss" (never "ß") and "du" (glossary in the server's `docs/i18n.md`). Log lines stay
+English. `i18n.test.ts` checks that the files have the same keys and placeholders.
+
 **Architecture rules are decisions.** A rule, or an exception in it, is never changed or skipped to make a
 build green, and no test is disabled for it. Change the code. If a rule itself is wrong, stop and ask
 Peter; the change gets an ADR.

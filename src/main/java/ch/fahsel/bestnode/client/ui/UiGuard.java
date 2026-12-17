@@ -1,5 +1,7 @@
 package ch.fahsel.bestnode.client.ui;
 
+import ch.fahsel.bestnode.client.i18n.Messages;
+import ch.fahsel.bestnode.client.i18n.Text;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.Set;
@@ -45,16 +47,16 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 	public Mono<ServerResponse> filter(ServerRequest request, HandlerFunction<ServerResponse> next) {
 		String host = request.headers().firstHeader(HttpHeaders.HOST);
 		if (!access.allowedHost(host)) {
-			return problem(HttpStatus.FORBIDDEN, "the UI does not answer to the host " + host);
+			return problem(HttpStatus.FORBIDDEN, Text.of("client.host", "host", host), request);
 		}
 		boolean reading = READING.contains(request.method());
 		if (!reading) {
 			if (!UiAccess.sameOrigin(request.headers().firstHeader(HttpHeaders.ORIGIN), host)) {
-				return problem(HttpStatus.FORBIDDEN, "a change must come from the UI itself");
+				return problem(HttpStatus.FORBIDDEN, Text.of("client.origin"), request);
 			}
 			boolean hasBody = request.method() == HttpMethod.POST || request.method() == HttpMethod.PUT;
 			if (hasBody && !request.headers().contentType().map(MediaType.APPLICATION_JSON::isCompatibleWith).orElse(false)) {
-				return problem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "the UI takes JSON only");
+				return problem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, Text.of("client.json"), request);
 			}
 		}
 		String address = request.remoteAddress().map(InetSocketAddress::getAddress).map(UiAccess::urlHost).orElse("?");
@@ -77,17 +79,17 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 			return next.handle(request);
 		}
 		if (entering) {
-			return enter(request.queryParam("key").get(), address);
+			return enter(request.queryParam("key").get(), address, request);
 		}
 		if (request.path().startsWith("/api/")) {
-			return problem(HttpStatus.UNAUTHORIZED, "open the UI with the address the client logged at startup");
+			return problem(HttpStatus.UNAUTHORIZED, Text.of("client.key"), request);
 		}
 		return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
 	}
 
-	private Mono<ServerResponse> enter(String key, String address) {
+	private Mono<ServerResponse> enter(String key, String address, ServerRequest request) {
 		if (access.refused(address)) {
-			return problem(HttpStatus.TOO_MANY_REQUESTS, "too many wrong keys, try again in a minute");
+			return problem(HttpStatus.TOO_MANY_REQUESTS, Text.of("client.tooMany"), request);
 		}
 		if (!access.checkKey(key, address)) {
 			return ServerResponse.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).bodyValue(HOW_TO_OPEN);
@@ -95,8 +97,10 @@ final class UiGuard implements HandlerFilterFunction<ServerResponse, ServerRespo
 		return ServerResponse.seeOther(URI.create("/")).cookie(access.sessionCookie()).build();
 	}
 
-	static Mono<ServerResponse> problem(HttpStatus status, String message) {
-		return ServerResponse.status(status).contentType(MediaType.APPLICATION_JSON).bodyValue(new Problem(message));
+	/** An error of the API, said in the language of the request (F48). */
+	static Mono<ServerResponse> problem(HttpStatus status, Text text, ServerRequest request) {
+		return ServerResponse.status(status).contentType(MediaType.APPLICATION_JSON)
+			.bodyValue(new Problem(text.in(Messages.BUNDLED.of(request.headers().asHttpHeaders()))));
 	}
 
 	/** The body of every error the API answers. */

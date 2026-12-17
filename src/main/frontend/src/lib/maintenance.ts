@@ -1,6 +1,7 @@
+import { locale, t } from '@/lib/i18n';
 import type { ConnectionState, MaintenanceNotice, UpdateView } from '@/lib/types';
 
-const clockTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clockTime = (iso: string) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 
 /** Compares two versions `MAJOR.MINOR.PATCH`, as the client's update does; a suffix is ignored. */
 export function compareVersions(left: string, right: string): number {
@@ -37,19 +38,22 @@ export function maintenanceLine(
   time: (iso: string) => string = clockTime,
 ): string | null {
   if (refusedAsTooOld(connection)) {
-    return `${connection?.server ?? 'The server'} needs a newer client${connection?.reason ? ` (${connection.reason})` : ''}.`;
+    const server = connection?.server ?? t('maintenance.theServer');
+    return connection?.reason
+      ? t('maintenance.tooOldReason', { server, reason: connection.reason })
+      : t('maintenance.tooOld', { server });
   }
   if (notice === null || new Date(notice.reconnectAt).getTime() <= now) {
     return null;
   }
-  const needs = needsNewer(notice, version) ? ` The server needs client ${notice.client}.` : '';
+  const needs = needsNewer(notice, version) ? ` ${t('maintenance.needs', { version: notice.client })}` : '';
   if (notice.phase === 'update' || new Date(notice.at).getTime() <= now) {
-    return `Server update since ${time(notice.at)} · reconnecting from ${time(notice.reconnectAt)}.${needs}`;
+    return t('maintenance.since', { at: time(notice.at), reconnect: time(notice.reconnectAt) }) + needs;
   }
   if (notice.phase === 'free') {
-    return `Server update at ${time(notice.at)}. No more games before it.${needs}`;
+    return t('maintenance.free', { at: time(notice.at) }) + needs;
   }
-  return `Server update at ${time(notice.at)}; games that would not end before it start afterwards.${needs}`;
+  return t('maintenance.at', { at: time(notice.at) }) + needs;
 }
 
 /** What the notice offers: "Update now" for a ready version the server needs, "Updating…" while it installs. */

@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.ui;
 
 import ch.fahsel.bestnode.client.engine.EngineInfo;
+import ch.fahsel.bestnode.client.settings.InvalidInputException;
 import ch.fahsel.bestnode.client.engine.UciOption;
 import ch.fahsel.bestnode.client.play.Games;
 import ch.fahsel.bestnode.client.settings.Settings;
@@ -42,7 +43,7 @@ class EngineOptions {
 	 */
 	Mono<EngineInfo> read(String name) {
 		return Mono.defer(() -> {
-			settings.current().engine(name).orElseThrow(() -> new SettingsNotFoundException("no engine named " + name));
+			settings.current().engine(name).orElseThrow(() -> new SettingsNotFoundException("client.noEngine", "name", name));
 			return games.inspect(name);
 		}).doOnNext(info -> read.put(name, info));
 	}
@@ -69,10 +70,10 @@ class EngineOptions {
 		wanted.forEach((name, value) -> byLowerName.put(name.strip().toLowerCase(Locale.ROOT), value));
 		for (String name : byLowerName.keySet()) {
 			if (SET_BY_THE_TOURNAMENT.contains(name)) {
-				throw new IllegalArgumentException(name + " is set by the tournament");
+				throw new InvalidInputException("client.optionByTournament", "option", name);
 			}
 			if (info.option(name).isEmpty()) {
-				throw new IllegalArgumentException(name + " is unknown to the engine");
+				throw new InvalidInputException("client.optionUnknown", "option", name);
 			}
 		}
 		Map<String, String> keep = new LinkedHashMap<>();

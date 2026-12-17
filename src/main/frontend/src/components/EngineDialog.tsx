@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { useEffect, useState } from 'react';
 import { FilePicker } from '@/components/FilePicker';
 import { OptionsForm } from '@/components/OptionsForm';
@@ -95,35 +96,35 @@ export function EngineDialog({
   };
 
   return (
-    <Dialog title={saved ? `Engine ${saved.shownName}` : 'Add engine'} onClose={onClose} wide>
+    <Dialog title={saved ? t('engine.title', { name: saved.shownName }) : t('engine.add')} onClose={onClose} wide>
       {locked && <LockedBanner settings={settings} />}
       <fieldset disabled={locked} className="min-w-0 space-y-5">
         <section className="space-y-3">
-          <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">1. Executable</h3>
-          <Field label="Name" hint="Shown on the server with your user and client name. Empty: the engine's own UCI name.">
+          <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('engine.executable')}</h3>
+          <Field label={t('engine.name')} hint={t('engine.nameHint')}>
             <Input
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder={saved?.idName ? `${saved.idName} (from the engine)` : 'read from the engine after saving'}
+              placeholder={saved?.idName ? t('engine.fromEngine', { name: saved.idName }) : t('engine.readAfterSaving')}
             />
           </Field>
           <ErrorText error={nameError} />
-          <Field label="Command" hint="The UCI engine's executable on this machine.">
+          <Field label={t('engine.command')} hint={t('engine.commandHint')}>
             <div className="flex gap-2">
               <Input value={command} onChange={(event) => setCommand(event.target.value)} className="font-mono" placeholder="/usr/games/stockfish" />
               <Button type="button" variant="outline" onClick={() => setPicking('command')}>
-                Browse…
+                {t('common.browse')}
               </Button>
             </div>
           </Field>
-          <Field label="Arguments" hint="One per line; most engines need none.">
+          <Field label={t('engine.arguments')} hint={t('engine.argumentsHint')}>
             <Textarea rows={2} value={args} onChange={(event) => setArgs(event.target.value)} />
           </Field>
-          <Field label="Working directory" hint="Optional; where the engine runs, e.g. next to its network files.">
+          <Field label={t('engine.directory')} hint={t('engine.directoryHint')}>
             <div className="flex gap-2">
               <Input value={directory} onChange={(event) => setDirectory(event.target.value)} className="font-mono" />
               <Button type="button" variant="outline" onClick={() => setPicking('directory')}>
-                Browse…
+                {t('common.browse')}
               </Button>
             </div>
           </Field>
@@ -133,28 +134,28 @@ export function EngineDialog({
               disabled={locked || !dirty || command.trim() === '' || nameError !== null}
               onClick={saveExecutable}
             >
-              {saved === null ? 'Save engine' : 'Save changes'}
+              {saved === null ? t('engine.save') : t('engine.saveChanges')}
             </Button>
-            {saved !== null && !dirty && <span className="text-muted-foreground text-sm">Saved.</span>}
+            {saved !== null && !dirty && <span className="text-muted-foreground text-sm">{t('common.saved')}</span>}
           </div>
         </section>
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">2. UCI options</h3>
+            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('engine.options')}</h3>
             <Button
               type="button"
               variant="outline"
               disabled={locked || saved === null || dirty || reading}
               onClick={() => saved && read(saved.key)}
             >
-              {reading ? 'Reading…' : options ? 'Read again' : 'Read options'}
+              {reading ? t('engine.reading') : options ? t('engine.readAgain') : t('engine.read')}
             </Button>
           </div>
           <ErrorText error={error} />
           {saved === null || dirty ? (
-            <p className="text-muted-foreground text-sm">Save the executable first; then the client starts the engine and reads its options.</p>
+            <p className="text-muted-foreground text-sm">{t('engine.saveFirst')}</p>
           ) : options === null ? (
-            <p className="text-muted-foreground text-sm">The client starts the engine once, reads its options with their defaults and quits it.</p>
+            <p className="text-muted-foreground text-sm">{t('engine.readHint')}</p>
           ) : (
             <OptionsForm
               engine={saved.key}
@@ -168,12 +169,12 @@ export function EngineDialog({
         </section>
         {saved !== null && (
           <section className="space-y-1">
-            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">3. Play</h3>
+            <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('engine.play')}</h3>
             <FootprintLine engine={saved} settings={settings} />
             <p className="text-muted-foreground text-xs">
-              Changing the executable, its file or the options measures the engine again; an unchanged engine keeps its footprint.{' '}
+              {t('engine.measuresAgain')}{' '}
               <a href="#/play" className="text-link hover:underline">
-                Set on the Play tab
+                {t('engine.setOnPlay')}
               </a>
             </p>
           </section>
@@ -181,7 +182,7 @@ export function EngineDialog({
       </fieldset>
       {picking !== null && (
         <FilePicker
-          title={picking === 'command' ? 'Choose the engine' : 'Choose the working directory'}
+          title={picking === 'command' ? t('engine.chooseEngine') : t('engine.chooseDirectory')}
           start={picking === 'command' ? command || null : directory || command || null}
           mode={picking === 'command' ? 'executable' : 'folder'}
           onPick={(path) => {

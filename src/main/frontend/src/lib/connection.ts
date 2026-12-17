@@ -1,23 +1,17 @@
+import { locale, t } from '@/lib/i18n';
 import type { ConnectionState, Phase } from '@/lib/types';
 
-const LABELS: Record<Phase, string> = {
-  OFFLINE: 'Offline',
-  AUTHORIZING: 'Waiting for approval',
-  CONNECTING: 'Connecting',
-  CONNECTED: 'Connected',
-  DISCONNECTING: 'Disconnecting after the running games',
-  REFUSED: 'Refused',
-  LOST: 'Connection lost',
-  RECONNECTING: 'Reconnecting',
-};
+const label = (phase: Phase): string => t(`phase.${phase}`);
 
 /** The state in a few words, with the server. */
 export function describe(state: ConnectionState): string {
-  const label = LABELS[state.phase];
+  const text = label(state.phase);
   if (state.server === null || state.phase === 'OFFLINE') {
-    return label;
+    return text;
   }
-  return `${label}: ${state.server}${state.account && state.phase !== 'AUTHORIZING' ? ` as ${state.account}` : ''}`;
+  return state.account && state.phase !== 'AUTHORIZING'
+    ? t('connection.describeAs', { label: text, server: state.server, account: state.account })
+    : t('connection.describe', { label: text, server: state.server });
 }
 
 /** Whether the server refused the client's token (4001), so that a new one must be authorized (F05). */
@@ -65,11 +59,13 @@ export function active(state: ConnectionState): boolean {
 }
 
 /** While reconnecting: the attempt and when the next one starts, e.g. "Attempt 3 at 14:02:07"; else null. */
-export function reconnecting(state: ConnectionState, time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString()): string | null {
+export function reconnecting(state: ConnectionState, time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString(locale())): string | null {
   if (state.phase !== 'RECONNECTING' || state.attempt == null) {
     return null;
   }
-  return state.nextAttempt ? `Attempt ${state.attempt} at ${time(state.nextAttempt)}` : `Attempt ${state.attempt} running`;
+  return state.nextAttempt
+    ? t('connection.attemptAt', { attempt: state.attempt, time: time(state.nextAttempt) })
+    : t('connection.attemptRunning', { attempt: state.attempt });
 }
 
 /** Milliseconds as a clock, m:ss or h:mm:ss. */
@@ -111,9 +107,9 @@ export function heldGames<T extends { heldSince?: string | null }>(games: T[]): 
 /** What a held seat shows on the Status tab (F24). */
 export function heldText(
   heldSince: string,
-  time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }),
 ): string {
-  return `held: paused by the server since ${time(heldSince)}, engine kept loaded`;
+  return t('connection.held', { time: time(heldSince) });
 }
 
 /** What the disconnect dialog says about held engines (F24); empty without any. */
@@ -121,5 +117,5 @@ export function heldWarning(held: number): string {
   if (held === 0) {
     return '';
   }
-  return `${held} ${held === 1 ? 'engine is' : 'engines are'} held for paused games. Disconnecting unloads ${held === 1 ? 'it' : 'them'}; ${held === 1 ? 'its game continues' : 'their games continue'} later with ${held === 1 ? 'a fresh engine' : 'fresh engines'}.`;
+  return t('connection.heldWarning', { count: held });
 }

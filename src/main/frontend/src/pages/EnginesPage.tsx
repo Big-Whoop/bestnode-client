@@ -1,3 +1,5 @@
+import { Rich } from '@/components/Rich';
+import { t } from '@/lib/i18n';
 import { useEffect, useState } from 'react';
 import { CatalogueDialog } from '@/components/CatalogueDialog';
 import { EngineDialog } from '@/components/EngineDialog';
@@ -59,13 +61,13 @@ export function EnginesPage({
     <LockedBanner settings={settings} server={server} />
     <Card>
       <CardHeader>
-        <h2 className="font-semibold">Engines</h2>
+        <h2 className="font-semibold">{t('engines.title')}</h2>
         <div className="flex gap-2">
           <Button variant="outline" disabled={locked} onClick={() => setAdding(true)}>
-            Add from the catalogue
+            {t('catalogue.title')}
           </Button>
           <Button disabled={locked} onClick={() => setEditing('new')}>
-            Add engine
+            {t('engine.add')}
           </Button>
         </div>
       </CardHeader>
@@ -74,7 +76,7 @@ export function EnginesPage({
           <ErrorText error={error} />
         </div>
         {settings.engines.length === 0 ? (
-          <p className="text-muted-foreground px-3 pb-3 text-sm">No engine yet. Add the UCI engines of this machine that should play.</p>
+          <p className="text-muted-foreground px-3 pb-3 text-sm">{t('engines.none')}</p>
         ) : (
           <ul className="divide-y divide-border">
             {settings.engines.map((engine) => (
@@ -83,18 +85,18 @@ export function EnginesPage({
                   <div className="font-medium">{engine.shownName}</div>
                   {engine.collidesWith && (
                     <div className="text-warning text-xs">
-                      Another engine of this client is also called {engine.collidesWith}. Give one of them a name.
+                      {t('engines.collides', { name: engine.collidesWith })}
                     </div>
                   )}
                   {engine.idName === null ? (
-                    <div className="text-muted-foreground text-xs">not read yet</div>
+                    <div className="text-muted-foreground text-xs">{t('engines.notRead')}</div>
                   ) : (
-                    engine.displayName && <div className="text-muted-foreground text-xs">UCI: {engine.idName}</div>
+                    engine.displayName && <div className="text-muted-foreground text-xs">{t('engines.uci', { name: engine.idName })}</div>
                   )}
                   <FootprintLine engine={engine} settings={settings} />
                   {engine.catalogue && <CatalogueLine engine={engine} entry={entryOf(engine)} locked={locked} act={act} />}
                   {engine.capabilities && engine.capabilities.length > 0 && (
-                    <div className="text-muted-foreground text-xs" title="What a tournament may ask of this engine">
+                    <div className="text-muted-foreground text-xs" title={t('engines.capabilitiesTitle')}>
                       {engine.capabilities.join(' · ')}
                     </div>
                   )}
@@ -112,25 +114,30 @@ export function EnginesPage({
                 <Switch
                   disabled={locked}
                   checked={engine.enabled}
-                  label={engine.enabled ? 'Enabled' : 'Disabled'}
+                  label={engine.enabled ? t('engines.enabled') : t('engines.disabled')}
                   onCheckedChange={(enabled) => run(api.enableEngine(engine.key, enabled))}
                 />
                 <Button variant="outline" onClick={() => setEditing(engine)}>
-                  Edit
+                  {t('common.edit')}
                 </Button>
                 <Button variant="danger" disabled={locked} onClick={() => askRemove(engine)}>
-                  Remove
+                  {t('common.remove')}
                 </Button>
               </li>
             ))}
           </ul>
         )}
         <p className="text-muted-foreground px-3 pb-3 text-xs">
-          The order, the limits and auto-join are set on the{' '}
-          <a href="#/play" className="text-link hover:underline">
-            Play
-          </a>{' '}
-          tab.
+          <Rich
+            k="engines.playTab"
+            tags={{
+              play: (text) => (
+                <a href="#/play" className="text-link hover:underline">
+                  {text}
+                </a>
+              ),
+            }}
+          />
         </p>
       </CardContent>
       {editing !== null && (
@@ -143,14 +150,11 @@ export function EnginesPage({
       )}
       {adding && <CatalogueDialog catalogue={catalogue} onClose={() => setAdding(false)} />}
       {removing !== null && (
-        <Dialog title={`Remove ${removing.shownName}?`} onClose={() => setRemoving(null)}>
-          <p className="text-sm">
-            The engine is removed from the settings. A game it plays now plays to its end; it is not offered for new
-            games.
-          </p>
+        <Dialog title={t('engines.removeTitle', { name: removing.shownName })} onClose={() => setRemoving(null)}>
+          <p className="text-sm">{t('engines.removeText')}</p>
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={() => setRemoving(null)}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             {removing.catalogue && (
               <Button
@@ -160,7 +164,7 @@ export function EnginesPage({
                   setRemoving(null);
                 }}
               >
-                {removeFiles === null ? 'Remove and delete its files' : `Remove and delete its files (${megabytes(removeFiles)})`}
+                {removeFiles === null ? t('engines.removeFiles') : t('engines.removeFilesSize', { size: megabytes(removeFiles) })}
               </Button>
             )}
             <Button
@@ -170,7 +174,7 @@ export function EnginesPage({
                 setRemoving(null);
               }}
             >
-              {removing.catalogue ? 'Remove, keep the files' : 'Remove'}
+              {removing.catalogue ? t('engines.removeKeep') : t('common.remove')}
             </Button>
           </div>
         </Dialog>
@@ -197,17 +201,17 @@ function CatalogueLine({
   const job = entry?.job ?? null;
   return (
     <div className="text-muted-foreground text-xs">
-      From the catalogue: {entry?.name ?? installed.id} {installed.version}
-      {installed.build && `, build ${installed.build}`}
+      {t('engines.fromCatalogue', { name: entry?.name ?? installed.id, version: installed.version })}
+      {installed.build && t('engines.build', { build: installed.build })}
       {entry && (
         <>
           {' · '}
           <a className="text-link hover:underline" href={entry.licenceUrl} target="_blank" rel="noreferrer">
-            licence {entry.licence}
+            {t('catalogue.licence', { licence: entry.licence })}
           </a>
           {' · '}
           <a className="text-link hover:underline" href={entry.source} target="_blank" rel="noreferrer">
-            source
+            {t('catalogue.source')}
           </a>
         </>
       )}
@@ -218,10 +222,10 @@ function CatalogueLine({
           type="button"
           className="text-link ml-2 hover:underline disabled:opacity-50"
           disabled={locked}
-          title={locked ? 'Disconnect first' : undefined}
+          title={locked ? t('engines.disconnectFirst') : undefined}
           onClick={() => act(api.updateEngine(engine.key))}
         >
-          Update to {entry.name} {entry.version}
+          {t('engines.updateTo', { name: entry.name, version: entry.version })}
         </button>
       )}
       {installed.previous && !busy(job) && (
@@ -231,7 +235,7 @@ function CatalogueLine({
           disabled={locked}
           onClick={() => act(api.previousEngine(engine.key))}
         >
-          Use previous version ({installed.previousVersion})
+          {t('engines.previous', { version: installed.previousVersion })}
         </button>
       )}
     </div>

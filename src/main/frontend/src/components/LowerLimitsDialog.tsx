@@ -1,3 +1,4 @@
+import { locale, t } from '@/lib/i18n';
 import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -51,7 +52,7 @@ export function LowerLimitsDialog({
   const running = afterGames?.games.length ?? 0;
 
   return (
-    <Dialog title={onlyNow ? 'Lower the limits now?' : 'Lower the limits while games run?'} onClose={onClose} wide>
+    <Dialog title={onlyNow ? t('lower.titleNow') : t('lower.title')} onClose={onClose} wide>
       <div className="space-y-3 text-sm" data-lower-dialog>
         {updated && (
           <p className="text-warning font-medium" role="status" data-updated>
@@ -61,12 +62,11 @@ export function LowerLimitsDialog({
         {committedText(impact).map((line) => (
           <p key={line}>{line}</p>
         ))}
-        <div className="space-y-2" role="radiogroup" aria-label="When to lower the limits">
-          <Choice value="now" when={when} setWhen={setWhen} title="Now">
+        <div className="space-y-2" role="radiogroup" aria-label={t('lower.whenLabel')}>
+          <Choice value="now" when={when} setWhen={setWhen} title={t('lower.now')}>
             {nowCost ? <p className="text-danger">{nowCost}</p> : null}
             <p className={cn(nowCost ? 'text-muted-foreground' : 'text-danger')}>
-              Tick the running games to end: a game with one engine here is lost by it, a game with both engines here is aborted and
-              played again.
+              {t('lower.tick')}
             </p>
             {when === 'now' && now && (
               <div className="mt-2 space-y-2">
@@ -95,7 +95,11 @@ export function LowerLimitsDialog({
                               {game.white} – {game.black}
                             </span>
                             <span className="text-muted-foreground block text-xs">
-                              {[game.tournament, game.round && `round ${game.round}`, game.started && `started ${new Date(game.started).toLocaleTimeString()}`]
+                              {[
+                                game.tournament,
+                                game.round && t('lower.round', { round: game.round }),
+                                game.started && t('lower.started', { time: new Date(game.started).toLocaleTimeString(locale()) }),
+                              ]
                                 .filter(Boolean)
                                 .join(' · ')}
                             </span>
@@ -103,7 +107,7 @@ export function LowerLimitsDialog({
                           <span className="text-right text-xs whitespace-nowrap">
                             <span className="block">
                               {footprintText(game.cost)}
-                              {game.autoCost.threads > 0 || game.autoCost.memoryMb > 0 ? ' · auto' : ''}
+                              {game.autoCost.threads > 0 || game.autoCost.memoryMb > 0 ? ` ${t('lower.auto')}` : ''}
                             </span>
                             {on && <span className={cn('block', game.bothSeats && !game.forced ? 'text-warning' : 'text-danger')}>{endsText(game)}</span>}
                           </span>
@@ -117,35 +121,29 @@ export function LowerLimitsDialog({
           </Choice>
           {!onlyNow && (
             <>
-              <Choice value="after-games" when={when} setWhen={setWhen} title="After the running games">
-                <p>
-                  Starts no new game beyond the new limits. The limits drop once the running games fit them ({running} running{' '}
-                  {running === 1 ? 'game' : 'games'} now).
-                </p>
-                {afterGamesCost ? <p className="text-danger">{afterGamesCost}</p> : <p className="text-success">Nothing is lost.</p>}
+              <Choice value="after-games" when={when} setWhen={setWhen} title={t('lower.afterGames')}>
+                <p>{t('lower.afterGamesText', { count: running })}</p>
+                {afterGamesCost ? <p className="text-danger">{afterGamesCost}</p> : <p className="text-success">{t('lower.nothingLost')}</p>}
               </Choice>
-              <Choice value="after-tournaments" when={when} setWhen={setWhen} title="After the running tournaments">
-                <p>
-                  The running tournaments go on with the current limits: {tournamentsText(impact.afterTournaments)}. The limits drop when
-                  they have ended. Until then this client enters no new tournament.
-                </p>
-                <p className="text-success">Nothing is lost.</p>
+              <Choice value="after-tournaments" when={when} setWhen={setWhen} title={t('lower.afterTournaments')}>
+                <p>{t('lower.afterTournamentsText', { tournaments: tournamentsText(impact.afterTournaments) })}</p>
+                <p className="text-success">{t('lower.nothingLost')}</p>
               </Choice>
             </>
           )}
         </div>
-        <p className="text-muted-foreground">Lowering now or after the running games can cost games and tournaments.</p>
+        <p className="text-muted-foreground">{t('lower.cost')}</p>
         <ErrorText error={error} />
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button
             variant={when === 'after-tournaments' ? 'default' : 'danger'}
             disabled={busy || !ready}
             onClick={() => onLower(when, when === 'now' ? [...chosen] : [])}
           >
-            Lower the limits
+            {t('lower.button')}
           </Button>
         </div>
       </div>
