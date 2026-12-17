@@ -637,7 +637,7 @@
   "client.key": "öffne die Oberfläche mit der Adresse, die der Client beim Start ins Log geschrieben hat",
   "client.tooMany": "zu viele falsche Schlüssel, versuche es in einer Minute nochmals",
   "client.unreadable": "die Anfrage kann nicht gelesen werden",
-  "client.failed": "der Client ist gescheitert: {problem}",
+  "client.failed": "Fehler im Client: {problem}",
   "client.sessionNotSaved": "der Client konnte die neue Sitzung nicht speichern: {problem}",
   "client.noLanguage": "für {language} gibt es keine Sprachdatei",
   "client.tray.status.offline": "Offline",

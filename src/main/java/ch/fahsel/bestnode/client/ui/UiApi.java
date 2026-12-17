@@ -370,8 +370,9 @@ class UiApi {
 	 */
 	private Mono<ServerResponse> saveLanguage(ServerRequest request) {
 		return request.bodyToMono(LanguageBody.class).flatMap(body -> {
-			if (body.language() != null && !body.language().isBlank() && !Messages.BUNDLED.has(body.language())) {
-				throw new InvalidInputException("client.noLanguage", "language", body.language());
+			String language = body.language() == null ? "" : body.language().strip();
+			if (!language.isEmpty() && !Messages.BUNDLED.has(language)) {
+				throw new InvalidInputException("client.noLanguage", "language", language);
 			}
 			return settings.update(current -> current.withLanguage(body.language()));
 		}).flatMap(changed -> ok(view(changed)));

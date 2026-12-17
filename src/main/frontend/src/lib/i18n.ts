@@ -110,7 +110,8 @@ export function t(key: MessageKey, params?: Params): string {
   }
   const count = Number(params?.count ?? 0);
   const category = new Intl.PluralRules(current, { type: key.endsWith('.ordinal') ? 'ordinal' : 'cardinal' }).select(count);
-  return fill(value[category] ?? value.other ?? '', { ...params, count: String(count) });
+  // a number is formatted in the locale (1'024); a count given as text stays as it is
+  return fill(value[category] ?? value.other ?? '', { ...params, count: params?.count ?? count });
 }
 
 /** Whether a key has a text, for keys made from values the API sends (`state.${engine.state}`). */
