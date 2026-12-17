@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import type { EngineView } from '@/lib/types';
 
 /** The longest name an engine is shown under (F23), as the server accepts it. */
@@ -16,11 +17,11 @@ export function displayNameProblem(name: string, key: string | null, engines: En
     return null;
   }
   if (trimmed.length > MAX_DISPLAY_NAME) {
-    return `At most ${MAX_DISPLAY_NAME} characters.`;
+    return t('names.tooLong', { max: MAX_DISPLAY_NAME });
   }
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) {
-    return 'No control characters.';
+    return t('names.control');
   }
   // as the client checks it: against the names the others are shown under without this engine, so a numbered default
   // name counts by the name it shares
@@ -31,5 +32,5 @@ export function displayNameProblem(name: string, key: string | null, engines: En
       (engine.shownName.toLowerCase() === lower ||
         (engine.displayName === null && engine.collidesWith?.toLowerCase() === lower)),
   );
-  return other ? `Another engine of this client is called ${trimmed}.` : null;
+  return other ? t('names.taken', { name: trimmed }) : null;
 }

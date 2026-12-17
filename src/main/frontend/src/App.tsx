@@ -1,3 +1,4 @@
+import { chooseLanguage, t, useLanguage } from '@/lib/i18n';
 import { useEffect, useState } from 'react';
 import { DisconnectDialog } from '@/components/DisconnectDialog';
 import { Logo } from '@/components/Logo';
@@ -47,7 +48,7 @@ function UpdateBanner({ update }: { update: UpdateView | null }) {
         <>
           <span className="text-muted-foreground">·</span>
           <a href={update.notes} target="_blank" rel="noreferrer" className="text-link hover:underline">
-            What&apos;s new
+            {t('update.whatsNew')}
           </a>
         </>
       )}
@@ -55,7 +56,7 @@ function UpdateBanner({ update }: { update: UpdateView | null }) {
         <>
           <span className="text-muted-foreground">·</span>
           <button type="button" className="text-link hover:underline" onClick={() => api.installUpdate().catch((e: Error) => setError(e.message))}>
-            Update now
+            {t('update.now')}
           </button>
         </>
       )}
@@ -63,7 +64,7 @@ function UpdateBanner({ update }: { update: UpdateView | null }) {
         <>
           <span className="text-muted-foreground">·</span>
           <a href={update.installers} target="_blank" rel="noreferrer" className="text-link hover:underline">
-            Download the installer
+            {t('update.installer')}
           </a>
         </>
       )}
@@ -95,11 +96,11 @@ function MaintenanceBanner({ notice, connection, update }: { notice: Maintenance
           <>
             {' · '}
             <button type="button" className="underline" onClick={() => api.installUpdate().catch((e: Error) => setError(e.message))}>
-              Update now
+              {t('update.now')}
             </button>
           </>
         )}
-        {action === 'updating' && ' · Updating…'}
+        {action === 'updating' && ` · ${t('update.updating')}`}
         {error && ` · ${error}`}
       </div>
     </div>
@@ -110,6 +111,10 @@ export function App() {
   const page = usePage();
   const [live, replaceSettings] = useLive();
   const { settings, connection, games } = live;
+  // the page in the language set on General, else the browser's (F48); a change re-renders every text
+  useLanguage();
+  const chosenLanguage = settings?.language ?? null;
+  useEffect(() => chooseLanguage(chosenLanguage), [chosenLanguage]);
   const [quitting, setQuitting] = useState<'ask' | 'done' | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -143,10 +148,9 @@ export function App() {
   if (live.locked) {
     return (
       <div className="mx-auto max-w-xl p-6">
-        <h1 className="mb-2 text-lg font-bold">BestNode client</h1>
+        <h1 className="mb-2 text-lg font-bold">{t('app.name')}</h1>
         <p>
-          This browser has not been let in. The client listens beyond this machine, so open the address with the key that it wrote to its log at startup, or start
-          the client again on its machine: it opens the UI in the default browser.
+          {t('app.locked')}
         </p>
       </div>
     );
@@ -155,8 +159,8 @@ export function App() {
   if (quitting === 'done') {
     return (
       <div className="mx-auto max-w-xl p-6">
-        <h1 className="mb-2 text-lg font-bold">BestNode client</h1>
-        <p>The client has quit. Start it again from its icon; this page can be closed.</p>
+        <h1 className="mb-2 text-lg font-bold">{t('app.name')}</h1>
+        <p>{t('app.quit')}</p>
       </div>
     );
   }
@@ -174,10 +178,10 @@ export function App() {
           <span className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
             <Logo className="-my-2 h-15 w-15" />
             <span>
-              Best<span className="text-brand">Node</span> client
+              Best<span className="text-brand">Node</span> {t('app.client')}
             </span>
           </span>
-          <span className="text-muted-foreground text-sm">Setup</span>
+          <span className="text-muted-foreground text-sm">{t('app.setup')}</span>
           <a
             className="text-link ml-auto text-sm hover:underline"
             href="#/status"
@@ -186,7 +190,7 @@ export function App() {
               api.cancelInstalls().catch(() => undefined);
             }}
           >
-            Leave setup
+            {t('app.leaveSetup')}
           </a>
         </header>
         <SetupWizard live={live} />
@@ -224,15 +228,15 @@ export function App() {
         <a href="#/status" className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
           <Logo className="-my-2 h-15 w-15" />
           <span>
-            Best<span className="text-brand">Node</span> client
+            Best<span className="text-brand">Node</span> {t('app.client')}
           </span>
         </a>
         <nav className="flex gap-3 text-sm">
-          {link('status', 'Status')}
-          {link('engines', 'Engines')}
-          {link('play', 'Play')}
-          {link('servers', 'Servers')}
-          {link('general', 'General')}
+          {link('status', t('app.nav.status'))}
+          {link('engines', t('app.nav.engines'))}
+          {link('play', t('app.nav.play'))}
+          {link('servers', t('app.nav.servers'))}
+          {link('general', t('app.nav.general'))}
         </nav>
         <div className="ml-auto flex items-center gap-2 text-sm">
           {connectError && <span className="text-danger">{connectError} ·</span>}
@@ -240,7 +244,7 @@ export function App() {
             <Switch
               checked
               label=""
-              title={connection.phase === 'AUTHORIZING' ? 'Cancel' : `Disconnect from ${connection.server}`}
+              title={connection.phase === 'AUTHORIZING' ? t('common.cancel') : t('app.disconnectFrom', { server: connection.server })}
               onCheckedChange={switchOff}
             />
           ) : target !== null ? (
@@ -248,13 +252,13 @@ export function App() {
               checked={false}
               label=""
               disabled={connecting || measuring}
-              title={measuring ? 'The engines are being measured; connect when that has ended' : `Connect to ${target}`}
+              title={measuring ? t('app.measuring') : t('app.connectTo', { server: target })}
               onCheckedChange={() => connect(target)}
             />
           ) : (
             settings !== null && (
               <a href="#/servers" className="text-link hover:underline">
-                Add a server
+                {t('app.addServer')}
               </a>
             )
           )}
@@ -266,14 +270,14 @@ export function App() {
               <>
                 {' · '}
                 <a href="#/servers" className="text-link hover:underline">
-                  Approve
+                  {t('app.approve')}
                 </a>
               </>
             )}
           </span>
-          {!live.online && <span className="text-danger">· client not reachable</span>}
+          {!live.online && <span className="text-danger">{t('app.unreachable')}</span>}
           <Button variant="outline" className="ml-2" onClick={() => (games.length > 0 ? setQuitting('ask') : quit())}>
-            Quit client
+            {t('app.quitClient')}
           </Button>
         </div>
       </header>
@@ -281,7 +285,7 @@ export function App() {
       <UpdateBanner update={live.update} />
       <main>
         {settings === null ? (
-          <p className="text-muted-foreground">Loading…</p>
+          <p className="text-muted-foreground">{t('common.loading')}</p>
         ) : page === 'engines' ? (
           <EnginesPage settings={settings} server={connection?.server ?? null} catalogue={live.catalogue} onSaved={replaceSettings} />
         ) : page === 'play' ? (
@@ -305,17 +309,14 @@ export function App() {
         />
       )}
       {quitting === 'ask' && (
-        <Dialog title="Quit the client?" onClose={() => setQuitting(null)}>
-          <p className="text-sm">
-            {games.length === 1 ? 'A game runs' : `${games.length} games run`} on this client. Quitting ends its engines now; the server
-            decides what becomes of the games, as when the connection is lost.
-          </p>
+        <Dialog title={t('app.quitTitle')} onClose={() => setQuitting(null)}>
+          <p className="text-sm">{t('app.quitText', { count: games.length })}</p>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="outline" onClick={() => setQuitting(null)}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button variant="danger" onClick={quit}>
-              Quit client
+              {t('app.quitClient')}
             </Button>
           </div>
         </Dialog>

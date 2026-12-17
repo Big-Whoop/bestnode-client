@@ -1,4 +1,6 @@
-import { Fragment } from 'react';
+import { Rich } from '@/components/Rich';
+import { locale, t } from '@/lib/i18n';
+import { Fragment, type ReactNode } from 'react';
 import { PendingLowering } from '@/components/PendingLowering';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -12,13 +14,18 @@ import { cn } from '@/lib/utils';
 
 export function StatusPage({ live, settings }: { live: Live; settings: Settings }) {
   const { connection, games, load, log } = live;
+  const servers = (text: ReactNode) => (
+    <a href="#/servers" className="text-link hover:underline">
+      {text}
+    </a>
+  );
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
       <Card>
         <CardHeader>
-          <h2 className="font-semibold">Connection</h2>
+          <h2 className="font-semibold">{t('status.connection')}</h2>
           <a href="#/servers" className="text-link text-sm hover:underline">
-            Servers
+            {t('app.nav.servers')}
           </a>
         </CardHeader>
         <CardContent className="space-y-1 text-sm">
@@ -27,29 +34,28 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
           ) : (
             <>
               <p className="font-medium">{describe(connection)}</p>
-              {updatedText(live.update) && <p className="text-muted-foreground">{updatedText(live.update)}</p>}
+              {updatedText(live.update, locale()) && <p className="text-muted-foreground">{updatedText(live.update, locale())}</p>}
               {connection.software && (
                 <p className="text-muted-foreground">
-                  {connection.software}, protocol {connection.protocol}
+                  {t('status.software', { software: connection.software, protocol: connection.protocol })}
                 </p>
               )}
               {reconnecting(connection) && (
                 <p className="text-muted-foreground">
-                  {reconnecting(connection)}. The client keeps trying until it is signed in again or you disconnect on the{' '}
-                  <a href="#/servers" className="text-link hover:underline">Servers</a> page.
+                  <Rich k="status.keepsTrying" params={{ attempt: reconnecting(connection) }} tags={{ servers }} />
                 </p>
               )}
               {connection.reason && (
                 <p className={connection.phase === 'REFUSED' || connection.phase === 'LOST' ? 'text-danger' : 'text-muted-foreground'}>
-                  {connection.phase === 'RECONNECTING' ? 'Last error: ' : ''}
+                  {connection.phase === 'RECONNECTING' ? `${t('status.lastError')} ` : ''}
                   {connection.code ? `${connection.code}: ` : ''}
                   {connection.reason}
                 </p>
               )}
-              <p className="text-muted-foreground text-xs">since {new Date(connection.since).toLocaleString()}</p>
+              <p className="text-muted-foreground text-xs">{t('status.since', { when: new Date(connection.since).toLocaleString(locale()) })}</p>
               {connection.phase === 'OFFLINE' && (
                 <p className="text-muted-foreground">
-                  The client connects only when you say so: choose a server on the <a href="#/servers" className="text-link hover:underline">Servers</a> page.
+                  <Rich k="status.offline" tags={{ servers }} />
                 </p>
               )}
             </>
@@ -58,43 +64,40 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
       </Card>
       <Card>
         <CardHeader>
-          <h2 className="font-semibold">Load</h2>
+          <h2 className="font-semibold">{t('status.load')}</h2>
           <a href="#/play" className="text-link text-sm hover:underline">
-            Limits
+            {t('status.limits')}
           </a>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
           <PendingLowering settings={settings} />
-          <Meter label="Threads" value={load?.threads} max={load?.maxThreads} />
-          <Meter label="of which auto-joined" value={load?.autoThreads} max={load?.shareThreads} small />
-          <Meter label="Memory" value={load?.memoryMb} max={load?.maxMemoryMb} format={memoryText} />
-          <Meter label="of which auto-joined" value={load?.autoMemoryMb} max={load?.shareMemoryMb} format={memoryText} small />
-          <p className="text-muted-foreground text-xs">
-            From the engines' measured footprints. A game starts only if its footprint still fits; auto-joined games also within the
-            auto-join share.
-          </p>
+          <Meter label={t('status.threads')} value={load?.threads} max={load?.maxThreads} />
+          <Meter label={t('status.autoJoined')} value={load?.autoThreads} max={load?.shareThreads} small />
+          <Meter label={t('status.memory')} value={load?.memoryMb} max={load?.maxMemoryMb} format={memoryText} />
+          <Meter label={t('status.autoJoined')} value={load?.autoMemoryMb} max={load?.shareMemoryMb} format={memoryText} small />
+          <p className="text-muted-foreground text-xs">{t('status.fromFootprints')}</p>
         </CardContent>
       </Card>
       <Card className="lg:col-span-2">
         <CardHeader>
-          <h2 className="font-semibold">Games</h2>
-          <span className={games.length > 0 ? 'rounded bg-info-strong px-1.5 text-sm font-semibold text-info-foreground' : 'text-muted-foreground text-sm'}>{games.length} running</span>
+          <h2 className="font-semibold">{t('status.games')}</h2>
+          <span className={games.length > 0 ? 'rounded bg-info-strong px-1.5 text-sm font-semibold text-info-foreground' : 'text-muted-foreground text-sm'}>{t('status.running', { count: games.length })}</span>
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
           {games.length === 0 ? (
-            <p className="text-muted-foreground px-3 py-2 text-sm">No game is running.</p>
+            <p className="text-muted-foreground px-3 py-2 text-sm">{t('status.noGame')}</p>
           ) : (
             <table className="w-full whitespace-nowrap text-sm">
               <thead className="text-muted-foreground text-left text-xs">
                 <tr>
-                  <th className="px-3 py-1.5">Engine</th>
-                  <th className="px-3 py-1.5">Colour</th>
-                  <th className="px-3 py-1.5">Opponent</th>
-                  <th className="px-3 py-1.5">Tournament</th>
-                  <th className="px-3 py-1.5">Footprint</th>
-                  <th className="px-3 py-1.5">Time</th>
-                  <th className="px-3 py-1.5">Move</th>
-                  <th className="px-3 py-1.5">Clocks</th>
+                  <th className="px-3 py-1.5">{t('status.col.engine')}</th>
+                  <th className="px-3 py-1.5">{t('status.col.colour')}</th>
+                  <th className="px-3 py-1.5">{t('status.col.opponent')}</th>
+                  <th className="px-3 py-1.5">{t('status.col.tournament')}</th>
+                  <th className="px-3 py-1.5">{t('status.col.footprint')}</th>
+                  <th className="px-3 py-1.5">{t('status.col.time')}</th>
+                  <th className="px-3 py-1.5">{t('status.col.move')}</th>
+                  <th className="px-3 py-1.5">{t('status.col.clocks')}</th>
                   <th className="px-3 py-1.5" />
                 </tr>
               </thead>
@@ -105,14 +108,14 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
                     <td className="px-3 py-1.5 font-medium">
                       {gameEngineText(game, settings.engines)}
                     </td>
-                    <td className="px-3 py-1.5">{game.color === 'white' ? 'White' : 'Black'}</td>
+                    <td className="px-3 py-1.5">{game.color === 'white' ? t('common.white') : t('common.black')}</td>
                     <td className="px-3 py-1.5">{game.opponent ?? '–'}</td>
                     <td className="px-3 py-1.5">
                       {game.tournament ?? '–'}
-                      {game.round ? `, round ${game.round}` : ''}
+                      {game.round ? t('status.round', { round: game.round }) : ''}
                       {game.auto && (
-                        <span className="text-muted-foreground border-border ml-1.5 rounded border px-1 text-xs" title="The engine joined this tournament by itself">
-                          auto
+                        <span className="text-muted-foreground border-border ml-1.5 rounded border px-1 text-xs" title={t('status.autoTitle')}>
+                          {t('status.auto')}
                         </span>
                       )}
                     </td>
@@ -124,7 +127,7 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
                     </td>
                     <td className="px-3 py-1.5">
                       <a href={game.url} target="_blank" rel="noreferrer" className="text-link hover:underline">
-                        Watch
+                        {t('status.watch')}
                       </a>
                     </td>
                   </tr>
@@ -135,10 +138,10 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
                           <span className="text-warning">{heldText(game.heldSince)}</span>
                           <Button
                             variant="outline"
-                            title="Unloads the engine; the game continues later with a fresh one"
+                            title={t('status.releaseTitle')}
                             onClick={() => void api.release(game.gameId, game.color).catch(() => undefined)}
                           >
-                            Release
+                            {t('status.release')}
                           </Button>
                         </span>
                       </td>
@@ -153,14 +156,14 @@ export function StatusPage({ live, settings }: { live: Live; settings: Settings 
       </Card>
       <Card className="lg:col-span-2">
         <CardHeader>
-          <h2 className="font-semibold">Log</h2>
-          <span className="text-muted-foreground text-sm">newest first</span>
+          <h2 className="font-semibold">{t('status.log')}</h2>
+          <span className="text-muted-foreground text-sm">{t('status.newestFirst')}</span>
         </CardHeader>
         <CardContent className="max-h-96 overflow-y-auto p-0">
           <ul className="divide-y divide-border font-mono text-xs">
             {[...log].reverse().map((line, index) => (
               <li key={`${line.time}-${index}`} className="flex gap-2 px-3 py-1">
-                <span className="text-muted-foreground shrink-0">{new Date(line.time).toLocaleTimeString()}</span>
+                <span className="text-muted-foreground shrink-0">{new Date(line.time).toLocaleTimeString(locale())}</span>
                 <span
                   className={
                     line.level === 'ERROR' ? 'text-danger shrink-0' : line.level === 'WARN' ? 'text-warning shrink-0' : 'text-muted-foreground shrink-0'
@@ -199,7 +202,7 @@ function Meter({
       <div className="flex justify-between">
         <span>{label}</span>
         <span className="tabular-nums">
-          {value === undefined ? '–' : format(value)} of {max === undefined ? '–' : format(max)}
+          {t('status.of', { value: value === undefined ? '–' : format(value), max: max === undefined ? '–' : format(max) })}
         </span>
       </div>
       <div className={cn('bg-track rounded-full', small ? 'h-1.5' : 'h-2')}>

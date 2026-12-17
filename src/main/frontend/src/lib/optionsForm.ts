@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import type { OptionView, OptionsView } from '@/lib/types';
 
 /** The form's values by option name, as text, for every option that can be set. */
@@ -44,18 +45,18 @@ export function isDefault(option: OptionView, value: string): boolean {
 export function problem(option: OptionView, value: string): string | null {
   if (option.type === 'spin') {
     if (!/^-?\d+$/.test(value.trim())) {
-      return 'a whole number';
+      return t('options.wholeNumber');
     }
     const number = Number(value);
     if (option.min !== null && number < option.min) {
-      return `at least ${option.min}`;
+      return t('options.atLeast', { min: String(option.min) });
     }
     if (option.max !== null && number > option.max) {
-      return `at most ${option.max}`;
+      return t('options.atMost', { max: String(option.max) });
     }
   }
   if (option.type === 'string' && /[\r\n]/.test(value)) {
-    return 'one line';
+    return t('options.oneLine');
   }
   return null;
 }

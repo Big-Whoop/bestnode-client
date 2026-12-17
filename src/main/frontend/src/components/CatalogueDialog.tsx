@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -18,11 +19,8 @@ export function CatalogueDialog({ catalogue, onClose }: { catalogue: CatalogueVi
       .then(() => setChosen([]))
       .catch((e: Error) => setError(e.message));
   return (
-    <Dialog title="Add from the catalogue" onClose={onClose} wide>
-      <p className="mb-3 text-sm">
-        Free, open-source engines, downloaded from their authors' own release pages, checked against their known checksums and
-        tested once on this computer. Each starts with 1 thread and 128 MB hash.
-      </p>
+    <Dialog title={t('catalogue.title')} onClose={onClose} wide>
+      <p className="mb-3 text-sm">{t('catalogue.intro')}</p>
       <div className="divide-border border-border divide-y rounded-md border">
         {engines.map((engine) => {
           const job = engine.job;
@@ -43,16 +41,16 @@ export function CatalogueDialog({ catalogue, onClose }: { catalogue: CatalogueVi
                 <span className="font-semibold">
                   {engine.name} {engine.version}
                 </span>
-                {installed && <span className="text-success ml-2 text-xs">✓ installed</span>}
+                {installed && <span className="text-success ml-2 text-xs">{t('catalogue.installed')}</span>}
                 <span className="block">{engine.description}</span>
                 <span className="text-muted-foreground block text-xs">
-                  Build for this computer: {engine.build} · {megabytes(engine.size)} ·{' '}
+                  {t('catalogue.build', { build: engine.build, size: megabytes(engine.size) })}{' '}
                   <a className="text-link hover:underline" href={engine.licenceUrl} target="_blank" rel="noreferrer">
-                    licence {engine.licence}
+                    {t('catalogue.licence', { licence: engine.licence })}
                   </a>{' '}
                   ·{' '}
                   <a className="text-link hover:underline" href={engine.source} target="_blank" rel="noreferrer">
-                    source
+                    {t('catalogue.source')}
                   </a>
                 </span>
                 {job && !installed && (
@@ -72,17 +70,21 @@ export function CatalogueDialog({ catalogue, onClose }: { catalogue: CatalogueVi
       </div>
       {engines.length < catalogue.length && (
         <p className="text-muted-foreground mt-2 text-xs">
-          Not listed: {catalogue.filter((engine) => engine.build === null).map((engine) => engine.name).join(', ')}, which have no build for this
-          computer.
+          {t('catalogue.notListed', {
+            engines: catalogue
+              .filter((engine) => engine.build === null)
+              .map((engine) => engine.name)
+              .join(', '),
+          })}
         </p>
       )}
       <ErrorText error={error} />
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="outline" onClick={onClose}>
-          Close
+          {t('common.close')}
         </Button>
         <Button disabled={chosen.length === 0} onClick={() => install(chosen)}>
-          {chosen.length === 1 ? 'Download and test 1 engine' : `Download and test ${chosen.length} engines`}
+          {t('catalogue.install', { count: chosen.length })}
         </Button>
       </div>
     </Dialog>

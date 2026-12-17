@@ -1,3 +1,5 @@
+import { Rich } from '@/components/Rich';
+import { locale, t } from '@/lib/i18n';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -18,19 +20,14 @@ import { cn } from '@/lib/utils';
 
 type Step = 'server' | 'machine' | 'engines' | 'play';
 
-const STEPS: { key: Step; label: string }[] = [
-  { key: 'server', label: 'Server' },
-  { key: 'machine', label: 'This computer' },
-  { key: 'engines', label: 'Engines' },
-  { key: 'play', label: 'Play' },
-];
+const STEPS: Step[] = ['server', 'machine', 'engines', 'play'];
 
 function Steps({ step }: { step: Step }) {
-  const current = STEPS.findIndex((s) => s.key === step);
+  const current = STEPS.indexOf(step);
   return (
     <ol className="mb-4 flex flex-wrap gap-x-6 gap-y-1 text-sm">
       {STEPS.map((s, i) => (
-        <li key={s.key} className="flex items-center gap-2">
+        <li key={s} className="flex items-center gap-2">
           <span
             className={cn(
               'inline-flex h-6 w-6 items-center justify-center rounded-full border text-xs font-semibold',
@@ -41,7 +38,7 @@ function Steps({ step }: { step: Step }) {
           >
             {i < current ? '✓' : i + 1}
           </span>
-          <span className={i === current ? 'font-semibold' : 'text-muted-foreground'}>{s.label}</span>
+          <span className={i === current ? 'font-semibold' : 'text-muted-foreground'}>{t(`wizard.step.${s}`)}</span>
         </li>
       ))}
     </ol>
@@ -85,7 +82,7 @@ function Frame({
         <div className="border-border flex items-center gap-3 border-t px-3 py-2">
           {onBack && (
             <Button variant="outline" onClick={onBack}>
-              Back
+              {t('wizard.back')}
             </Button>
           )}
           {skip && (
@@ -162,22 +159,17 @@ function ServerStep({ live, setup, serverId, onServer, onNext }: {
   return (
     <Frame
       step="server"
-      title="Which server do you play on?"
-      intro={
-        <>
-          Welcome! In a few steps this computer plays chess tournaments with free engines. First the server: the address comes
-          filled in when you opened this page from the server's <em>Play with your engines</em> page.
-        </>
-      }
-      next={signedIn || (saved?.tokenSet && !started) ? 'Next: this computer' : waiting ? 'Waiting for your approval…' : 'Sign in'}
+      title={t('wizard.serverTitle')}
+      intro={<Rich k="wizard.serverIntro" tags={{ em: (text) => <em>{text}</em> }} />}
+      next={signedIn || (saved?.tokenSet && !started) ? t('wizard.nextMachine') : waiting ? t('wizard.waitingApproval') : t('wizard.signIn')}
       onNext={signedIn || (saved?.tokenSet && !started) ? next : signIn}
       nextDisabled={waiting || site.trim() === ''}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Server" hint="The address of the server's site.">
+        <Field label={t('wizard.server')} hint={t('wizard.serverHint')}>
           <Input value={site} onChange={(event) => setSite(event.target.value)} placeholder="https://" disabled={waiting} />
         </Field>
-        <Field label="Name of this computer" hint="Shown next to your engines, e.g. “anna / ryzen”.">
+        <Field label={t('wizard.computerName')} hint={t('wizard.computerNameHint')}>
           <Input value={name} onChange={(event) => setName(event.target.value)} disabled={waiting} />
         </Field>
       </div>
@@ -185,36 +177,35 @@ function ServerStep({ live, setup, serverId, onServer, onNext }: {
       {authorization ? (
         <div className="border-info-strong rounded-md border px-3 py-3 text-sm">
           <p className="mb-2">
-            Open <strong>{host}</strong>, sign in there (or create an account) and approve this computer. The code shown there must be:
+            <Rich k="wizard.open" params={{ host }} tags={{ strong: (text) => <strong>{text}</strong> }} />
           </p>
           <p className="mb-2 font-mono text-2xl font-bold tracking-widest">{authorization.userCode}</p>
           <p>
             <a className="text-link hover:underline" href={authorization.verificationUriComplete} target="_blank" rel="noreferrer">
-              Open {host} to approve
+              {t('wizard.openToApprove', { host })}
             </a>{' '}
-            <span className="text-muted-foreground">· The code is valid until {new Date(authorization.expiresAt).toLocaleTimeString()}.</span>
+            <span className="text-muted-foreground">{t('wizard.validUntil', { time: new Date(authorization.expiresAt).toLocaleTimeString(locale()) })}</span>
           </p>
         </div>
       ) : signedIn ? (
-        <p className="text-success text-sm">✓ Signed in as {signedIn}</p>
+        <p className="text-success text-sm">{t('wizard.signedIn', { account: signedIn })}</p>
       ) : saved?.tokenSet && !started ? (
         <p className="text-sm">
-          This computer is signed in on {host} already.{' '}
+          {t('wizard.signedInAlready', { host })}{' '}
           <button type="button" className="text-link hover:underline" onClick={signIn}>
-            Sign in again
+            {t('wizard.signInAgain')}
           </button>
         </p>
       ) : (
         <p className="text-muted-foreground text-sm">
-          Sign in shows a code and a link to the server. You approve this computer there with your account; the client never sees your
-          password. A link from another page only fills in the address: nothing is sent to that server before you press Sign in.
+          {t('wizard.signInText')}
         </p>
       )}
     </Frame>
   );
 }
 
-const SHARE_LABELS: Record<Share, string> = { little: 'A little', half: 'Half', most: 'Most of it' };
+const SHARES: Share[] = ['little', 'half', 'most'];
 
 /** Step 2: how much of this computer BestNode may use (F22's hard limits). */
 function MachineStep({ settings, setup, onBack, onNext }: { settings: Settings; setup: SetupView; onBack: () => void; onNext: () => void }) {
@@ -229,23 +220,23 @@ function MachineStep({ settings, setup, onBack, onNext }: { settings: Settings; 
   return (
     <Frame
       step="machine"
-      title="How much of this computer may BestNode use?"
-      intro="The client found this computer:"
+      title={t('wizard.machineTitle')}
+      intro={t('wizard.machineIntro')}
       onBack={onBack}
-      next="Next: engines"
+      next={t('wizard.nextEngines')}
       onNext={save}
       nextDisabled={settings.locked}
     >
       <div className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[10rem_1fr]">
-        <span className="text-muted-foreground">Processor</span>
+        <span className="text-muted-foreground">{t('wizard.processor')}</span>
         <span>
-          {machine.processor ?? 'not told by the system'} · {machineText(machine)}
+          {machine.processor ?? t('general.notTold')} · {machineText(machine)}
         </span>
-        <span className="text-muted-foreground">Memory</span>
-        <span>{machine.memoryMb > 0 ? memoryText(machine.memoryMb) : 'not told by the system'}</span>
-        <span className="text-muted-foreground">System</span>
+        <span className="text-muted-foreground">{t('wizard.memory')}</span>
+        <span>{machine.memoryMb > 0 ? memoryText(machine.memoryMb) : t('general.notTold')}</span>
+        <span className="text-muted-foreground">{t('wizard.system')}</span>
         <span>{systemText(machine)}</span>
-        <span className="text-muted-foreground">Instruction sets</span>
+        <span className="text-muted-foreground">{t('wizard.instructionSets')}</span>
         <span className="flex flex-wrap gap-1">
           {featureList(machine).map((feature) => (
             <span
@@ -260,29 +251,28 @@ function MachineStep({ settings, setup, onBack, onNext }: { settings: Settings; 
           ))}
         </span>
         <span />
-        <span className="text-muted-foreground text-xs">The engines are downloaded in the fastest build these allow.</span>
+        <span className="text-muted-foreground text-xs">{t('wizard.fastestBuild')}</span>
       </div>
       <div className="grid gap-2 sm:grid-cols-3">
-        {(Object.keys(SHARE_LABELS) as Share[]).map((key) => (
+        {SHARES.map((key) => (
           <button
             key={key}
             type="button"
             onClick={() => setShare(key)}
             className={cn('rounded-md border p-3 text-left text-sm', share === key ? 'border-primary ring-primary ring-2' : 'border-border hover:bg-muted')}
           >
-            <span className="block font-semibold">{SHARE_LABELS[key]}</span>
+            <span className="block font-semibold">{t(`wizard.share.${key}`)}</span>
             <span className="text-muted-foreground">{shareText(setup.shares[key], machine)}</span>
           </button>
         ))}
       </div>
       <p className="text-muted-foreground text-sm">
-        These are the client's hard limits; change them on the Play tab any time. Games of tournaments your engines join by
-        themselves use at most half of them.
+        {t('wizard.hardLimits')}
       </p>
       <p className="text-warning text-sm" role="note">
-        {HEAT_NOTICE}
+        {HEAT_NOTICE()}
       </p>
-      {settings.locked && <p className="text-muted-foreground text-sm">Disconnecting…</p>}
+      {settings.locked && <p className="text-muted-foreground text-sm">{t('wizard.disconnecting')}</p>}
       <ErrorText error={error} />
     </Frame>
   );
@@ -300,16 +290,18 @@ function InstallRow({ engine, settings, onRetry }: { engine: CatalogueView; sett
       </span>
       <span className="min-w-0">
         {job === null && engine.installedKey !== null ? (
-          <span className="text-success">✓ installed</span>
+          <span className="text-success">{t('catalogue.installed')}</span>
         ) : job === null ? (
-          <span className="text-muted-foreground">not chosen</span>
+          <span className="text-muted-foreground">{t('wizard.notChosen')}</span>
         ) : job.state === 'done' ? (
-          <span className="text-success">✓ ready{footprint ? ` · ${footprintText(footprint)} per game` : ''}</span>
+          <span className="text-success">
+            {footprint ? t('wizard.readyPerGame', { footprint: footprintText(footprint) }) : t('wizard.ready')}
+          </span>
         ) : job.state === 'failed' ? (
           <span className="text-danger">
             ✗ {installText(job)}{' '}
             <button type="button" className="text-link ml-2 hover:underline" onClick={onRetry}>
-              Try again
+              {t('wizard.tryAgain')}
             </button>
           </span>
         ) : (
@@ -355,10 +347,10 @@ function EnginesStep({ live, onBack, onNext }: { live: Live; onBack: () => void;
     return (
       <Frame
         step="engines"
-        title="Downloading and testing the engines"
-        intro="One after another: download, checksum, unpack, then a short search on this computer that also measures what one game uses."
+        title={t('wizard.downloadingTitle')}
+        intro={t('wizard.downloadingIntro')}
         onBack={onBack}
-        next="Next: play"
+        next={t('wizard.nextPlay')}
         onNext={onNext}
         nextDisabled={running || !ready}
       >
@@ -371,8 +363,7 @@ function EnginesStep({ live, onBack, onNext }: { live: Live; onBack: () => void;
         </div>
         <ErrorText error={error} />
         <p className="text-muted-foreground text-sm">
-          A build this processor cannot run is replaced by the next more general one by itself. The engines are kept in the folder
-          <code className="mx-1">.bestnode/engines</code> of your home folder.
+          <Rich k="wizard.replaced" tags={{ code: (text) => <code>{text}</code> }} />
         </p>
       </Frame>
     );
@@ -381,16 +372,16 @@ function EnginesStep({ live, onBack, onNext }: { live: Live; onBack: () => void;
   return (
     <Frame
       step="engines"
-      title="Which engines should play?"
-      intro="Free, open-source engines. The client downloads them from their authors' own release pages, checks every file against its known checksum and tests each engine once on this computer."
+      title={t('wizard.enginesTitle')}
+      intro={t('wizard.enginesIntro')}
       onBack={onBack}
-      next={ticked.length === 1 ? 'Download and test 1 engine' : `Download and test ${ticked.length} engines`}
+      next={t('catalogue.install', { count: ticked.length })}
       onNext={() => install(ticked)}
       nextDisabled={ticked.length === 0 || settings.locked}
-      skip={ready ? 'Next: play' : 'Skip: I add my own engines'}
+      skip={ready ? t('wizard.nextPlay') : t('wizard.skip')}
       onSkip={onNext}
     >
-      {loaded === null && error === null && <p className="text-muted-foreground text-sm">Loading…</p>}
+      {loaded === null && error === null && <p className="text-muted-foreground text-sm">{t('common.loading')}</p>}
       <div className="divide-border border-border divide-y rounded-md border">
         {catalogue.map((engine) => {
           const installed = engine.installedKey !== null;
@@ -408,17 +399,17 @@ function EnginesStep({ live, onBack, onNext }: { live: Live; onBack: () => void;
                 <span className="font-semibold">
                   {engine.name} {engine.version}
                 </span>
-                {engine.recommended && <span className="border-primary text-link ml-2 rounded border px-1 text-xs">recommended</span>}
-                {installed && <span className="text-success ml-2 text-xs">✓ installed</span>}
+                {engine.recommended && <span className="border-primary text-link ml-2 rounded border px-1 text-xs">{t('wizard.recommended')}</span>}
+                {installed && <span className="text-success ml-2 text-xs">{t('catalogue.installed')}</span>}
                 <span className="block">{engine.description}</span>
                 <span className="text-muted-foreground block text-xs">
-                  Build for this computer: {engine.build} · {megabytes(engine.size)} ·{' '}
+                  {t('catalogue.build', { build: engine.build, size: megabytes(engine.size) })}{' '}
                   <a className="text-link hover:underline" href={engine.licenceUrl} target="_blank" rel="noreferrer">
-                    licence {engine.licence}
+                    {t('catalogue.licence', { licence: engine.licence })}
                   </a>{' '}
                   ·{' '}
                   <a className="text-link hover:underline" href={engine.source} target="_blank" rel="noreferrer">
-                    source
+                    {t('catalogue.source')}
                   </a>
                 </span>
               </span>
@@ -428,8 +419,7 @@ function EnginesStep({ live, onBack, onNext }: { live: Live; onBack: () => void;
       </div>
       <ErrorText error={error} />
       <p className="text-muted-foreground text-sm">
-        Every engine is set to 1 thread and 128 MB hash, so several games fit at once. Your own engines: skip this, or add them
-        later on the Engines tab. The list comes with this version of the client.
+        {t('wizard.oneThread')}
       </p>
     </Frame>
   );
@@ -476,40 +466,31 @@ function PlayStep({ live, setup, serverId, onBack }: { live: Live; setup: SetupV
   return (
     <Frame
       step="play"
-      title="Ready to play"
+      title={t('wizard.playTitle')}
       intro={
         <>
-          {server ? (
-            <>
-              On <strong>{host}</strong>.{' '}
-            </>
-          ) : (
-            'No server yet. '
-          )}
+          {server ? <Rich k="wizard.on" params={{ host }} tags={{ strong: (text) => <strong>{text}</strong> }} /> : t('wizard.noServer')}{' '}
           {ready.length === 0
-            ? 'No engine yet: add one on the Engines tab.'
-            : `${ready.length} ${ready.length === 1 ? 'engine is' : 'engines are'} ready: ${ready.map((engine) => engine.shownName).join(', ')}.`}
+            ? t('wizard.noEngine')
+            : t('wizard.enginesReady', { count: ready.length, names: ready.map((engine) => engine.shownName).join(', ') })}
         </>
       }
       onBack={onBack}
-      next={finishing ? 'Waiting for the measurements…' : connect && server ? 'Finish and connect' : 'Finish'}
+      next={finishing ? t('wizard.waitingMeasurements') : connect && server ? t('wizard.finishConnect') : t('wizard.finish')}
       onNext={finish}
       nextDisabled={finishing || settings.locked}
     >
       <div className="space-y-3">
         {fromCatalogue.length > 0 && (
           <div>
-            <Switch checked={auto} onCheckedChange={setAuto} label="Let my engines join tournaments by themselves" />
-            <p className="text-muted-foreground mt-1 ml-11 text-sm">
-              When a tournament that allows it starts and has a free slot, the server may enter one of the engines installed here:
-              standard chess, any time control, anyone's tournaments. Narrow it down later on the Play tab.
-            </p>
+            <Switch checked={auto} onCheckedChange={setAuto} label={t('wizard.autoJoin')} />
+            <p className="text-muted-foreground mt-1 ml-11 text-sm">{t('wizard.autoJoinText')}</p>
           </div>
         )}
         {server && (
           <div>
-            <Switch checked={connect} onCheckedChange={setConnect} label={`Connect to ${host} whenever the client starts`} />
-            <p className="text-muted-foreground mt-1 ml-11 text-sm">Otherwise the client starts offline and you connect on the Servers tab.</p>
+            <Switch checked={connect} onCheckedChange={setConnect} label={t('wizard.connectAtStart', { host })} />
+            <p className="text-muted-foreground mt-1 ml-11 text-sm">{t('wizard.offline')}</p>
           </div>
         )}
         <div>
@@ -517,18 +498,18 @@ function PlayStep({ live, setup, serverId, onBack }: { live: Live; setup: SetupV
             checked={startup}
             onCheckedChange={setStartup}
             disabled={!setup.loginItem.available}
-            label="Start the client when I log in to this computer"
+            label={t('general.startAtLogin')}
           />
           <p className="text-muted-foreground mt-1 ml-11 text-sm">
             {setup.loginItem.available
-              ? `It starts without opening the browser; open the client from its icon or at localhost:${settings.ui.port}.`
-              : `Not here: ${setup.loginItem.reason}.`}
+              ? t('wizard.startsHidden', { port: String(settings.ui.port) })
+              : t('general.notHere', { reason: setup.loginItem.reason })}
           </p>
         </div>
         {live.update?.installable && (
           <div>
-            <Switch checked={updating} onCheckedChange={setUpdating} label="Install updates automatically" />
-            <p className="text-muted-foreground mt-1 ml-11 text-sm">Between games, at most once a day, so the client stays compatible with the server.</p>
+            <Switch checked={updating} onCheckedChange={setUpdating} label={t('updates.automatic')} />
+            <p className="text-muted-foreground mt-1 ml-11 text-sm">{t('wizard.updatesHint')}</p>
           </div>
         )}
       </div>
@@ -550,7 +531,7 @@ export function SetupWizard({ live }: { live: Live }) {
   }, []);
   const settings = live.settings;
   if (settings === null || setup === null) {
-    return error ? <ErrorText error={error} /> : <p className="text-muted-foreground">Loading…</p>;
+    return error ? <ErrorText error={error} /> : <p className="text-muted-foreground">{t('common.loading')}</p>;
   }
   switch (step) {
     case 'server':

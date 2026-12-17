@@ -46,7 +46,7 @@ class TrayMenuTests {
 
 	@Test
 	void offlineOffersToConnectToTheOnlyServer() {
-		TrayView view = TrayMenu.view(ConnectionState.offline(null, NOW, null), 0, CURRENT, ONE_SERVER);
+		TrayView view = TrayMenu.view(ConnectionState.offline(null, NOW, null), 0, CURRENT, ONE_SERVER, "en");
 		assertThat(view.title()).isEqualTo("BestNode");
 		assertThat(view.tooltip()).isEqualTo("BestNode – offline");
 		assertThat(labels(view)).containsExactly("Offline", "", "Open BestNode", "Connect to play.bestnode.org", "",
@@ -58,32 +58,42 @@ class TrayMenuTests {
 
 	@Test
 	void connectedWithGamesShowsThemAndOffersToDisconnect() {
-		TrayView view = TrayMenu.view(state(Phase.CONNECTED), 2, CURRENT, ONE_SERVER);
+		TrayView view = TrayMenu.view(state(Phase.CONNECTED), 2, CURRENT, ONE_SERVER, "en");
 		assertThat(view.tooltip()).isEqualTo("BestNode – connected to play.bestnode.org\n2 games running");
 		assertThat(labels(view)).containsExactly("Connected to play.bestnode.org · 2 games", "", "Open BestNode",
 				"Disconnect", "", "Quit BestNode");
 		assertThat(view.items().get(3).id()).isEqualTo(TrayMenu.DISCONNECT);
-		assertThat(TrayMenu.view(state(Phase.CONNECTED), 1, CURRENT, ONE_SERVER).tooltip())
+		assertThat(TrayMenu.view(state(Phase.CONNECTED), 1, CURRENT, ONE_SERVER, "en").tooltip())
 			.isEqualTo("BestNode – connected to play.bestnode.org\n1 game running");
 	}
 
 	@Test
+	void theMenuIsInTheChosenLanguage() {
+		TrayView view = TrayMenu.view(state(Phase.CONNECTED), 2, CURRENT, ONE_SERVER, "de");
+		assertThat(view.tooltip()).isEqualTo("BestNode – Verbunden mit play.bestnode.org\n2 Partien laufen");
+		assertThat(labels(view)).containsExactly("Verbunden mit play.bestnode.org · 2 Partien", "", "BestNode öffnen",
+				"Trennen", "", "BestNode beenden");
+		assertThat(TrayMenu.view(state(Phase.CONNECTED), 0, CURRENT, ONE_SERVER.withLanguage("de")).tooltip())
+			.isEqualTo("BestNode – Verbunden mit play.bestnode.org");
+	}
+
+	@Test
 	void everyPhaseSaysWhereTheConnectionStands() {
-		assertThat(TrayMenu.view(state(Phase.CONNECTING), 0, CURRENT, ONE_SERVER).tooltip())
+		assertThat(TrayMenu.view(state(Phase.CONNECTING), 0, CURRENT, ONE_SERVER, "en").tooltip())
 			.isEqualTo("BestNode – connecting to play.bestnode.org");
-		assertThat(TrayMenu.view(state(Phase.AUTHORIZING), 0, CURRENT, ONE_SERVER).tooltip())
+		assertThat(TrayMenu.view(state(Phase.AUTHORIZING), 0, CURRENT, ONE_SERVER, "en").tooltip())
 			.isEqualTo("BestNode – waiting for the approval in the browser");
-		assertThat(TrayMenu.view(state(Phase.DISCONNECTING), 1, CURRENT, ONE_SERVER).tooltip())
+		assertThat(TrayMenu.view(state(Phase.DISCONNECTING), 1, CURRENT, ONE_SERVER, "en").tooltip())
 			.isEqualTo("BestNode – disconnecting from play.bestnode.org after the running games\n1 game running");
-		assertThat(TrayMenu.view(state(Phase.RECONNECTING), 0, CURRENT, ONE_SERVER).tooltip())
+		assertThat(TrayMenu.view(state(Phase.RECONNECTING), 0, CURRENT, ONE_SERVER, "en").tooltip())
 			.isEqualTo("BestNode – connection to play.bestnode.org lost, reconnecting");
-		assertThat(TrayMenu.view(state(Phase.LOST), 0, CURRENT, ONE_SERVER).tooltip())
+		assertThat(TrayMenu.view(state(Phase.LOST), 0, CURRENT, ONE_SERVER, "en").tooltip())
 			.isEqualTo("BestNode – connection to play.bestnode.org lost");
-		assertThat(TrayMenu.view(state(Phase.REFUSED), 0, CURRENT, ONE_SERVER).tooltip())
+		assertThat(TrayMenu.view(state(Phase.REFUSED), 0, CURRENT, ONE_SERVER, "en").tooltip())
 			.isEqualTo("BestNode – refused by play.bestnode.org");
 		// on the way to or on a server it offers Disconnect, else Connect
 		for (Phase phase : Phase.values()) {
-			List<String> ids = TrayMenu.view(state(phase), 0, CURRENT, ONE_SERVER).items().stream()
+			List<String> ids = TrayMenu.view(state(phase), 0, CURRENT, ONE_SERVER, "en").items().stream()
 				.map(TrayView.Item::id).toList();
 			assertThat(ids).as(phase.name()).contains(state(phase).active() ? TrayMenu.DISCONNECT : TrayMenu.CONNECT);
 		}
@@ -91,21 +101,21 @@ class TrayMenuTests {
 
 	@Test
 	void aReadyUpdateCanBeInstalled() {
-		TrayView view = TrayMenu.view(state(Phase.OFFLINE), 0, update(Updates.State.READY, "0.10.0", true), ONE_SERVER);
+		TrayView view = TrayMenu.view(state(Phase.OFFLINE), 0, update(Updates.State.READY, "0.10.0", true), ONE_SERVER, "en");
 		assertThat(view.tooltip()).isEqualTo("BestNode – offline\nUpdate 0.10.0 ready");
 		assertThat(labels(view)).contains("Install update 0.10.0");
 		// the plain jar is updated by hand, and an update not yet downloaded is not ready
-		assertThat(labels(TrayMenu.view(state(Phase.OFFLINE), 0, update(Updates.State.READY, "0.10.0", false), ONE_SERVER)))
+		assertThat(labels(TrayMenu.view(state(Phase.OFFLINE), 0, update(Updates.State.READY, "0.10.0", false), ONE_SERVER, "en")))
 			.noneMatch(label -> label.startsWith("Install"));
 		assertThat(labels(TrayMenu.view(state(Phase.OFFLINE), 0, update(Updates.State.DOWNLOADING, "0.10.0", true),
-				ONE_SERVER))).noneMatch(label -> label.startsWith("Install"));
+				ONE_SERVER, "en"))).noneMatch(label -> label.startsWith("Install"));
 	}
 
 	@Test
 	void connectGoesToTheServerOfTheStartThenTheLastThenTheOnlyOne() {
 		ClientSettings two = new ClientSettings(List.of(), LimitsProperties.automatic(), List.of(PLAY, HOMELAB));
 		assertThat(TrayMenu.connectTo(two, ConnectionState.offline(null, NOW, null))).isEmpty();
-		assertThat(labels(TrayMenu.view(ConnectionState.offline(null, NOW, null), 0, CURRENT, two)))
+		assertThat(labels(TrayMenu.view(ConnectionState.offline(null, NOW, null), 0, CURRENT, two, "en")))
 			.noneMatch(label -> label.startsWith("Connect"));
 		assertThat(TrayMenu.connectTo(two, ConnectionState.offline("homelab", NOW, "disconnected")))
 			.contains(HOMELAB);

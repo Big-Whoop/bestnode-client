@@ -1,5 +1,7 @@
 package ch.fahsel.bestnode.client.tray;
 
+import ch.fahsel.bestnode.client.i18n.Messages;
+import ch.fahsel.bestnode.client.i18n.Text;
 import ch.fahsel.bestnode.client.link.ConnectionState;
 import ch.fahsel.bestnode.client.reactive.TrayView;
 import ch.fahsel.bestnode.client.settings.ClientSettings;
@@ -7,6 +9,7 @@ import ch.fahsel.bestnode.client.settings.ServersProperties;
 import ch.fahsel.bestnode.client.update.Updates;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /** The tray icon's tooltip and menu for a state of the client (F29): what it shows, not what it does. */
@@ -30,46 +33,62 @@ public final class TrayMenu {
 	}
 
 	/**
-	 * What the icon shows.
+	 * What the icon shows, in the language of the settings, else in the system's (F48).
 	 *
 	 * @param connection where the connection stands
 	 * @param games the games the client plays now
 	 * @param update where the update stands
-	 * @param settings the settings, for the servers' names and which one Connect connects to
+	 * @param settings the settings, for the servers' names, which one Connect connects to and the language
 	 */
 	public static TrayView view(ConnectionState connection, int games, Updates.UpdateView update,
 			ClientSettings settings) {
-		String host = host(settings, connection.server());
-		String status = status(connection, host);
+		return view(connection, games, update, settings,
+				Messages.BUNDLED.choose(settings.language(), List.of(Locale.getDefault())));
+	}
+
+	/** What the icon shows in a language (F48). */
+	static TrayView view(ConnectionState connection, int games, Updates.UpdateView update, ClientSettings settings,
+			String language) {
+		String host = host(settings, connection.server(), language);
+		String phase = connection.phase().name().toLowerCase(Locale.ROOT);
+		String status = text(language, "client.tray.status." + phase, "host", host);
 		List<String> details = new ArrayList<>();
 		if (games > 0) {
-			details.add(games == 1 ? "1 game running" : games + " games running");
+			details.add(games == 1 ? text(language, "client.tray.runningOne")
+					: text(language, "client.tray.runningMany", "count", games));
 		}
 		boolean updateReady = update.state() == Updates.State.READY && update.installable() && update.latest() != null;
 		if (updateReady) {
-			details.add("Update " + update.latest() + " ready");
+			details.add(text(language, "client.tray.updateReady", "version", update.latest()));
 		}
-		String tooltip = TITLE + " – " + Character.toLowerCase(status.charAt(0)) + status.substring(1)
+		String tooltip = text(language, "client.tray.tooltip." + phase, "host", host)
 				+ (details.isEmpty() ? "" : "\n" + String.join(" · ", details));
 
 		List<TrayView.Item> items = new ArrayList<>();
-		String playing = games == 1 ? " · 1 game" : " · " + games + " games";
-		items.add(new TrayView.Item(STATUS, status + (games > 0 ? playing : ""), false, false));
+		String shown = games == 0 ? status : games == 1 ? text(language, "client.tray.playingOne", "status", status)
+				: text(language, "client.tray.playingMany", "status", status, "count", games);
+		items.add(new TrayView.Item(STATUS, shown, false, false));
 		items.add(TrayView.Item.SEPARATOR);
-		items.add(new TrayView.Item(OPEN, "Open BestNode", true, true));
+		items.add(new TrayView.Item(OPEN, text(language, "client.tray.open"), true, true));
 		if (connection.active()) {
-			items.add(new TrayView.Item(DISCONNECT, "Disconnect", true, false));
+			items.add(new TrayView.Item(DISCONNECT, text(language, "client.tray.disconnect"), true, false));
 		}
 		else {
 			connectTo(settings, connection).ifPresent(server -> items.add(new TrayView.Item(CONNECT,
-					"Connect to " + host(settings, server.id()), true, false)));
+					text(language, "client.tray.connectTo", "host", host(settings, server.id(), language)), true,
+					false)));
 		}
 		if (updateReady) {
-			items.add(new TrayView.Item(UPDATE, "Install update " + update.latest(), true, false));
+			items.add(new TrayView.Item(UPDATE, text(language, "client.tray.install", "version", update.latest()), true,
+					false));
 		}
 		items.add(TrayView.Item.SEPARATOR);
-		items.add(new TrayView.Item(QUIT, "Quit BestNode", true, false));
+		items.add(new TrayView.Item(QUIT, text(language, "client.tray.quit"), true, false));
 		return new TrayView(TITLE, tooltip, items);
+	}
+
+	private static String text(String language, String key, Object... pairs) {
+		return Text.of(key, pairs).in(language);
 	}
 
 	/**
@@ -86,23 +105,10 @@ public final class TrayMenu {
 		return settings.servers().size() == 1 ? Optional.of(settings.servers().getFirst()) : Optional.empty();
 	}
 
-	private static String status(ConnectionState connection, String host) {
-		return switch (connection.phase()) {
-			case OFFLINE -> "Offline";
-			case AUTHORIZING -> "Waiting for the approval in the browser";
-			case CONNECTING -> "Connecting to " + host;
-			case CONNECTED -> "Connected to " + host;
-			case DISCONNECTING -> "Disconnecting from " + host + " after the running games";
-			case REFUSED -> "Refused by " + host;
-			case LOST -> "Connection to " + host + " lost";
-			case RECONNECTING -> "Connection to " + host + " lost, reconnecting";
-		};
-	}
-
 	/** The host name of the server's address, which says more than its id; the id when it is not configured. */
-	private static String host(ClientSettings settings, String id) {
+	private static String host(ClientSettings settings, String id, String language) {
 		if (id == null) {
-			return "the server";
+			return text(language, "client.tray.theServer");
 		}
 		return settings.server(id).map(server -> server.url().getHost()).filter(name -> name != null && !name.isBlank())
 			.orElse(id);

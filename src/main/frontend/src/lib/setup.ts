@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { memoryText } from '@/lib/footprint';
 import type { CatalogueView, InstallView, MachineView } from '@/lib/types';
 
@@ -18,11 +19,11 @@ export function serverAddress(site: string): ServerAddress {
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
   } catch {
-    throw new Error('Enter the address of the server, e.g. https://bestnode.example.org');
+    throw new Error(t('setup.addressExample'));
   }
   const scheme = { 'https:': 'wss:', 'http:': 'ws:', 'wss:': 'wss:', 'ws:': 'ws:' }[url.protocol];
   if (scheme === undefined || url.hostname === '') {
-    throw new Error('The address must start with https:// (or http:// in a home network)');
+    throw new Error(t('setup.addressScheme'));
   }
   const path = url.protocol.startsWith('ws') && url.pathname.endsWith('/ws/client') ? url.pathname : '/ws/client';
   return { id: url.host, url: `${scheme}//${url.host}${path}`, host: url.host };
@@ -35,7 +36,7 @@ export function serverAddress(site: string): ServerAddress {
 export function serverEndpoint(text: string): string {
   const trimmed = text.trim();
   if (/^[a-z][a-z0-9+.-]*:(?!\/\/)/i.test(trimmed) && !/^[^/]+:\d+(\/|$)/.test(trimmed)) {
-    throw new Error('Enter the address of the server, e.g. https://bestnode.example.org');
+    throw new Error(t('setup.addressExample'));
   }
   const path = /^wss?:\/\/[^/]+(\/.*)?$/i.exec(trimmed)?.[1];
   return path !== undefined && path !== '/' ? trimmed : serverAddress(trimmed).url;
@@ -50,17 +51,17 @@ export function siteOf(endpoint: string): string {
 export function installText(job: InstallView): string {
   switch (job.state) {
     case 'queued':
-      return 'waiting';
+      return t('install.queued');
     case 'downloading':
-      return job.total > 0 ? `Downloading ${megabytes(job.bytes)} of ${megabytes(job.total)}` : 'Downloading…';
+      return job.total > 0 ? t('install.downloadingOf', { bytes: megabytes(job.bytes), total: megabytes(job.total) }) : t('install.downloading');
     case 'unpacking':
-      return 'Checked; unpacking…';
+      return t('install.unpacking');
     case 'testing':
-      return 'Testing on this computer…';
+      return t('install.testing');
     case 'done':
-      return 'ready';
+      return t('install.done');
     case 'failed':
-      return job.failure ?? 'failed';
+      return job.failure ?? t('install.failed');
   }
 }
 
@@ -101,12 +102,11 @@ export function featureList(machine: MachineView): { name: string; has: boolean 
 
 /** "Linux, x86-64". */
 export function systemText(machine: MachineView): string {
-  const os = { linux: 'Linux', windows: 'Windows', macos: 'macOS', other: 'another system' }[machine.os ?? 'other'];
-  return `${os}, ${machine.arch ?? 'other'}`;
+  return t('system.line', { os: t(`system.${machine.os ?? 'other'}`), arch: machine.arch ?? t('system.otherArch') });
 }
 
 /** One choice's numbers: "4 threads, 8 GB" or "16 threads, 75 % of the memory". */
 export function shareText(limits: { threads: number; memoryGb: number | null }, machine: MachineView): string {
   const memory = limits.memoryGb === null ? memoryText(Math.floor(machine.memoryMb * 0.75)) : memoryText(Math.round(limits.memoryGb * 1024));
-  return `${limits.threads} ${limits.threads === 1 ? 'thread' : 'threads'}, ${memory}`;
+  return t('setup.share', { count: limits.threads, memory });
 }

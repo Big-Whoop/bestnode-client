@@ -1,6 +1,7 @@
 package ch.fahsel.bestnode.client.ui;
 
 import ch.fahsel.bestnode.client.ApplicationExit;
+import ch.fahsel.bestnode.client.i18n.Text;
 import ch.fahsel.bestnode.client.reactive.LocalMachine;
 import ch.fahsel.bestnode.client.selfplay.SelfPlayProperties;
 import ch.fahsel.bestnode.client.settings.Settings;
@@ -165,7 +166,7 @@ public class UiServer implements SmartLifecycle {
 		return RouterFunctions.route()
 			.POST("/api/browsers/forget", request -> {
 				if (!access.keyNeeded()) {
-					return UiGuard.problem(HttpStatus.CONFLICT, "on loopback the UI remembers no browsers");
+					return UiGuard.problem(HttpStatus.CONFLICT, Text.of("client.loopback"), request);
 				}
 				String made = UiAccess.newSession();
 				// taken while the file is written, under the machine's lock, so that two forgets at once leave the
@@ -179,7 +180,7 @@ public class UiServer implements SmartLifecycle {
 					.onErrorResume(error -> {
 						LOG.error("The web UI could not forget the browsers: {}", error.getMessage(), error);
 						return UiGuard.problem(HttpStatus.INTERNAL_SERVER_ERROR,
-								"the client could not save the new session: " + error.getMessage());
+								Text.of("client.sessionNotSaved", "problem", String.valueOf(error.getMessage())), request);
 					});
 			})
 			.build();

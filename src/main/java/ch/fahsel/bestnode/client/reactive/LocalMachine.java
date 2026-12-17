@@ -1,5 +1,7 @@
 package ch.fahsel.bestnode.client.reactive;
 
+import ch.fahsel.bestnode.client.i18n.Text;
+import ch.fahsel.bestnode.client.i18n.Translatable;
 import io.netty.resolver.AddressResolver;
 import io.netty.resolver.AddressResolverGroup;
 import io.netty.resolver.InetNameResolver;
@@ -396,7 +398,7 @@ public final class LocalMachine implements AutoCloseable {
 	private LoginItem readLoginItem() {
 		Optional<LoginItems.Platform> platform = LoginItems.Platform.of(System.getProperty("os.name", ""));
 		if (platform.isEmpty()) {
-			return new LoginItem(false, false, "this system has no login entries the client knows", null);
+			return new LoginItem(false, false, Text.of("client.loginItem.noSystem"), null);
 		}
 		Optional<Path> launcher = LoginItems.launcher(System.getenv(), System.getProperty("jpackage.app-path"));
 		Optional<Path> file = LoginItems.file(platform.get(), home(), System.getenv());
@@ -407,11 +409,10 @@ public final class LocalMachine implements AutoCloseable {
 			set = LoginItems.exists(platform.get(), file);
 		}
 		catch (LoginItems.LoginItemException ex) {
-			return new LoginItem(false, false, ex.getMessage(), where);
+			return new LoginItem(false, false, Text.of("client.problem", "problem", String.valueOf(ex.getMessage())), where);
 		}
 		if (launcher.isEmpty()) {
-			return new LoginItem(false, set, "only for a client installed with its installer or AppImage; this one runs "
-					+ "from a jar", where);
+			return new LoginItem(false, set, Text.of("client.loginItem.jar"), where);
 		}
 		return new LoginItem(true, set, null, where);
 	}
@@ -421,19 +422,33 @@ public final class LocalMachine implements AutoCloseable {
 	 *
 	 * @param available whether it can be set here
 	 * @param enabled whether the entry exists
-	 * @param reason why it cannot be set, {@code null} when it can
+	 * @param reason why it cannot be set, {@code null} when it can; put into the reader's language by the web UI (F48)
 	 * @param location the file or registry value of the entry
 	 */
-	public record LoginItem(boolean available, boolean enabled, String reason, String location) {
+	public record LoginItem(boolean available, boolean enabled, Text reason, String location) {
 	}
 
 	/** The login entry cannot be set here, or the system refused it (F25). */
-	public static final class LoginItemRefusedException extends IllegalStateException {
+	public static final class LoginItemRefusedException extends IllegalStateException implements Translatable {
 
 		private static final long serialVersionUID = 1L;
 
+		private final transient Text text;
+
+		/** The system's own words, passed on as they are. */
 		public LoginItemRefusedException(String message) {
-			super(message);
+			this(Text.of("client.problem", "problem", String.valueOf(message)));
+		}
+
+		/** By a text of the language files (F48); the message is the English text. */
+		public LoginItemRefusedException(Text text) {
+			super(text.english());
+			this.text = text;
+		}
+
+		@Override
+		public Text text() {
+			return text;
 		}
 	}
 

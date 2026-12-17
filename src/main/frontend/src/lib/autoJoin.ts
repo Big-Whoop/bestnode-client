@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import type { AutoJoin } from '@/lib/types';
 
 /** Auto-join switched off with no criteria set: what an engine without `auto-join` in its settings has. */
@@ -15,14 +16,39 @@ export const AUTO_JOIN_OFF: AutoJoin = {
 };
 
 export const VARIANTS = [
-  { value: 'standard', label: 'Standard' },
-  { value: 'chess960', label: 'Chess960' },
+  {
+    value: 'standard',
+    get label() {
+      return t('variant.standard');
+    },
+  },
+  {
+    value: 'chess960',
+    get label() {
+      return t('variant.chess960');
+    },
+  },
 ];
 
 export const FORMATS = [
-  { value: 'round-robin', label: 'Round robin' },
-  { value: 'gauntlet', label: 'Gauntlet' },
-  { value: 'swiss', label: 'Swiss' },
+  {
+    value: 'round-robin',
+    get label() {
+      return t('format.round-robin');
+    },
+  },
+  {
+    value: 'gauntlet',
+    get label() {
+      return t('format.gauntlet');
+    },
+  },
+  {
+    value: 'swiss',
+    get label() {
+      return t('format.swiss');
+    },
+  },
 ];
 
 /**
@@ -130,29 +156,29 @@ export function problems(form: AutoJoinForm): Partial<Record<keyof AutoJoinForm,
   const criteria = autoJoinOf(form);
   const found: Partial<Record<keyof AutoJoinForm, string>> = {};
   if (outside(criteria.minSecondsPerSide, 1, 86_400)) {
-    found.minTime = 'A time such as 1:00 or 4:20, from 0:01 to 24:00:00.';
+    found.minTime = t('autoJoin.minTime');
   }
   if (outside(criteria.maxSecondsPerSide, 1, 86_400)) {
-    found.maxTime = 'A time such as 10:04, from 0:01 to 24:00:00.';
+    found.maxTime = t('autoJoin.maxTime');
   } else if (
     criteria.minSecondsPerSide !== null &&
     criteria.maxSecondsPerSide !== null &&
     !found.minTime &&
     criteria.minSecondsPerSide > criteria.maxSecondsPerSide
   ) {
-    found.maxTime = 'At least the shortest time.';
+    found.maxTime = t('autoJoin.atLeastShortest');
   }
   if (outside(criteria.maxMultiPv, 1, 8)) {
-    found.maxMultiPv = 'A whole number from 1 to 8.';
+    found.maxMultiPv = t('autoJoin.multiPv');
   }
   if (outside(criteria.maxGames, 1, 100_000)) {
-    found.maxGames = 'A whole number from 1 to 100000.';
+    found.maxGames = t('autoJoin.maxGames');
   }
   if (form.formats.length === 0) {
-    found.formats = 'Tick at least one format.';
+    found.formats = t('autoJoin.formats');
   }
   if (criteria.owners.length > 32) {
-    found.owners = 'At most 32 users.';
+    found.owners = t('autoJoin.owners');
   }
   return found;
 }
@@ -160,7 +186,7 @@ export function problems(form: AutoJoinForm): Partial<Record<keyof AutoJoinForm,
 /** One line for the engines list: what the engine joins by itself, or that it does not. */
 export function summary(autoJoin: AutoJoin | undefined): string {
   if (!autoJoin || !autoJoin.enabled) {
-    return 'Auto-join off';
+    return t('autoJoin.off');
   }
   const parts: string[] = [];
   if (autoJoin.variants.length > 0) {
@@ -171,31 +197,31 @@ export function summary(autoJoin: AutoJoin | undefined): string {
   if (min !== null || max !== null) {
     parts.push(
       min !== null && max !== null
-        ? `${formatTime(min)}–${formatTime(max)} per side`
+        ? t('autoJoin.range', { min: formatTime(min), max: formatTime(max) })
         : min !== null
-          ? `from ${formatTime(min)} per side`
-          : `up to ${formatTime(max)} per side`,
+          ? t('autoJoin.from', { min: formatTime(min) })
+          : t('autoJoin.upTo', { max: formatTime(max) }),
     );
   }
   if (autoJoin.moveTime === false) {
-    parts.push('no time per move');
+    parts.push(t('autoJoin.noMoveTime'));
   }
   if (autoJoin.maxMultiPv !== null) {
-    parts.push(`MultiPV ≤ ${autoJoin.maxMultiPv}`);
+    parts.push(t('autoJoin.maxMultiPv', { max: autoJoin.maxMultiPv }));
   }
   if (autoJoin.ponder === 'on') {
-    parts.push('only with pondering');
+    parts.push(t('autoJoin.ponderOn'));
   } else if (autoJoin.ponder === 'off') {
-    parts.push('only without pondering');
+    parts.push(t('autoJoin.ponderOff'));
   }
   if (autoJoin.formats.length > 0) {
     parts.push(autoJoin.formats.map((f) => FORMATS.find((each) => each.value === f)?.label ?? f).join(', '));
   }
   if (autoJoin.maxGames !== null) {
-    parts.push(`≤ ${autoJoin.maxGames} games`);
+    parts.push(t('autoJoin.games', { max: autoJoin.maxGames }));
   }
   if (autoJoin.owners.length > 0) {
-    parts.push(`by ${autoJoin.owners.join(', ')}`);
+    parts.push(t('autoJoin.by', { owners: autoJoin.owners.join(', ') }));
   }
-  return parts.length === 0 ? 'Auto-join: any tournament' : `Auto-join: ${parts.join(' · ')}`;
+  return parts.length === 0 ? t('autoJoin.any') : t('autoJoin.summary', { parts: parts.join(' · ') });
 }

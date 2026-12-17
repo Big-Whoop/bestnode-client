@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { useState } from 'react';
 import { LowerLimitsDialog } from '@/components/LowerLimitsDialog';
 import { Button } from '@/components/ui/button';
@@ -78,10 +79,10 @@ export function PendingLowering({ settings, onSaved }: { settings: Settings; onS
       <p className="text-warning font-medium">{pendingText(lowering)}</p>
       <div className="flex flex-wrap gap-2">
         <Button variant="danger" disabled={busy} onClick={lowerNow}>
-          Lower now…
+          {t('lowering.now')}
         </Button>
         <Button variant="outline" disabled={busy} onClick={keep}>
-          Keep the current limits
+          {t('lowering.keep')}
         </Button>
       </div>
       <ErrorText error={error} />

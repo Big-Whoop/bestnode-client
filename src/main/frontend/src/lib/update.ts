@@ -1,30 +1,31 @@
+import { t } from '@/lib/i18n';
 import type { UpdateView } from '@/lib/types';
 
 /** The header's line about a new version (F25), null when there is nothing to say. */
 export function updateLine(update: UpdateView | null): string | null {
   if (update === null || update.latest === null) {
-    return update?.state === 'undone' && update.undone ? `Update to ${update.undone.version} failed and was undone` : null;
+    return update?.state === 'undone' && update.undone ? t('update.undone', { version: update.undone.version }) : null;
   }
   switch (update.state) {
     case 'ready':
-      return `BestNode client ${update.latest} is ready`;
+      return t('update.ready', { version: update.latest });
     case 'installing':
       return update.runningGames > 0
-        ? `Installing ${update.latest} after ${update.runningGames} running ${update.runningGames === 1 ? 'game' : 'games'}`
-        : `Installing ${update.latest}…`;
+        ? t('update.installingAfter', { version: update.latest, count: update.runningGames })
+        : t('update.installing', { version: update.latest });
     case 'downloading':
-      return `Downloading BestNode client ${update.latest}`;
+      return t('update.downloadingVersion', { version: update.latest });
     case 'available':
-      return `BestNode client ${update.latest} is available`;
+      return t('update.available', { version: update.latest });
     case 'needs-installer':
       // no installers in a container (F31): the new image brings the newer Java
       return update.installers === null
-        ? `${update.latest} needs the new image: pull it and start the container again`
-        : `${update.latest} needs a new installation`;
+        ? t('update.needsImage', { version: update.latest })
+        : t('update.needsInstaller', { version: update.latest });
     case 'next-start':
-      return `BestNode client ${update.latest} runs from the next start`;
+      return t('update.nextStart', { version: update.latest });
     case 'undone':
-      return `Update to ${update.latest} failed and was undone`;
+      return t('update.undone', { version: update.latest });
     default:
       return null;
   }
@@ -36,5 +37,5 @@ export function updatedText(update: UpdateView | null, locale?: string): string 
     return null;
   }
   const at = new Date(update.updatedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
-  return `Updated to ${update.version} at ${at}`;
+  return t('update.updated', { version: update.version, time: at });
 }

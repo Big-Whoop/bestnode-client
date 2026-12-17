@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { useEffect, useState } from 'react';
 import { FilePicker } from '@/components/FilePicker';
 import { Button } from '@/components/ui/button';
@@ -36,11 +37,11 @@ export function OptionsForm({ engine, view, onSaved }: { engine: string; view: O
     >
       <p className="text-sm">
         <span className="font-medium">{view.idName}</span>
-        {view.idAuthor && <span className="text-muted-foreground"> by {view.idAuthor}</span>}
+        {view.idAuthor && <span className="text-muted-foreground"> {t('options.by', { author: view.idAuthor })}</span>}
       </p>
       {view.unknown.length > 0 && (
         <p className="text-warning text-sm">
-          Unknown to the engine, removed when you save: {view.unknown.join(', ')}
+          {t('options.unknown', { options: view.unknown.join(', ') })}
         </p>
       )}
       <div className="divide-y divide-border rounded-md border border-border">
@@ -56,15 +57,19 @@ export function OptionsForm({ engine, view, onSaved }: { engine: string; view: O
                   <div className={changed ? 'font-medium' : ''}>{option.name}</div>
                   <div className="text-muted-foreground text-xs">
                     {option.tournament
-                      ? 'set by the tournament'
-                      : `default ${option.defaultValue === '' ? '(empty)' : option.defaultValue}${option.type === 'spin' ? `, ${option.min} to ${option.max}` : ''}`}
+                      ? t('options.byTournament')
+                      : t(option.type === 'spin' ? 'options.defaultRange' : 'options.default', {
+                          value: option.defaultValue === '' ? t('options.empty') : option.defaultValue,
+                          min: option.min,
+                          max: option.max,
+                        })}
                   </div>
                 </div>
                 <div>
                   {option.tournament ? (
                     <span className="text-muted-foreground text-sm">–</span>
                   ) : option.type === 'check' ? (
-                    <Switch checked={value === 'true'} label={value === 'true' ? 'on' : 'off'} onCheckedChange={(checked) => set(option.name, String(checked))} />
+                    <Switch checked={value === 'true'} label={value === 'true' ? t('common.on') : t('common.off')} onCheckedChange={(checked) => set(option.name, String(checked))} />
                   ) : option.type === 'combo' ? (
                     <Select value={option.vars.find((v) => v.toLowerCase() === value.toLowerCase()) ?? value} onChange={(event) => set(option.name, event.target.value)}>
                       {option.vars.map((variant) => (
@@ -85,7 +90,7 @@ export function OptionsForm({ engine, view, onSaved }: { engine: string; view: O
                       <Input aria-label={option.name} value={value} onChange={(event) => set(option.name, event.target.value)} className="font-mono" />
                       {namesAFile(option) && (
                         <Button type="button" variant="outline" onClick={() => setPicking(option)}>
-                          Browse…
+                          {t('common.browse')}
                         </Button>
                       )}
                     </div>
@@ -95,7 +100,7 @@ export function OptionsForm({ engine, view, onSaved }: { engine: string; view: O
                 <div className="text-right">
                   {changed && (
                     <Button type="button" variant="ghost" onClick={() => set(option.name, option.defaultValue ?? '')}>
-                      Reset
+                      {t('options.reset')}
                     </Button>
                   )}
                 </div>
@@ -106,16 +111,16 @@ export function OptionsForm({ engine, view, onSaved }: { engine: string; view: O
       <ErrorText error={error} />
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={hasProblems(view, values)}>
-          Save options
+          {t('options.save')}
         </Button>
         <span className="text-muted-foreground text-sm">
-          {saved ? 'Saved. ' : ''}
-          {Object.keys(toSave).length === 0 ? 'All defaults.' : `${Object.keys(toSave).length} changed from the defaults.`}
+          {saved ? `${t('common.saved')} ` : ''}
+          {Object.keys(toSave).length === 0 ? t('options.allDefaults') : t('options.changed', { count: Object.keys(toSave).length })}
         </span>
       </div>
       {picking !== null && (
         <FilePicker
-          title={`Choose ${picking.name}`}
+          title={t('options.choose', { name: picking.name })}
           start={values[picking.name] || null}
           mode={/(path|dir)$/i.test(picking.name) ? 'folder' : 'file'}
           onPick={(path) => {

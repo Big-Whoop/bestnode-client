@@ -110,6 +110,26 @@ class SettingsFileTests {
 	}
 
 	@Test
+	void theLanguageIsWrittenOnlyWhenChosen() throws IOException {
+		Settings settings = settings();
+		settings.update(current -> current.withLimits(current.limits())).block();
+		assertThat(Files.readString(settings.file())).doesNotContain("language");
+
+		settings.update(current -> current.withLanguage("de")).block();
+		assertThat(binder(settings.file()).bindOrCreate("bestnode", LanguageProperties.class).language()).isEqualTo("de");
+
+		settings.update(current -> current.withLanguage(null)).block();
+		assertThat(Files.readString(settings.file())).doesNotContain("language");
+	}
+
+	@Test
+	void aLanguageWithoutAFileIsRefused() {
+		assertThatThrownBy(() -> settings().current().withLanguage("xx"))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessage("bestnode.language names no language file: xx");
+	}
+
+	@Test
 	void connectAtStartMustNameAServer() {
 		assertThatThrownBy(() -> settings().current().withConnectAtStart("nowhere"))
 			.isInstanceOf(IllegalArgumentException.class)
@@ -301,7 +321,7 @@ class SettingsFileTests {
 	void theClientDoesNotStartWithLimitsBeyondTheMachine() {
 		assertThatThrownBy(() -> new Settings(new SettingsProperties(folder.resolve("client.yaml")),
 				new EngineProperties(List.of(), UCI), new LimitsProperties(null, null, 40.0, null, null),
-				new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), ServerLimitsProperties.none(), machine, () -> HARDWARE, new StandardEnvironment()))
+				new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), ServerLimitsProperties.none(), new LanguageProperties(null), machine, () -> HARDWARE, new StandardEnvironment()))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageStartingWith("bestnode.limits.memory-gb must be at most this machine's 31.3 GB");
 	}
@@ -381,7 +401,7 @@ class SettingsFileTests {
 
 	private Settings settings() {
 		return new Settings(new SettingsProperties(folder.resolve("client.yaml")), new EngineProperties(List.of(), UCI),
-				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), ServerLimitsProperties.none(), machine, () -> HARDWARE,
+				new LimitsProperties(null, 2, null, null, null), new ServersProperties(List.of()), new StartProperties(null, false), new TrayProperties(true), ServerLimitsProperties.none(), new LanguageProperties(null), machine, () -> HARDWARE,
 				new StandardEnvironment());
 	}
 

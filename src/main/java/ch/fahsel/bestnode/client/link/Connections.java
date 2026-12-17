@@ -139,7 +139,7 @@ public class Connections implements SmartLifecycle {
 	 */
 	public synchronized void connect(String id) {
 		ServersProperties.Server server = settings.current().server(id)
-			.orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+			.orElseThrow(() -> new SettingsNotFoundException("client.noServer", "id", id));
 		start(server, server.token() == null);
 	}
 
@@ -152,7 +152,7 @@ public class Connections implements SmartLifecycle {
 	 */
 	public synchronized void authorize(String id) {
 		ServersProperties.Server server = settings.current().server(id)
-			.orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+			.orElseThrow(() -> new SettingsNotFoundException("client.noServer", "id", id));
 		start(server, true);
 	}
 
@@ -166,7 +166,7 @@ public class Connections implements SmartLifecycle {
 	 */
 	public synchronized void signIn(String id) {
 		ServersProperties.Server server = settings.current().server(id)
-			.orElseThrow(() -> new SettingsNotFoundException("no server with the id " + id));
+			.orElseThrow(() -> new SettingsNotFoundException("client.noServer", "id", id));
 		start(server, true, true);
 	}
 
@@ -176,8 +176,7 @@ public class Connections implements SmartLifecycle {
 
 	private void start(ServersProperties.Server server, boolean authorize, boolean signInOnly) {
 		if (state.get().active()) {
-			throw new SettingsConflictException("the client is " + state.get().phase().name().toLowerCase()
-					+ " to " + state.get().server() + "; only one server at a time");
+			throw new SettingsConflictException("client.oneServer", "server", state.get().server());
 		}
 		drain.set(Sinks.empty());
 		set(new ConnectionState(server.id(), ConnectionState.Phase.CONNECTING, clock.instant(), null, null, null, null));

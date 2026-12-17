@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { heldGames, heldWarning } from '@/lib/connection';
@@ -15,22 +16,20 @@ export function DisconnectDialog({
 }) {
   const held = heldGames(games).length;
   return (
-    <Dialog title="Disconnect while games run?" onClose={onClose}>
-      <p className="text-sm">
-        The client plays {games.length} {games.length === 1 ? 'game' : 'games'} now.
-      </p>
+    <Dialog title={t('disconnect.title')} onClose={onClose}>
+      <p className="text-sm">{t('disconnect.plays', { count: games.length })}</p>
       {held > 0 && (
         <p className="mt-2 text-sm text-warning" data-held-warning>
           {heldWarning(held)}
         </p>
       )}
       <div className="mt-4 flex flex-col gap-2">
-        <Button onClick={() => onDisconnect('after-games')}>After the running games</Button>
-        <p className="text-muted-foreground text-xs">New games are refused; the client disconnects when the last one ends.</p>
+        <Button onClick={() => onDisconnect('after-games')}>{t('disconnect.afterGames')}</Button>
+        <p className="text-muted-foreground text-xs">{t('disconnect.afterGamesText')}</p>
         <Button variant="danger" onClick={() => onDisconnect('now')}>
-          Now
+          {t('disconnect.now')}
         </Button>
-        <p className="text-muted-foreground text-xs">The running games are lost by abandonment.</p>
+        <p className="text-muted-foreground text-xs">{t('disconnect.nowText')}</p>
       </div>
     </Dialog>
   );

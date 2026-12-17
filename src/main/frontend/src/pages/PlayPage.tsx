@@ -1,3 +1,5 @@
+import { Rich } from '@/components/Rich';
+import { locale, t, type MessageKey } from '@/lib/i18n';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LockedBanner } from '@/components/LockedBanner';
 import { LowerLimitsDialog } from '@/components/LowerLimitsDialog';
@@ -31,12 +33,12 @@ type Key = keyof Row;
 const TEXT_KEYS = ['minTime', 'maxTime', 'maxMultiPv', 'maxGames', 'owners'] as const;
 type TextKey = (typeof TEXT_KEYS)[number];
 
-const PLACEHOLDER: Record<TextKey, string> = {
-  minTime: 'any',
-  maxTime: 'any',
-  maxMultiPv: 'any',
-  maxGames: 'any',
-  owners: "anyone's",
+const PLACEHOLDER: Record<TextKey, MessageKey> = {
+  minTime: 'play.any',
+  maxTime: 'play.any',
+  maxMultiPv: 'play.any',
+  maxGames: 'play.any',
+  owners: 'play.anyones',
 };
 
 const WIDTH: Record<TextKey, string> = {
@@ -47,24 +49,9 @@ const WIDTH: Record<TextKey, string> = {
   owners: 'w-28',
 };
 
-const LABEL: Record<Key, string> = {
-  enabled: 'Auto-join',
-  variants: 'Variant',
-  minTime: 'Time per side from',
-  maxTime: 'Time per side up to',
-  moveTime: 'Time per move',
-  maxMultiPv: 'MultiPV up to',
-  ponder: 'Pondering',
-  formats: 'Format',
-  maxGames: 'Games per tournament',
-  owners: 'Only tournaments of',
-};
+const LABEL = (key: Key): string => t(`play.label.${key}`);
 
-const PICK_HINT: Record<AutoJoinPick, string> = {
-  first: 'Each slot goes to the topmost matching engine.',
-  'round-robin': 'Each slot goes to the next matching engine after the one that joined last.',
-  random: 'Each slot goes to a matching engine drawn at random.',
-};
+const PICK_HINT = (pick: AutoJoinPick): string => t(`play.pick.${pick}`);
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -203,9 +190,16 @@ export function PlayPage({
     !same(limitsBody(limits)[field], limitsBody(savedLimits)[field]) && limits[field].trim() !== savedLimits[field];
   const errors = Object.fromEntries(engines.map((engine) => [engine.key, problems(rows[engine.key])]));
   const errorList = [
-    ...Object.entries(limitErrors).map(([field, message]) => `Limits · ${field === 'memoryGb' ? 'Memory' : field === 'threads' ? 'Threads' : 'Auto-join share'}: ${message}`),
+    ...Object.entries(limitErrors).map(([field, message]) =>
+      t('play.limitsError', {
+        field: field === 'memoryGb' ? t('status.memory') : field === 'threads' ? t('status.threads') : t('play.autoJoinShare'),
+        message,
+      }),
+    ),
     ...engines.flatMap((engine) =>
-      Object.entries(errors[engine.key]).map(([field, message]) => `${engine.shownName} · ${LABEL[field as Key]}: ${message}`),
+      Object.entries(errors[engine.key]).map(([field, message]) =>
+        t('play.engineError', { engine: engine.shownName, field: LABEL(field as Key), message }),
+      ),
     ),
   ];
 
@@ -235,7 +229,7 @@ export function PlayPage({
     const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     const leave = (event: MouseEvent) => {
       const link = (event.target as HTMLElement | null)?.closest('a[href^="#/"]');
-      if (link && link.getAttribute('href') !== '#/play' && !window.confirm('Leave the Play tab without saving the changes?')) {
+      if (link && link.getAttribute('href') !== '#/play' && !window.confirm(t('play.leave'))) {
         event.preventDefault();
       }
     };
@@ -339,24 +333,30 @@ export function PlayPage({
 
   const footprintCell = (engine: EngineView) => {
     const view = engine.footprint;
-    if (view.state === 'measuring') return <span className="text-info-strong font-medium">measuring…</span>;
+    if (view.state === 'measuring') return <span className="text-info-strong font-medium">{t('footprint.measuring')}</span>;
     if (view.state === 'failed')
       return (
         <span className="text-danger" title={view.failure ?? undefined}>
-          measuring failed
+          {t('play.measuringFailed')}
         </span>
       );
     const footprint = measured(engine);
     if (footprint === null)
       return view.state === 'stale' ? (
-        <span className="text-muted-foreground" title="The engine's configuration or file changed since it was measured">
-          changed, not measured
+        <span className="text-muted-foreground" title={t('play.staleTitle')}>
+          {t('play.stale')}
         </span>
       ) : (
-        <span className="text-muted-foreground">not measured</span>
+        <span className="text-muted-foreground">{t('play.notMeasured')}</span>
       );
     return (
-      <span title={view.measuredAt ? `Measured ${new Date(view.measuredAt).toLocaleString()}${view.estimated ? '; memory estimated from Hash' : ''}` : undefined}>
+      <span
+        title={
+          view.measuredAt
+            ? t(view.estimated ? 'play.measuredEstimated' : 'play.measured', { when: new Date(view.measuredAt).toLocaleString(locale()) })
+            : undefined
+        }
+      >
         {footprintText(footprint)}
         {view.estimated && '*'}
       </span>
@@ -368,7 +368,7 @@ export function PlayPage({
     const all = gamesThatFit(footprint, now.threads, now.memoryMb);
     const autoJoined = rows[engine.key].enabled ? gamesThatFit(footprint, now.shareThreads, now.shareMemoryMb) : null;
     return (
-      <span className={all === 0 ? 'text-danger' : undefined} title={all === 0 ? 'One game of this engine does not fit the limits' : undefined}>
+      <span className={all === 0 ? 'text-danger' : undefined} title={all === 0 ? t('play.doesNotFit') : undefined}>
         {all} · {autoJoined === null ? '–' : autoJoined}
       </span>
     );
@@ -404,28 +404,34 @@ export function PlayPage({
       {!limitsOnly && <LockedBanner settings={settings} server={server} />}
       <Card>
         <CardHeader>
-          <h2 className="font-semibold">Limits</h2>
+          <h2 className="font-semibold">{t('play.limits')}</h2>
           <span className="text-muted-foreground text-sm">
-            This machine: {machineText(machine)}
-            {machine.memoryMb > 0 && `, ${memoryText(machine.memoryMb)}`}
+            {machine.memoryMb > 0
+              ? t('play.machineMemory', { machine: machineText(machine), memory: memoryText(machine.memoryMb) })
+              : t('play.machine', { machine: machineText(machine) })}
           </span>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm">
-            Hard limits for all engine processes of this client together. The client starts a game only if the engine's measured footprint
-            still fits; games of tournaments an engine joined by itself use at most the auto-join share.
-          </p>
+          <p className="text-sm">{t('play.limitsText')}</p>
           <div className="flex flex-wrap items-start gap-5">
-            {limitField('threads', 'Threads', 'threads', `auto: ${auto.threads}`, 'Search threads of all games together. Empty: the physical cores.')}
-            {limitField('memoryGb', 'Memory', 'GB', `auto: ${auto.memoryGb}`, 'Memory of all engine processes together. Empty: 75 % of the memory, at most all but 1 GB.')}
-            {limitField('autoJoinPercent', 'Auto-join share', '%', `auto: ${auto.percent}`, 'Of both limits, for auto-joined tournaments. Empty: 50 %.')}
+            {limitField('threads', t('status.threads'), t('play.threadsUnit'), t('play.auto', { value: auto.threads }), t('play.threadsHint'))}
+            {limitField('memoryGb', t('status.memory'), 'GB', t('play.auto', { value: auto.memoryGb }), t('play.memoryHint'))}
+            {limitField('autoJoinPercent', t('play.autoJoinShare'), '%', t('play.auto', { value: auto.percent }), t('play.shareHint'))}
             <div className="min-w-64 flex-1 space-y-1 text-sm">
               <p>
-                All games: up to <b>{now.threads} threads</b> and <b>{memoryText(now.memoryMb)}</b>. Of that, auto-joined games: up to{' '}
-                <b>{now.shareThreads} threads</b> and <b>{memoryText(now.shareMemoryMb)}</b>.
+                <Rich
+                  k="play.summary"
+                  params={{
+                    threads: t('lowering.threads', { count: now.threads }),
+                    memory: memoryText(now.memoryMb),
+                    shareThreads: t('lowering.threads', { count: now.shareThreads }),
+                    shareMemory: memoryText(now.shareMemoryMb),
+                  }}
+                  tags={{ b: (text) => <b>{text}</b> }}
+                />
               </p>
               <p className="text-warning" role="note">
-                {HEAT_NOTICE}
+                {HEAT_NOTICE()}
               </p>
             </div>
           </div>
@@ -439,17 +445,20 @@ export function PlayPage({
           {limitsOnly && (
             <div className="flex flex-wrap items-center gap-3">
               <Button disabled={limitsBusy || saving || !dirty || errorList.length > 0} onClick={saveLimits}>
-                Save
+                {t('common.save')}
               </Button>
               <Button variant="outline" disabled={saving || !dirty} onClick={discard}>
-                Discard changes
+                {t('play.discard')}
               </Button>
               {!dirty && savedAt !== null ? (
                 <span className="text-success text-sm font-medium" role="status" data-saved>
-                  ✓ Saved at {savedAt.toLocaleTimeString()} · {inForceNow ? 'in force now' : 'lowering as chosen'}
+                  {t('play.savedAt', {
+                    time: savedAt.toLocaleTimeString(locale()),
+                    state: inForceNow ? t('play.inForce') : t('play.loweringAsChosen'),
+                  })}
                 </span>
               ) : (
-                <span className="text-muted-foreground text-sm">{dirty ? 'Limits not saved' : 'No unsaved changes.'}</span>
+                <span className="text-muted-foreground text-sm">{dirty ? t('play.limitsNotSaved') : t('play.noChanges')}</span>
               )}
             </div>
           )}
@@ -468,33 +477,27 @@ export function PlayPage({
       )}
       <Card>
         <CardHeader>
-          <h2 className="font-semibold">Engines</h2>
-          <span className="text-muted-foreground text-sm">
-            {on} of {engines.length} engines join tournaments by themselves
-          </span>
+          <h2 className="font-semibold">{t('engines.title')}</h2>
+          <span className="text-muted-foreground text-sm">{t('play.enginesJoin', { on, count: engines.length })}</span>
         </CardHeader>
         <CardContent className="space-y-2">
           <p className="text-muted-foreground text-sm">
-            <i>Footprint</i> is what one game of the engine uses. The client measures an engine by itself when it is added and when its
-            command or options change: it loads the engine, lets it search briefly and notes its threads and memory.{' '}
-            <i>Measure all again</i> measures every enabled engine anew. <i>At once</i> is how many of its games fit the limits, all
-            and auto-joined. With <i>Auto-join</i> on, the server enters the engine by itself when a tournament with auto-join starts with a
-            free slot and fits its row. Empty cells mean any. The row <i>All engines</i> sets a column for every engine.
+            <Rich k="play.explain" tags={{ i: (text) => <i>{text}</i> }} />
           </p>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="font-medium">When several engines match one slot:</span>
+            <span className="font-medium">{t('play.severalMatch')}</span>
             <Select
               disabled={busy}
               className={cn('w-auto', pick !== savedPick && 'ring-primary ring-2 ring-inset')}
               value={pick}
               onChange={(event) => setPick(event.target.value as AutoJoinPick)}
             >
-              <option value="first">First matching, in this order</option>
-              <option value="round-robin">Round robin, in this order</option>
-              <option value="random">Random</option>
+              <option value="first">{t('play.pickFirst')}</option>
+              <option value="round-robin">{t('play.pickRoundRobin')}</option>
+              <option value="random">{t('play.pickRandom')}</option>
             </Select>
             <span className="text-muted-foreground text-xs">
-              {PICK_HINT[pick]} An engine whose game would not fit the limits is skipped.
+              {PICK_HINT(pick)} {t('play.skipped')}
             </span>
           </div>
         </CardContent>
@@ -502,78 +505,78 @@ export function PlayPage({
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="border-border border-b">
-                <th className={th} rowSpan={2} title="Drag or use the arrows to set the order" />
+                <th className={th} rowSpan={2} title={t('play.orderTitle')} />
                 <th className={cn(th, sticky)} rowSpan={2}>
-                  Engine
+                  {t('play.col.engine')}
                 </th>
-                <th className={cn(th, 'border-border border-l')} rowSpan={2} title="What one game of the engine uses, measured when the engine was added or changed">
-                  Footprint
+                <th className={cn(th, 'border-border border-l')} rowSpan={2} title={t('play.col.footprintTitle')}>
+                  {t('play.col.footprint')}
                   <br />
-                  per game
+                  {t('play.col.perGame')}
                 </th>
-                <th className={th} rowSpan={2} title="Games of this engine alone that fit the limits: all · auto-joined">
-                  At once
+                <th className={th} rowSpan={2} title={t('play.col.atOnceTitle')}>
+                  {t('play.col.atOnce')}
                   <br />
-                  all · auto
+                  {t('play.col.allAuto')}
                 </th>
                 <th className={cn(th, 'border-border border-l')} rowSpan={2}>
-                  Auto-join
+                  {t('play.col.autoJoin')}
                 </th>
                 <th className={cn(th, 'text-center')} colSpan={2}>
-                  Variant
+                  {t('play.col.variant')}
                 </th>
-                <th className={cn(th, 'text-center')} colSpan={2} title="Base time + 40 × increment: 1+0 = 1:00, 3+2 = 4:20, 10+0.1 = 10:04">
-                  Time per side
+                <th className={cn(th, 'text-center')} colSpan={2} title={t('play.col.timeTitle')}>
+                  {t('play.col.timePerSide')}
                 </th>
-                <th className={th} rowSpan={2} title="Joins tournaments with a fixed time per move (UCI movetime)">
-                  Time per
+                <th className={th} rowSpan={2} title={t('play.col.moveTimeTitle')}>
+                  {t('play.col.timePer')}
                   <br />
-                  move
+                  {t('play.col.move')}
                 </th>
                 <th className={th} rowSpan={2}>
-                  MultiPV
+                  {t('play.col.multiPv')}
                   <br />
-                  up to
+                  {t('play.col.upTo')}
                 </th>
                 <th className={th} rowSpan={2}>
-                  Pondering
+                  {t('play.col.pondering')}
                 </th>
                 <th className={cn(th, 'text-center')} colSpan={3}>
-                  Format
+                  {t('play.col.format')}
                 </th>
                 <th className={th} rowSpan={2}>
-                  Games per
+                  {t('play.col.gamesPer')}
                   <br />
-                  tournament
+                  {t('play.col.tournament')}
                 </th>
                 <th className={th} rowSpan={2}>
-                  Only tournaments of
+                  {t('play.col.owners')}
                 </th>
               </tr>
               <tr className="border-border border-b">
-                <th className={th}>Std</th>
-                <th className={th}>960</th>
-                <th className={th}>from</th>
-                <th className={th}>up to</th>
-                <th className={th}>RR</th>
-                <th className={th} title="Field of a gauntlet; auto-join never fills challenger slots">
-                  Gauntlet
+                <th className={th}>{t('play.col.std')}</th>
+                <th className={th}>{t('play.col.960')}</th>
+                <th className={th}>{t('play.col.from')}</th>
+                <th className={th}>{t('play.col.upTo')}</th>
+                <th className={th}>{t('play.col.rr')}</th>
+                <th className={th} title={t('play.col.gauntletTitle')}>
+                  {t('play.col.gauntlet')}
                 </th>
-                <th className={th} title="Swiss: paired by score, round by round">
-                  Swiss
+                <th className={th} title={t('play.col.swissTitle')}>
+                  {t('play.col.swiss')}
                 </th>
               </tr>
             </thead>
             <tbody className="divide-border divide-y">
               <tr className="bg-muted">
                 <td className="px-1.5" />
-                <td className={cn('px-1.5 py-1.5 font-medium whitespace-nowrap', sticky, 'bg-muted')}>All engines</td>
+                <td className={cn('px-1.5 py-1.5 font-medium whitespace-nowrap', sticky, 'bg-muted')}>{t('play.allEngines')}</td>
                 <td className="px-1.5" />
                 <td className="px-1.5" />
                 <Cell>
                   <TriBox
                     state={on === engines.length && on > 0 ? true : on === 0 ? false : 'mixed'}
-                    title="Turn auto-join on or off for every engine"
+                    title={t('play.allAutoJoinTitle')}
                     onChange={(value) => setAll('enabled', value)}
                   />
                   <span className="text-muted-foreground text-xs">
@@ -589,7 +592,7 @@ export function PlayPage({
                 <Cell>
                   <TriBox
                     state={column('moveTime')}
-                    title="Let every engine join tournaments with a time per move, or none"
+                    title={t('play.allMoveTimeTitle')}
                     onChange={(value) => setAll('moveTime', value)}
                   />
                 </Cell>
@@ -600,10 +603,10 @@ export function PlayPage({
                     value={column('ponder') === 'mixed' ? '' : (column('ponder') as string)}
                     onChange={(event) => setAll('ponder', event.target.value as Row['ponder'])}
                   >
-                    {column('ponder') === 'mixed' && <option value="">mixed</option>}
-                    <option value="any">Any</option>
-                    <option value="on">With</option>
-                    <option value="off">Without</option>
+                    {column('ponder') === 'mixed' && <option value="">{t('play.mixed')}</option>}
+                    <option value="any">{t('play.ponderAny')}</option>
+                    <option value="on">{t('play.ponderWith')}</option>
+                    <option value="off">{t('play.ponderWithout')}</option>
                   </Select>
                 </Cell>
                 {FORMATS.map((format) => (
@@ -617,11 +620,16 @@ export function PlayPage({
                 <tr data-no-engines>
                   <td />
                   <td colSpan={15} className="text-muted-foreground px-1.5 py-3">
-                    No engine yet. Add the UCI engines of this machine on the{' '}
-                    <a href="#/engines" className="text-link hover:underline">
-                      Engines
-                    </a>{' '}
-                    tab; they then appear here.
+                    <Rich
+                      k="play.noEngine"
+                      tags={{
+                        engines: (text) => (
+                          <a href="#/engines" className="text-link hover:underline">
+                            {text}
+                          </a>
+                        ),
+                      }}
+                    />
                   </td>
                 </tr>
               )}
@@ -636,7 +644,7 @@ export function PlayPage({
                     <Input
                       className={WIDTH[field]}
                       value={row[field]}
-                      placeholder={PLACEHOLDER[field]}
+                      placeholder={t(PLACEHOLDER[field])}
                       onChange={(event) => set(engine.key, field, event.target.value)}
                     />
                   </Cell>
@@ -668,7 +676,7 @@ export function PlayPage({
                   >
                     <td className={cn('px-1 py-1.5 whitespace-nowrap', savedOrder[index] !== engine.key && 'ring-primary ring-2 ring-inset')}>
                       <span className="inline-flex items-center gap-0.5">
-                        <span className="text-muted-foreground cursor-grab px-0.5 select-none" title="Drag to reorder">
+                        <span className="text-muted-foreground cursor-grab px-0.5 select-none" title={t('play.dragTitle')}>
                           ⠿
                         </span>
                         <span className="text-muted-foreground w-4 text-right text-xs tabular-nums">{index + 1}</span>
@@ -678,7 +686,7 @@ export function PlayPage({
                             className="text-muted-foreground hover:text-foreground h-3 text-[10px] leading-3 disabled:opacity-30"
                             disabled={index === 0}
                             onClick={() => move(index, index - 1)}
-                            aria-label={`Move ${engine.shownName} up`}
+                            aria-label={t('play.moveUp', { name: engine.shownName })}
                           >
                             ▲
                           </button>
@@ -687,7 +695,7 @@ export function PlayPage({
                             className="text-muted-foreground hover:text-foreground h-3 text-[10px] leading-3 disabled:opacity-30"
                             disabled={index === engines.length - 1}
                             onClick={() => move(index, index + 1)}
-                            aria-label={`Move ${engine.shownName} down`}
+                            aria-label={t('play.moveDown', { name: engine.shownName })}
                           >
                             ▼
                           </button>
@@ -697,7 +705,7 @@ export function PlayPage({
                     <td className={cn('px-1.5 py-1.5 whitespace-nowrap', sticky)}>
                       <div className={cn('font-medium', !engine.enabled && 'text-muted-foreground')}>{engine.shownName}</div>
                       <div className="text-muted-foreground text-xs">
-                        {engine.enabled ? (engine.idName ?? 'not read yet') : 'disabled: never joins'}
+                        {engine.enabled ? (engine.idName ?? t('play.notRead')) : t('play.disabled')}
                       </div>
                     </td>
                     <td className="border-border border-l px-1.5 py-1.5 whitespace-nowrap">{footprintCell(engine)}</td>
@@ -706,22 +714,22 @@ export function PlayPage({
                       <Switch checked={row.enabled} disabled={busy} label="" onCheckedChange={(value) => set(engine.key, 'enabled', value)} />
                     </Cell>
                     {list('variants', 'standard')}
-                    {list('variants', 'chess960', noChess960(engine), noChess960(engine) ? 'Chess960 needs an engine with UCI_Chess960' : undefined)}
+                    {list('variants', 'chess960', noChess960(engine), noChess960(engine) ? t('play.chess960Title') : undefined)}
                     {text('minTime')}
                     {text('maxTime')}
                     <Cell changed={changed('moveTime')} dim={dim}>
                       <TriBox
                         state={row.moveTime}
-                        title="Joins tournaments with a fixed time per move"
+                        title={t('play.moveTimeTitle')}
                         onChange={(checked) => set(engine.key, 'moveTime', checked)}
                       />
                     </Cell>
                     {text('maxMultiPv')}
                     <Cell changed={changed('ponder')} dim={dim}>
                       <Select className="w-24" value={row.ponder} onChange={(event) => set(engine.key, 'ponder', event.target.value as Row['ponder'])}>
-                        <option value="any">Any</option>
-                        <option value="on">With</option>
-                        <option value="off">Without</option>
+                        <option value="any">{t('play.ponderAny')}</option>
+                        <option value="on">{t('play.ponderWith')}</option>
+                        <option value="off">{t('play.ponderWithout')}</option>
                       </Select>
                     </Cell>
                     {list('formats', 'round-robin')}
@@ -737,9 +745,7 @@ export function PlayPage({
         </fieldset>
         <CardContent className="space-y-2">
           <p className="text-muted-foreground text-xs">
-            Time per side is the base time + 40 × increment: 1+0 = 1:00, 3+2 = 4:20, 10+0.1 = 10:04. No variant or format ticked means any.
-            Tournaments an engine already joined are not left when its row changes. * memory estimated from Hash, where the client cannot read
-            an engine's peak memory.
+            {t('play.footer')}
           </p>
           {errorList.length > 0 && (
             <ul className="text-danger space-y-0.5 text-sm">
@@ -751,33 +757,33 @@ export function PlayPage({
           <ErrorText error={error} />
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={busy || saving || !dirty || errorList.length > 0} onClick={save}>
-              Save
+              {t('common.save')}
             </Button>
             <Button variant="outline" disabled={busy || !dirty} onClick={discard}>
-              Discard changes
+              {t('play.discard')}
             </Button>
             <Button
               variant="outline"
               disabled={busy || dirty}
-              title="Measures every enabled engine again, also those unchanged since they were measured"
+              title={t('play.measureAllTitle')}
               onClick={measureAgain}
             >
-              Measure all again
+              {t('play.measureAll')}
             </Button>
             <span className="text-muted-foreground text-sm">
               {measuring
-                ? `Measuring the engines one after another: ${measuringName} (${measuring.number} of ${measuring.total})…`
+                ? t('play.measuringNow', { engine: measuringName, number: measuring.number, total: measuring.total })
                 : !dirty
                   ? savedAt !== null
                     ? null
-                    : 'No unsaved changes.'
-                  : `${changedCells} ${changedCells === 1 ? 'change' : 'changes'}${
-                      changedEngines.size > 0 ? ` in ${changedEngines.size} ${changedEngines.size === 1 ? 'engine' : 'engines'}` : ''
-                    } not saved`}
+                    : t('play.noChanges')
+                  : changedEngines.size > 0
+                    ? t('play.changesIn', { count: changedCells, engines: t('play.engineCount', { count: changedEngines.size }) })
+                    : t('play.changes', { count: changedCells })}
             </span>
             {!limitsOnly && !measuring && !dirty && savedAt !== null && (
               <span className="text-success text-sm font-medium" role="status" data-saved>
-                ✓ Saved at {savedAt.toLocaleTimeString()}. The client sends limits and footprints to the server when it connects.
+                {t('play.savedSends', { time: savedAt.toLocaleTimeString(locale()) })}
               </span>
             )}
           </div>
@@ -793,7 +799,7 @@ export function PlayPage({
         <Input
           className={cn(WIDTH[field], value === 'mixed' && draftAll[field] === undefined && 'italic')}
           value={draftAll[field] ?? (value === 'mixed' ? '' : (value as string))}
-          placeholder={value === 'mixed' ? 'mixed' : PLACEHOLDER[field]}
+          placeholder={value === 'mixed' ? t('play.mixed') : t(PLACEHOLDER[field])}
           onChange={(event) => setDraftAll((was) => ({ ...was, [field]: event.target.value }))}
           onBlur={() => {
             if (draftAll[field] !== undefined) {
