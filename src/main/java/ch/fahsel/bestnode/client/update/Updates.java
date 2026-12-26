@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
@@ -510,8 +511,8 @@ public class Updates implements SmartLifecycle {
 
 	/**
 	 * Tells when the installation's own Java is older than the one the newest release brings along, for its security
-	 * fixes: the self-update replaces only the jar (server ADR 0069). An AppImage replaces its own file, for the next
-	 * start; elsewhere the web UI links the installer or, in a container, asks for the new image.
+	 * fixes: the self-update replaces only the jar (server ADR 0069). An AppImage that already runs the newest release
+	 * replaces its own file, for the next start; elsewhere the web UI links the installer or, in a container, asks for the new image.
 	 */
 	private Mono<Void> java(Manifest manifest) {
 		Runtime.Version running = Runtime.version();
@@ -529,15 +530,29 @@ public class Updates implements SmartLifecycle {
 			// the release itself asks for the new installation
 			return Mono.empty();
 		}
-		Mono<Boolean> replaced = replacesItself(manifest) ? replaceImage(manifest, bytes -> {
-		}).thenReturn(true).onErrorResume(error -> {
+		Mono<Boolean> replaced = proven(manifest).flatMap(proven -> proven && replacesItself(manifest)
+				? replaceImage(manifest, bytes -> {
+				}).thenReturn(true) : Mono.just(false)).onErrorResume(error -> {
 			LOG.warn("The AppImage could not be replaced for its newer Java: {}", error.getMessage());
 			return Mono.just(false);
-		}) : Mono.just(false);
+		});
 		return replaced
 			.doOnNext(done -> change(current -> current.withJava(
 					new OutdatedJava(outdated.running(), outdated.latest(), done))))
 			.then();
+	}
+
+	/**
+	 * Whether the release runs here and its start is confirmed: an AppImage replaced before that could not be undone,
+	 * as the launcher takes no version older than the one the file brings along.
+	 */
+	private Mono<Boolean> proven(Manifest manifest) {
+		if (Versions.compare(manifest.version(), version) != 0) {
+			return Mono.just(false);
+		}
+		return Mono.justOrEmpty(launcher.startedVersion())
+			.flatMap(started -> machine.modified(folder.resolve(started).resolve("started")).map(Optional::isPresent))
+			.defaultIfEmpty(true);
 	}
 
 	private static String numbers(Runtime.Version version) {
@@ -583,7 +598,15 @@ public class Updates implements SmartLifecycle {
 
 	/** Whether this client runs from an AppImage that the release has too, and installs updates by itself. */
 	private boolean replacesItself(Manifest manifest) {
-		return System.getenv("APPIMAGE") != null && appImage(manifest) != null && view.get().automatic();
+		return ownImage(System.getenv(), Path.of(System.getProperty("java.home"))) && appImage(manifest) != null
+				&& view.get().automatic();
+	}
+
+	/** Whether {@code APPIMAGE} is this client's: a terminal that is an AppImage hands its own down to its programs. */
+	static boolean ownImage(Map<String, String> environment, Path javaHome) {
+		String mounted = environment.get("APPDIR");
+		return environment.get("APPIMAGE") != null && mounted != null && !mounted.isBlank()
+				&& javaHome.startsWith(Path.of(mounted));
 	}
 
 	private static Manifest.Download appImage(Manifest manifest) {

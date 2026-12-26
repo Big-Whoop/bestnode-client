@@ -30,7 +30,8 @@ import tools.jackson.databind.json.JsonMapper;
  * @param version the release's version, {@code 0.9.0}
  * @param published when it was published
  * @param runtime the Java feature version it needs
- * @param java the Java version the release's installations bring along, {@code null} before 1.1 (server ADR 0069)
+ * @param java the Java version the release's installations bring along, {@code null} in older
+ *        releases (server ADR 0069)
  * @param protocol the protocol version it speaks
  * @param jar the client jar
  * @param appImages the Linux AppImages by architecture ({@code x86_64}, {@code aarch64}), for a new runtime

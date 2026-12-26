@@ -23,6 +23,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -219,6 +220,17 @@ class UpdatesApplicationTests {
 		MANIFEST.set(TestKeys.signed(current, TestKeys.KEY));
 		checked();
 		assertThat(updates.view().java()).isNull();
+	}
+
+	@Test
+	void replacesOnlyItsOwnAppImage() {
+		Path javaHome = Path.of("/tmp/.mount_BestNoX/lib/runtime");
+		assertThat(Updates.ownImage(Map.of("APPIMAGE", "/home/anna/BestNode.AppImage", "APPDIR", "/tmp/.mount_BestNoX"),
+				javaHome)).isTrue();
+		// the portable archive, started from a terminal that is an AppImage itself
+		assertThat(Updates.ownImage(Map.of("APPIMAGE", "/home/anna/Terminal.AppImage", "APPDIR", "/tmp/.mount_TerminY"),
+				Path.of("/home/anna/BestNode-Client/lib/runtime"))).isFalse();
+		assertThat(Updates.ownImage(Map.of(), javaHome)).isFalse();
 	}
 
 	@Test

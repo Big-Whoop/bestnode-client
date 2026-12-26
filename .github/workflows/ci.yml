@@ -125,6 +125,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          # as the packages' Java is fetched in release.yml, so that a pull request shows whether the check works there
+          verify-signature: true
+          check-latest: true
       - name: The client shows its icon
         run: |
           # as the installers start it: on macOS in the menu bar only, without a Dock icon (F29, ADR 1008)
