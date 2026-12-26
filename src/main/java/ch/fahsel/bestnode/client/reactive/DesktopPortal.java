@@ -12,7 +12,9 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.freedesktop.dbus.DBusPath;
 import org.freedesktop.dbus.connections.impl.DBusConnection;
 import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder;
@@ -23,7 +25,6 @@ import org.freedesktop.dbus.types.Variant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
-import reactor.core.publisher.MonoSink;
 
 /**
  * Opens an address with the desktop's own handler through the XDG desktop portal, {@code
@@ -93,12 +94,22 @@ final class DesktopPortal {
 				sink.success(new Answer(false, DBusRuntime.missing(ex)));
 				return;
 			}
-			sink.onDispose(() -> close(connection));
-			ask(connection, address, sink);
+			// the response's signal and the call's return both can bring the answer, or the closed connection's error
+			// follows it: the first one counts, and none after a cancel
+			AtomicBoolean answered = new AtomicBoolean();
+			sink.onDispose(() -> {
+				answered.set(true);
+				close(connection);
+			});
+			ask(connection, address, answer -> {
+				if (answered.compareAndSet(false, true)) {
+					sink.success(answer);
+				}
+			});
 		});
 	}
 
-	private static void ask(DBusConnection connection, URI address, MonoSink<Answer> sink) {
+	private static void ask(DBusConnection connection, URI address, Consumer<Answer> answers) {
 		// the request's path, as the portal names it from the client's bus name and the token; its return names the
 		// path it actually uses, and its response may come before that return
 		AtomicReference<String> request = new AtomicReference<>(requestPath(connection.getUniqueName()));
@@ -106,7 +117,7 @@ final class DesktopPortal {
 		DBusSigHandler<PortalRequest.Response> handler = response -> {
 			responses.put(response.getPath(), response.code());
 			if (response.getPath().equals(request.get())) {
-				sink.success(answer(response.code()));
+				answers.accept(answer(response.code()));
 			}
 		};
 		try {
@@ -116,15 +127,15 @@ final class DesktopPortal {
 			request.set(path.getPath());
 			Long early = responses.get(path.getPath());
 			if (early != null) {
-				sink.success(answer(early));
+				answers.accept(answer(early));
 			}
 		}
 		catch (DBusExecutionException ex) {
 			// the bus's error, e.g. ServiceUnknown when no portal runs
-			sink.success(new Answer(false, ex.getClass().getSimpleName() + ": " + ex.getMessage()));
+			answers.accept(new Answer(false, ex.getClass().getSimpleName() + ": " + ex.getMessage()));
 		}
 		catch (DBusException | RuntimeException ex) {
-			sink.success(new Answer(false, "the portal could not be asked: " + ex.getMessage()));
+			answers.accept(new Answer(false, "the portal could not be asked: " + ex.getMessage()));
 		}
 	}
 
