@@ -31,6 +31,18 @@ export function updateLine(update: UpdateView | null): string | null {
   }
 }
 
+/** The header's line about an installation whose own Java lacks security fixes (server ADR 0069), null when it is current. */
+export function javaLine(update: UpdateView | null): string | null {
+  if (!update?.java || update.state === 'needs-installer' || update.state === 'next-start') {
+    return null;
+  }
+  const versions = { running: update.java.running, latest: update.java.latest };
+  if (update.java.nextStart) {
+    return t('update.javaNextStart', versions);
+  }
+  return update.installers === null ? t('update.javaImage', versions) : t('update.javaInstaller', versions);
+}
+
 /** The Status tab's note after an update, such as "Updated to 0.9.0 at 04:12". */
 export function updatedText(update: UpdateView | null, locale?: string): string | null {
   if (update === null || update.updatedAt === null) {

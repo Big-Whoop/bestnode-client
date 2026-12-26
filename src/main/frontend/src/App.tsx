@@ -7,7 +7,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
 import { maintenanceAction, maintenanceLine } from '@/lib/maintenance';
-import { updateLine } from '@/lib/update';
+import { javaLine, updateLine } from '@/lib/update';
 import type { ConnectionState, MaintenanceNotice, UpdateView } from '@/lib/types';
 import { active, connectTarget, describe, disconnectAction, tokenRefused, tone } from '@/lib/connection';
 import { useLive } from '@/lib/live';
@@ -70,6 +70,27 @@ function UpdateBanner({ update }: { update: UpdateView | null }) {
       )}
       {update.state === 'undone' && update.undone && <span className="text-muted-foreground">: {update.undone.reason}</span>}
       {error && <span className="text-danger">{error}</span>}
+    </div>
+  );
+}
+
+/** The line about an installation whose own Java is outdated, with the installer's link where there is one. */
+function JavaBanner({ update }: { update: UpdateView | null }) {
+  const line = javaLine(update);
+  if (update === null || line === null) {
+    return null;
+  }
+  return (
+    <div role="status" className="bg-card mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border px-3 py-2 text-sm">
+      <span className="text-warning">{line}</span>
+      {update.installers && !update.java?.nextStart && (
+        <>
+          <span className="text-muted-foreground">·</span>
+          <a href={update.installers} target="_blank" rel="noreferrer" className="text-link hover:underline">
+            {t('update.installer')}
+          </a>
+        </>
+      )}
     </div>
   );
 }
@@ -283,6 +304,7 @@ export function App() {
       </header>
       <MaintenanceBanner notice={live.maintenance} connection={connection} update={live.update} />
       <UpdateBanner update={live.update} />
+      <JavaBanner update={live.update} />
       <main>
         {settings === null ? (
           <p className="text-muted-foreground">{t('common.loading')}</p>

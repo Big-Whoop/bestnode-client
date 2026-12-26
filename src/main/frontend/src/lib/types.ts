@@ -115,7 +115,16 @@ export interface MaintenanceView {
   notice: MaintenanceNotice | null;
 }
 
+/** The installation's own Java, older than the newest release's (server ADR 0069). */
+export interface OutdatedJava {
+  running: string;
+  latest: string;
+  /** The AppImage was replaced: the newer Java runs from the next start. */
+  nextStart: boolean;
+}
+
 export interface UpdateView {
+  java: OutdatedJava | null;
   version: string;
   /** Whether this client can install updates: started by the installation's launcher. */
   installable: boolean;

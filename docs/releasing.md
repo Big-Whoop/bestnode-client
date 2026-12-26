@@ -13,7 +13,7 @@ themselves within a day, the others show it.
   Windows.
 - The protocol version in `gradle/libs.versions.toml` is the one the servers that should take this client speak
   (it goes into `update.json` as `protocol`).
-- The secret `BESTNODE_UPDATE_KEY` is set in the repository (below).
+- The secret `BESTNODE_UPDATE_KEY` is set in the environment `release` (below).
 
 ## Starting it
 
@@ -23,11 +23,9 @@ top-level Markdown, `.github/`), it dispatches `release.yml` with the next versi
 `MAJOR.MINOR` in `gradle/libs.versions.toml` changed since the last release, else the patch. The server's nightly
 runs at 03:30 UTC, so that a server release that needs this client finds it.
 
-By hand, either of (the dispatch from main comes with client PR #33):
-
-- **From main, without a tag:** *Actions → release → Run workflow* on `main`, with the version (`0.9.1`). The release
-  creates the tag `v0.9.1` on that commit. It is refused from another branch and when the tag exists already.
-- **With a tag:** push `v0.9.1` on the commit to release (`git tag v0.9.1 && git push origin v0.9.1`).
+By hand: *Actions → release → Run workflow* on `main`, with the version (`0.9.1`). The release creates the tag `v0.9.1`
+on that commit. It is refused from another branch and when the tag exists already. A pushed tag releases nothing
+(server ADR 0069): only `main` reaches the update key.
 
 A tag cannot be released twice. When a run fails, fix the cause on `main` and release the next patch version; delete
 a tag only if no release was created for it.
@@ -45,8 +43,9 @@ a tag only if no release was created for it.
    AppImage (appimagetool 1.9.1 and the static type-2 runtime, pinned by SHA-256); the AppImage is started as well.
    macOS refuses a bundle version starting with 0, so macOS packages count the major version from 1 (release 0.9.0
    is bundle version 1.9.0); file names keep the real version.
-3. **`release`**: `update.json` with version, date, runtime (25), protocol, the jar's and the AppImages' URL, SHA-256
-   and size, signed with Ed25519 over its canonical JSON (`json.dumps(manifest, sort_keys=True, separators=(",", ":"),
+3. **`release`**: `update.json` with version, date, runtime (25), the Java its packages and images bring along
+   (`runtimeVersion`, the oldest among them, so that an installation with an older one says so), protocol, the jar's
+   and the AppImages' URL, SHA-256 and size, signed with Ed25519 over its canonical JSON (`json.dumps(manifest, sort_keys=True, separators=(",", ":"),
    ensure_ascii=False)` without `signature`); `SHA256SUMS`; then the GitHub release with generated notes.
 
 The release's files:
@@ -70,18 +69,11 @@ The release's files:
 
 ## The update key
 
-`update.json` is signed with BestNode's Ed25519 update key. The **public** half is compiled into the client
-(`UpdateProperties.BESTNODE_KEY`); `bestnode.update.public-key` overrides it, only for tests. The **private** half, PEM,
-is the repository secret `BESTNODE_UPDATE_KEY`, set by Peter; it exists nowhere else in the repository or in CI logs.
+`update.json` is signed with BestNode's Ed25519 update key. The **public** halves of the keys a client trusts are compiled
+into it (`UpdateProperties.BESTNODE_KEYS`); `bestnode.update.public-key` overrides them, only for tests. The **private**
+half of the one that signs, PEM, is the secret `BESTNODE_UPDATE_KEY` of the environment `release`, which only `main` may
+use; it is in neither the repository nor CI logs.
 
-A new key pair (only if the key is lost or leaked):
-
-```sh
-openssl genpkey -algorithm ed25519 -out update-key.pem   # private, PEM: becomes the secret, then delete the file
-openssl pkey -in update-key.pem -pubout                     # public, PEM: its middle line is BESTNODE_KEY
-```
-
-Installed clients only trust the key they were built with. To change it, release a version that has the new public
-key compiled in while the old secret still signs; only after clients have taken it, switch the secret. With a leaked
-key, whoever can also change the release files can sign an update that every client installs: replace it at once and
-say so in the release notes.
+Making a key, putting it in place and changing it: the server's `docs/security-check.md`, "The update key", and its
+script `docs/github/update-key.sh`, which only Peter runs. With a leaked key, whoever can also change the release files
+can sign an update that every client installs: replace it at once and say so in the release notes.

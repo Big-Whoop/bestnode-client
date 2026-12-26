@@ -9,6 +9,7 @@ import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -29,13 +30,14 @@ import tools.jackson.databind.json.JsonMapper;
  * @param version the release's version, {@code 0.9.0}
  * @param published when it was published
  * @param runtime the Java feature version it needs
+ * @param java the Java version the release's installations bring along, {@code null} before 1.1 (server ADR 0069)
  * @param protocol the protocol version it speaks
  * @param jar the client jar
  * @param appImages the Linux AppImages by architecture ({@code x86_64}, {@code aarch64}), for a new runtime
  * @param notes the release notes
  */
-public record Manifest(String version, Instant published, int runtime, String protocol, Download jar,
-		Map<String, Download> appImages, URI notes) {
+public record Manifest(String version, Instant published, int runtime, Runtime.Version java, String protocol,
+		Download jar, Map<String, Download> appImages, URI notes) {
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -45,11 +47,11 @@ public record Manifest(String version, Instant published, int runtime, String pr
 	static final int MAX_BYTES = 64 * 1024;
 
 	/**
-	 * The manifest in the bytes, if its signature verifies with the key.
+	 * The manifest in the bytes, if its signature verifies with one of the keys.
 	 *
 	 * @throws UpdateException naming what is wrong with it
 	 */
-	static Manifest verified(byte[] bytes, PublicKey key) {
+	static Manifest verified(byte[] bytes, List<PublicKey> keys) {
 		JsonNode root;
 		try {
 			root = JSON.readTree(bytes);
@@ -69,22 +71,32 @@ public record Manifest(String version, Instant published, int runtime, String pr
 		}
 		StringBuilder canonical = new StringBuilder();
 		write(root, canonical, true);
-		try {
-			Signature verifier = Signature.getInstance("Ed25519");
-			verifier.initVerify(key);
-			verifier.update(canonical.toString().getBytes(StandardCharsets.UTF_8));
-			if (!verifier.verify(signature)) {
-				throw new UpdateException("the update manifest's signature does not verify");
-			}
-		}
-		catch (GeneralSecurityException ex) {
-			throw new UpdateException("the update manifest's signature does not verify: " + ex.getMessage(), ex);
+		byte[] signed = canonical.toString().getBytes(StandardCharsets.UTF_8);
+		if (keys.stream().noneMatch(key -> signedBy(key, signed, signature))) {
+			throw new UpdateException("the update manifest's signature does not verify");
 		}
 		return of(root);
 	}
 
-	/** BestNode's public update key from its PEM text or its Base64. */
-	static PublicKey key(String text) {
+	private static boolean signedBy(PublicKey key, byte[] signed, byte[] signature) {
+		try {
+			Signature verifier = Signature.getInstance("Ed25519");
+			verifier.initVerify(key);
+			verifier.update(signed);
+			return verifier.verify(signature);
+		}
+		catch (GeneralSecurityException ex) {
+			// a signature of the wrong length is no signature of this key
+			return false;
+		}
+	}
+
+	/** The public update keys, separated by commas, each its PEM text or its Base64. */
+	static List<PublicKey> keys(String text) {
+		return Arrays.stream(text.split(",")).map(Manifest::key).toList();
+	}
+
+	private static PublicKey key(String text) {
 		String base64 = text.replaceAll("-----[A-Z ]+-----", "").replaceAll("\\s", "");
 		try {
 			return KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(Base64.getDecoder()
@@ -182,9 +194,28 @@ public record Manifest(String version, Instant published, int runtime, String pr
 		for (String arch : images.propertyNames()) {
 			appImages.put(arch, download(images.get(arch), "appimage." + arch));
 		}
-		return new Manifest(version, published, runtime, root.path("protocol").asString(""),
+		return new Manifest(version, published, runtime, java(root.path("runtimeVersion").asString(null)), root.path("protocol").asString(""),
 				download(root.path("jar"), "jar"), Map.copyOf(appImages),
 				Optional.ofNullable(root.path("notes").asString(null)).map(URI::create).orElse(null));
+	}
+
+	private static Runtime.Version java(String text) {
+		try {
+			return text == null ? null : Runtime.Version.parse(text);
+		}
+		catch (IllegalArgumentException ex) {
+			throw new UpdateException("the update manifest's runtimeVersion is no Java version: " + text, ex);
+		}
+	}
+
+	/** Whether the release's installations bring a newer Java than the running one, down to the security patch. */
+	boolean newerJavaThan(Runtime.Version running) {
+		return java != null && Arrays.compare(numbers(java), numbers(running)) > 0;
+	}
+
+	/** The version numbers alone, without the build and what vendors append to it. */
+	private static int[] numbers(Runtime.Version version) {
+		return version.version().stream().mapToInt(Integer::intValue).toArray();
 	}
 
 	private static Download download(JsonNode node, String name) {

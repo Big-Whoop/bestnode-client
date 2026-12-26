@@ -200,6 +200,28 @@ class UpdatesApplicationTests {
 	}
 
 	@Test
+	void tellsOfAnOutdatedJavaAlsoWithoutANewerClient() {
+		String feature = Integer.toString(Runtime.version().feature());
+		String current = manifest("0.0.1", 25, sha256(JAR), JAR.length);
+		MANIFEST.set(TestKeys.signed(current.replace("\"runtime\": 25,",
+				"\"runtime\": 25, \"runtimeVersion\": \"" + feature + ".0.99\","), TestKeys.KEY));
+		checked();
+		assertThat(updates.view().state()).isEqualTo(Updates.State.CURRENT);
+		assertThat(updates.view().java().latest()).isEqualTo(feature + ".0.99");
+		assertThat(updates.view().java().nextStart()).isFalse();
+
+		// the user's own Java is not the installation's
+		LAUNCHER.present(false);
+		checked();
+		assertThat(updates.view().java()).isNull();
+
+		LAUNCHER.present(true);
+		MANIFEST.set(TestKeys.signed(current, TestKeys.KEY));
+		checked();
+		assertThat(updates.view().java()).isNull();
+	}
+
+	@Test
 	void onlyShowsAVersionWithoutTheLauncher() {
 		LAUNCHER.present(false);
 		MANIFEST.set(TestKeys.signed(manifest("9.5.0", 25, sha256(JAR), JAR.length), TestKeys.KEY));

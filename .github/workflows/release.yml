@@ -1,14 +1,12 @@
 name: release
 
-# F25 (server ADR 0038, 0041): on a tag v*, the jar is built and tested on llmb (only there the protocol is
+# F25 (server ADR 0038, 0041): dispatched from main with a version, the jar is built and tested on llmb (only there the protocol is
 # reachable, server ADR 0020); GitHub-hosted runners package it with jpackage and a jlink runtime, start each
 # package headless and check /api/ping, and the release gets the installers, the AppImages, the portable .tar.gz,
 # the jar, SHA256SUMS and update.json signed with BestNode's update key; the container image (F31) goes to ghcr.io for
 # amd64 and arm64, signed with cosign. Pull requests do not run this.
 on:
-  push:
-    tags: ['v*']
-  # the same from main without a tag (agents cannot push tags): the release creates the tag v<version> on this commit
+  # no release from a pushed tag: only main reaches the update key (server ADR 0069); the release creates the tag
   workflow_dispatch:
     inputs:
       version:
@@ -42,22 +40,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - id: version
-        name: Version from the tag or the dispatch
+        name: Version from the dispatch
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           # a release is MAJOR.MINOR.PATCH and nothing else: installed clients take releases/latest as an update,
           # so a pre-release tag must not become one, and jpackage refuses suffixes on Windows
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            [ "$GITHUB_REF_NAME" = main ] || { echo "a release is dispatched from main only"; exit 1; }
-            version="$INPUT_VERSION"
-          else
-            version="${GITHUB_REF_NAME#v}"
-          fi
+          [ "$GITHUB_REF_NAME" = main ] || { echo "a release is dispatched from main only"; exit 1; }
+          version="$INPUT_VERSION"
           if ! [[ "$version" =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; then
             echo "the version $version is not MAJOR.MINOR.PATCH"; exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
             echo "the tag v$version exists already: release another version"; exit 1
           fi
           protocol=$(sed -n 's/^bestnode-protocol = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
@@ -68,6 +62,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          verify-signature: true
           cache: gradle
       - env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -121,8 +116,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          verify-signature: true
+          # a runner's cached Java can lack the last security fixes, and this one goes into the installations
+          check-latest: true
       - name: Runtime
         run: jlink --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --output runtime
+      - name: The Java this package brings along (server ADR 0069)
+        run: |
+          mkdir -p java
+          sed -n 's/^JAVA_VERSION="\([0-9.]*\)".*/\1/p' runtime/release > "java/${{ matrix.system }}-${{ matrix.arch }}"
+          grep -E '^25(\.[0-9]+)*$' java/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: java-${{ matrix.system }}-${{ matrix.arch }}
+          path: java/
       - name: macOS icon
         if: matrix.system == 'macos'
         run: |
@@ -294,6 +301,17 @@ jobs:
           mkdir -p digests
           jq -r '."containerimage.digest"' metadata.json > "digests/$ARCH"
           grep -E '^sha256:[0-9a-f]{64}$' "digests/$ARCH"
+      - name: The Java this image brings along (server ADR 0069)
+        run: |
+          mkdir -p java
+          digest=$(cat "digests/$ARCH")
+          docker run --rm --entrypoint java "$IMAGE@$digest" -XshowSettings:properties -version 2>&1 \
+            | sed -n 's/^ *java\.version = \([0-9.]*\).*/\1/p' > "java/image-$ARCH"
+          grep -E '^25(\.[0-9]+)*$' "java/image-$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: java-image-${{ matrix.arch }}
+          path: java/
       - uses: actions/upload-artifact@v4
         with:
           name: digest-${{ matrix.arch }}
@@ -302,6 +320,8 @@ jobs:
   release:
     needs: [jar, package, image]
     runs-on: ubuntu-24.04
+    # the update key belongs to this environment, which only main may use (server ADR 0069)
+    environment: release
     permissions:
       contents: write
     env:
@@ -327,6 +347,11 @@ jobs:
           grep -q "bestnode-client:\${BESTNODE_VERSION:-$VERSION}" release/compose.yaml
           tar -C container -czf release/bestnode-client-quadlet.tar.gz quadlet
           ls -l release
+          # the oldest Java of the packages and images: clients on an older one ask for a new one, which must bring it
+          java=$(cat artifacts/java-*/* | sort -V | head -n 1)
+          [ "$(cat artifacts/java-*/* | wc -l)" = 7 ] || { echo "not every package and image named its Java"; exit 1; }
+          echo "the installations bring Java $java"
+          echo "JAVA_BUNDLED=$java" >> "$GITHUB_ENV"
       - name: Signed update.json (server ADR 0041)
         env:
           UPDATE_KEY: ${{ secrets.BESTNODE_UPDATE_KEY }}
@@ -346,6 +371,7 @@ jobs:
               "version": version,
               "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "runtime": 25,
+              "runtimeVersion": os.environ["JAVA_BUNDLED"],
               "protocol": os.environ["PROTOCOL"],
               "jar": file(f"bestnode-client-{version}.jar"),
               "appimage": {arch: file(f"BestNode-Client-{version}-{arch}.AppImage") for arch in ("x86_64", "aarch64")},
@@ -369,9 +395,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # dispatched: the release creates the tag on the built commit, so it must still not exist (a tag pushed
+          # the release creates the tag on the built commit, so it must still not exist (a tag pushed
           # meanwhile would make gh attach the release to it and ignore --target)
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && gh api "repos/$REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
+          if gh api "repos/$REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
             echo "the tag v$VERSION appeared while the release was built"; exit 1
           fi
           gh release create "v$VERSION" release/* --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "BestNode client $VERSION" --generate-notes
@@ -422,7 +448,6 @@ jobs:
         run: cosign sign --yes --recursive "$IMAGE@$DIGEST"
       - name: The signature verifies as the README says
         run: |
-          # a tag or a dispatch from main: both are this repository's release workflow
           cosign verify "$IMAGE@$DIGEST" \
-            --certificate-identity-regexp "^https://github.com/$GITHUB_REPOSITORY/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9.]+)$" \
+            --certificate-identity-regexp "^https://github.com/$GITHUB_REPOSITORY/\.github/workflows/release\.yml@refs/heads/main$" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
