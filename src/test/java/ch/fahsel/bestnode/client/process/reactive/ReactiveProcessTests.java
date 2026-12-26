@@ -96,6 +96,20 @@ class ReactiveProcessTests {
 		}
 	}
 
+	/**
+	 * ADR 1011: as many silent processes as the machine has CPUs would stop every virtual thread of the client after 30 s
+	 * if virtual threads read their output.
+	 */
+	@Test
+	void readsTheOutputOnPlatformThreads() {
+		ReactiveProcess process = runner.start(helper("echo"));
+		process.send("quit");
+
+		List<Boolean> virtual = process.output().map(line -> Thread.currentThread().isVirtual()).collectList().block(WAIT);
+
+		assertThat(virtual).containsExactly(false);
+	}
+
 	@Test
 	void conversesOverStdinInOrder() {
 		ReactiveProcess process = runner.start(helper("echo"));

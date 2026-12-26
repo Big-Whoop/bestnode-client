@@ -647,6 +647,23 @@ class GamesTests {
 		assertThat(all).filteredOn(End.class::isInstance).isEmpty();
 	}
 
+	/** F53: the server ended the held game while the client was away, so it does not assign the seat again. */
+	@Test
+	void aHeldSeatThatIsNotAssignedAgainEndsAfterItsLongerTimeout() {
+		play(FakeEngines.engine("fake"));
+		server.tryEmitNext(assign(Color.WHITE, Notation.START_FEN));
+		next(Ready.class);
+		server.tryEmitNext(new Hold(GAME, Color.WHITE));
+		await().atMost(WAIT).until(() -> games.held(GAME, Color.WHITE));
+		assertThat(games.holding().blockFirst(WAIT)).isTrue();
+
+		signIns.tryEmitNext(1L);
+
+		assertThat(poll(Duration.ofSeconds(4))).isNull();
+		assertThat(next(End.class).reason()).contains("did not assign the seat again within 6 s");
+		await().atMost(WAIT).until(() -> Boolean.FALSE.equals(games.holding().blockFirst(WAIT)));
+	}
+
 	@Test
 	void aHeldSeatReleasedByItsOwnerEndsAndItsEngineQuits() {
 		Path log = directory.resolve("received");
@@ -756,7 +773,7 @@ class GamesTests {
 			}
 		};
 		return new Games(new EngineLauncher(runner, () -> engines), () -> engines, machineLimits,
-				new PlayProperties(Duration.ofMillis(100), Duration.ofSeconds(2)), local);
+				new PlayProperties(Duration.ofMillis(100), Duration.ofSeconds(2), Duration.ofSeconds(6)), local);
 	}
 
 	private static Assign assign(Color color, String fen) {

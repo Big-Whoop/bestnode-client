@@ -235,6 +235,22 @@ public class Connections implements SmartLifecycle {
 		return notices.asFlux();
 	}
 
+	/**
+	 * Completes once the games can be let end before a disconnect (F53): none is played, or the client is connected and
+	 * none is held by a pause of the server. A disconnect while the server is away, or while it holds a game for an
+	 * update, would end the games and unload their engines. A client that no longer connects need not wait.
+	 */
+	public Mono<Void> undisturbed() {
+		Flux<Playing> playing = Flux.combineLatest(games(), link.holding(),
+				(games, holding) -> new Playing(!games.isEmpty(), holding));
+		return Flux.combineLatest(states(), playing, (state, now) -> !state.active() || !now.holding()
+				&& (!now.games() || state.phase() == ConnectionState.Phase.CONNECTED
+						|| state.phase() == ConnectionState.Phase.DISCONNECTING))
+			.filter(Boolean::booleanValue)
+			.next()
+			.then();
+	}
+
 	/** The games the client plays now, whenever they change. */
 	public Flux<List<ServerLink.GameView>> games() {
 		return link.games();
@@ -579,6 +595,10 @@ public class Connections implements SmartLifecycle {
 	 * @param signInOnly whether the authorization ends it, without connecting (F25)
 	 */
 	private record Command(ServersProperties.Server server, boolean connect, boolean authorize, boolean signInOnly) {
+	}
+
+	/** Whether games are played now, and whether any of them is held by the server. */
+	private record Playing(boolean games, boolean holding) {
 	}
 
 	/** A server the client may connect to, and the name it plays under there. */

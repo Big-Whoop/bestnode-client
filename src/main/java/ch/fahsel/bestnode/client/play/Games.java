@@ -62,8 +62,9 @@ import reactor.core.publisher.Sinks;
  * again within {@code bestnode.reassign-timeout} (30 s) after a sign-in ends.
  *
  * <p>A seat told to {@code hold} by an admin's pause (F24) stops pondering and keeps its engine until the next
- * {@code go} or {@code end}, without the reassign timeout, across lost connections and server restarts; its owner can
- * release it, which ends the seat.
+ * {@code go} or {@code end}, across lost connections and server restarts, also those of an update (F53); after a
+ * sign-in it waits {@code bestnode.held-reassign-timeout} (5 min) for its assign. Its owner can release it, which ends
+ * the seat.
  */
 @Component
 public class Games {
@@ -98,6 +99,9 @@ public class Games {
 
 	/** The seats held by an admin's pause (F24), with what releases each; for the web UI. */
 	private final Map<Seat, Sinks.One<String>> held = new ConcurrentHashMap<>();
+
+	/** Whether any seat is held, whenever that may have changed (F53). */
+	private final Sinks.Many<Boolean> holding = Sinks.many().replay().latestOrDefault(false);
 
 	/** The UCI {@code id name} each engine reported when it was read last, by key (F23); kept in memory only. */
 	private final Map<String, String> idNames = new ConcurrentHashMap<>();
@@ -151,6 +155,15 @@ public class Games {
 	/** Whether the seat is held by an admin's pause (F24). */
 	public boolean held(UUID gameId, Color color) {
 		return held.containsKey(new Seat(gameId, color));
+	}
+
+	/** Whether any seat is held by a pause, now and whenever that changes (F53). */
+	public Flux<Boolean> holding() {
+		return holding.asFlux().distinctUntilChanged();
+	}
+
+	private synchronized void heldChanged() {
+		holding.tryEmitNext(!held.isEmpty());
 	}
 
 	/**
@@ -416,6 +429,7 @@ public class Games {
 												engineName);
 									}
 									held.put(seat, release);
+									heldChanged();
 								}
 								// a go for the position of the last one is answered again, not searched again
 								case Go go -> {
@@ -454,19 +468,26 @@ public class Games {
 				.doFinally(signal -> {
 					done.tryEmitEmpty();
 					held.remove(seat, release);
+					heldChanged();
 				});
 			Mono<SeatMessage> exited = engine.run()
 				.then(Mono.defer(() -> ended.get() ? Mono.<SeatMessage>empty()
 						: Mono.just(end(assign, engine.name() + " exited during the game"))))
 				.takeUntilOther(done.asMono());
 			// After a sign-in the seat waits for its assign; one that does not come means the game is over for it.
-			// A held seat waits as long as it takes (F24).
+			// A held seat waits longer (F24): the server assigns it again also while its pause lasts, but may take a
+			// while after an update (F53). Without an assign the server has ended the game meanwhile.
 			Flux<SeatMessage> orphaned = Flux.merge(signIns.map(signIn -> Boolean.TRUE),
 					again.asFlux().map(ready -> Boolean.FALSE))
-				.switchMap(waiting -> waiting && !holding.get() ? Mono.delay(properties.reassignTimeout())
-					.map(late -> end(assign, "the server did not assign the seat again within "
-							+ properties.reassignTimeout().toSeconds() + " s after the sign-in"))
-						: Mono.<SeatMessage>empty());
+				.switchMap(waiting -> {
+					if (!waiting) {
+						return Mono.<SeatMessage>empty();
+					}
+					Duration limit = holding.get() ? properties.heldReassignTimeout() : properties.reassignTimeout();
+					return Mono.delay(limit)
+						.map(late -> end(assign, "the server did not assign the seat again within " + limit.toSeconds()
+								+ " s after the sign-in"));
+				});
 			Mono<SeatMessage> released = release.asMono().map(reason -> {
 				LOG.info("Game {}: the held seat of {} is released: {}", assign.gameId(), engineName, reason);
 				return end(assign, reason);
@@ -740,6 +761,7 @@ public class Games {
 	private void unhold(Seat seat, Sinks.One<String> release, AtomicBoolean holding) {
 		if (holding.getAndSet(false)) {
 			held.remove(seat, release);
+			heldChanged();
 		}
 	}
 

@@ -310,6 +310,7 @@ Further settings, all with defaults that need no change:
 | `bestnode.update.check` | `true` | `false`: never look for updates |
 | `bestnode.tray.enabled` | `true` | `false`: no tray icon (the General tab switches it too) |
 | `bestnode.reassign-timeout` | `30s` | how long an engine waits for its seat after a lost connection |
+| `bestnode.held-reassign-timeout` | `5m` | the same for a game the server holds, for example while it updates |
 
 `src/main/resources/application.yml` holds the technical settings (UCI timeouts, the process environment); they
 can be overridden by command-line arguments (`--bestnode.ui.port=8358`), environment variables

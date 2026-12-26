@@ -68,6 +68,8 @@ public final class ReactiveProcess implements RunningProcess {
 
 	private final Scheduler scheduler;
 
+	private final Scheduler pipes;
+
 	private final Predicate<String> withheld;
 
 	private final AtomicBoolean subscribed = new AtomicBoolean();
@@ -92,13 +94,16 @@ public final class ReactiveProcess implements RunningProcess {
 
 	/**
 	 * @param request what to start
-	 * @param scheduler where the pipes are read and written, backed by virtual threads
+	 * @param scheduler where the process is started and written to, backed by virtual threads
+	 * @param pipes where its output is read, backed by platform threads: such a read holds its thread for as long as
+	 *        the process is silent (ADR 1011)
 	 * @param withheld the inherited environment variables, by name, that the process does not get; what the request
 	 *        sets itself is put in afterwards and stays, whatever its name
 	 */
-	public ReactiveProcess(ProcessRequest request, Scheduler scheduler, Predicate<String> withheld) {
+	public ReactiveProcess(ProcessRequest request, Scheduler scheduler, Scheduler pipes, Predicate<String> withheld) {
 		this.request = request;
 		this.scheduler = scheduler;
+		this.pipes = pipes;
 		this.withheld = withheld;
 		// the executable's name without its extension, so the logger is a plain dotted name that a
 		// logging.level key can address: ch.fahsel.bestnode.client.process.output.stockfish, not stockfish.exe
@@ -189,7 +194,7 @@ public final class ReactiveProcess implements RunningProcess {
 		// the merge can only complete once its subscription to every branch has returned
 		return Flux.merge(deadline(process).takeUntilOther(exited).then(Mono.<String>empty()),
 				writer(process).takeUntilOther(exited).then(Mono.<String>empty()),
-				lines(process, exited).subscribeOn(scheduler));
+				lines(process, exited).subscribeOn(pipes));
 	}
 
 	/** The end of a process that runs past its timeout; none for a process without one. */
@@ -219,7 +224,7 @@ public final class ReactiveProcess implements RunningProcess {
 	 * The lines until the pipe ends, or until a moment after the process did: a process the child
 	 * started detached, or one the kill after the deadline did not reach, may keep the pipe open
 	 * after the exit, and the end must not wait for it. The exit is the end, the pipe is not; the
-	 * thread reading the pipe stays blocked until whoever holds it lets go, and is a virtual one.
+	 * thread reading the pipe stays blocked until whoever holds it lets go, and is a daemon.
 	 */
 	private Flux<String> lines(Process process, Mono<Process> exited) {
 		BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), request.charset()));

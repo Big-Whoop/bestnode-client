@@ -9,9 +9,20 @@ import ch.fahsel.bestnode.client.link.Connections;
 import ch.fahsel.bestnode.client.link.FakeServer;
 import ch.fahsel.bestnode.client.selfplay.FakeEnginesProperties;
 import ch.fahsel.bestnode.client.settings.SettingsConflictException;
+import ch.fahsel.bestnode.protocol.Assign;
+import ch.fahsel.bestnode.protocol.BestMove;
+import ch.fahsel.bestnode.protocol.Color;
+import ch.fahsel.bestnode.protocol.End;
 import ch.fahsel.bestnode.protocol.Engines;
+import ch.fahsel.bestnode.protocol.Go;
 import ch.fahsel.bestnode.protocol.Hello;
+import ch.fahsel.bestnode.protocol.Hold;
 import ch.fahsel.bestnode.protocol.Maintenance;
+import ch.fahsel.bestnode.protocol.Notation;
+import ch.fahsel.bestnode.protocol.Ready;
+import ch.fahsel.bestnode.protocol.Result;
+import ch.fahsel.bestnode.protocol.Termination;
+import ch.fahsel.bestnode.protocol.TimeControl;
 import ch.fahsel.bestnode.protocol.Version;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -23,7 +34,9 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -189,6 +202,48 @@ class UpdatesApplicationTests {
 		Files.delete(APP.resolve(Updates.RECONNECT));
 		Files.delete(APP.resolve(Updates.LAST_AUTO));
 		connections.disconnect(false);
+	}
+
+	/** F53: an engine the server holds for its own update keeps its hash; the client's update waits. */
+	@Test
+	void waitsWithAnAutomaticUpdateWhileTheServerHoldsAGameAndWhileItIsAway() throws IOException {
+		updates.automatic(true).block(Duration.ofSeconds(5));
+		Files.deleteIfExists(APP.resolve(Updates.LAST_AUTO));
+		MANIFEST.set(TestKeys.signed(manifest("9.7.0", 25, sha256(JAR), JAR.length), TestKeys.KEY));
+		UUID game = UUID.randomUUID();
+		connections.connect("play");
+		signIn();
+		PLAY.send(new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		PLAY.next(Ready.class, Duration.ofSeconds(10));
+		PLAY.send(new Hold(game, Color.WHITE));
+		await().atMost(Duration.ofSeconds(10)).until(() -> Boolean.TRUE.equals(connections.undisturbed().thenReturn(false)
+			.timeout(Duration.ofMillis(200), Mono.just(true)).block()));
+
+		updates.checkNow();
+		await().atMost(Duration.ofSeconds(10)).until(() -> updates.view().state() == Updates.State.INSTALLING);
+		// the server restarts and is back
+		PLAY.refuse(1001, "the server updates");
+		signIn();
+		assertThat(LAUNCHER.switches).as("held").isEmpty();
+		PLAY.send(new Assign(game, Color.WHITE, "fake", Notation.START_FEN, new TimeControl(60_000, 0), "x"));
+		PLAY.next(Ready.class, Duration.ofSeconds(10));
+		assertThat(LAUNCHER.switches).as("still held").isEmpty();
+		PLAY.send(new Go(game, Color.WHITE, List.of(), 60_000, 60_000, 0, 0));
+		PLAY.next(BestMove.class, Duration.ofSeconds(10));
+		assertThat(LAUNCHER.switches).as("the game goes on to its end").isEmpty();
+
+		PLAY.send(new End(game, Color.WHITE, Result.DRAW, Termination.NORMAL, "stalemate"));
+
+		await().atMost(Duration.ofSeconds(10)).until(() -> LAUNCHER.switches.size() == 1);
+		Files.deleteIfExists(APP.resolve(Updates.RECONNECT));
+		Files.deleteIfExists(APP.resolve(Updates.LAST_AUTO));
+		connections.disconnect(false);
+	}
+
+	private static void signIn() {
+		PLAY.next(Hello.class, Duration.ofSeconds(15));
+		PLAY.send(new Hello(Version.current(), "bestnode-server", null, null));
+		PLAY.next(Engines.class, Duration.ofSeconds(10));
 	}
 
 	@Test

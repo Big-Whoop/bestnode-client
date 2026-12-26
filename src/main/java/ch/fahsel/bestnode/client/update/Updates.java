@@ -689,7 +689,9 @@ public class Updates implements SmartLifecycle {
 				? machine.mark(folder.resolve(from).resolve(DECLINED), clock.instant().toString()).then()
 				: target != null ? machine.deleteTree(folder.resolve(target).resolve(DECLINED)) : Mono.<Void>empty())
 			.then(choose(target));
-		return drained.then(marked)
+		// a held game is waited for with its engine, one the server is away from as well (F53)
+		Mono<Void> undisturbed = job.automatic() ? connections.undisturbed() : Mono.empty();
+		return undisturbed.then(drained).then(marked)
 			.then(server == null ? Mono.empty() : machine.mark(folder.resolve(RECONNECT), server).then())
 			.then(job.automatic() ? machine.mark(folder.resolve(LAST_AUTO), clock.instant().toString()).then()
 					: Mono.empty())
