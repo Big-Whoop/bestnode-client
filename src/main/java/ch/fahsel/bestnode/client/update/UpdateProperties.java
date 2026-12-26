@@ -24,9 +24,11 @@ public record UpdateProperties(@DefaultValue("true") boolean check, URI url, Str
 
 	/**
 	 * BestNode's update keys, the public halves, separated by commas: a manifest counts when one of them signed it
-	 * (server ADR 0069). The first (Peter's, 2026-12-14) signs releases; a backup key, kept offline, joins it here.
+	 * (server ADR 0069). The first (Peter's, 2026-12-14) signs releases; the second is the backup
+	 * key, kept offline.
 	 */
-	public static final String BESTNODE_KEYS = "MCowBQYDK2VwAyEAIerYLyjUOWRrRbHD2Xt1E7pGYScfqUGqUCzLK92JNcQ=";
+	public static final String BESTNODE_KEYS = "MCowBQYDK2VwAyEAIerYLyjUOWRrRbHD2Xt1E7pGYScfqUGqUCzLK92JNcQ=,"
+			+ "MCowBQYDK2VwAyEAawYny9Gb1DbFsp5s1fzPQdEkKosz/bEBWvwaiBqeR/E=";
 
 	public UpdateProperties {
 		publicKey = publicKey == null || publicKey.isBlank() ? BESTNODE_KEYS : publicKey;

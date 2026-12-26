@@ -55,7 +55,7 @@ class ManifestTests {
 
 	@Test
 	void theCompiledInKeysAreKeys() {
-		assertThat(Manifest.keys(UpdateProperties.BESTNODE_KEYS)).isNotEmpty();
+		assertThat(Manifest.keys(UpdateProperties.BESTNODE_KEYS)).hasSize(2);
 	}
 
 	@Test
