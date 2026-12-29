@@ -30,6 +30,14 @@ on that commit. It is refused from another branch and when the tag exists alread
 A tag cannot be released twice. When a run fails, fix the cause on `main` and release the next patch version; delete
 a tag only if no release was created for it.
 
+## The Java it uses
+
+Every build and package uses exactly the Temurin JDKs whose SHA-256 is in `.github/actions/pinned-java/temurin.sha256`,
+so a break-in at the supplier cannot change a release (server ADR 0069). For a newer Java, replace the five lines, one
+per system, in a pull request: the checksums come from Adoptium's release page and are compared with an independent
+list (nixpkgs, Homebrew, Scoop) where it has the file. The pull request's `tray` job installs the new files on Windows
+and macOS. The image's Java is pinned by the digest in `container/Containerfile`.
+
 ## What the run does
 
 1. **`jar`** (on llmb, the only runner that reaches the protocol, server ADR 0020): `./gradlew build catalogueCheck`

@@ -58,11 +58,7 @@ jobs:
           [ -n "$protocol" ] || { echo "no bestnode-protocol version in gradle/libs.versions.toml"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "protocol=$protocol" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: gradle
+      - uses: ./.github/actions/pinned-java
       - env:
           VERSION: ${{ steps.version.outputs.version }}
         run: ./gradlew build catalogueCheck "-Pbestnode.version=$VERSION"
@@ -111,13 +107,7 @@ jobs:
         with:
           name: jars
           path: input
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-          verify-signature: true
-          # a runner's cached Java can lack the last security fixes, and this one goes into the installations
-          check-latest: true
+      - uses: ./.github/actions/pinned-java
       - name: Runtime
         run: jlink --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --output runtime
       - name: The Java this package brings along (server ADR 0069)
