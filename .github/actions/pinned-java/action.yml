@@ -35,7 +35,8 @@ runs:
         fi
         [ "$actual" = "$expected" ] || { echo "$file has the checksum $actual, not the pinned $expected"; exit 1; }
         case "$file" in
-          *.zip) unzip -q "$file" ;;
+          # Git Bash has no unzip, and its tar reads no zip: Windows' own does
+          *.zip) /c/Windows/System32/tar.exe -xf "$file" ;;
           *) tar -xzf "$file" ;;
         esac
         rm "$file"
