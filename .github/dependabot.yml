@@ -1,7 +1,37 @@
-# F31: the container base images are pinned by digest; Dependabot proposes the new digest when the image moves.
+# Server ADR 0069: Dependabot proposes, the daily security check (bestnode-server, docs/security-check.md) reads,
+# tests and merges. An ordinary version waits out the cooldown, in which a manipulated package is usually found; the
+# check does not wait for it when a release fixes a vulnerability that concerns BestNode.
 version: 2
 updates:
+  # F31: the container base images are pinned by digest; Dependabot proposes the new digest when the image moves
   - package-ecosystem: docker
     directory: /container
     schedule:
-      interval: weekly
+      interval: daily
+    cooldown:
+      default-days: 2
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    ignore:
+      # on Peter's Nexus, which Dependabot does not reach (server ADR 0020); raised with the protocol
+      - dependency-name: 'ch.fahsel.bestnode:*'
+    groups:
+      gradle:
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /src/main/frontend
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      npm:
+        patterns: ['*']
+        update-types: [minor, patch]

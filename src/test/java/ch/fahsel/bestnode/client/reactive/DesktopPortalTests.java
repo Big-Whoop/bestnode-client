@@ -21,6 +21,7 @@ import org.freedesktop.dbus.types.UInt32;
 import org.freedesktop.dbus.types.Variant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -82,7 +83,8 @@ class DesktopPortalTests {
 		assertThat(DesktopPortal.requestPath(":1.42")).isEqualTo("/org/freedesktop/portal/desktop/request/1_42/bestnode");
 	}
 
-	@Test
+	/** Repeated, as the signal and the return race each other: a second answer was dropped in about every fourth run. */
+	@RepeatedTest(10)
 	void opensWhenThePortalRespondsEvenBeforeItsReturn() throws DBusException {
 		FakePortal portal = portal(true, 0);
 

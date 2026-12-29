@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { UpdateView } from '@/lib/types';
-import { updatedText, updateLine } from './update';
+import { javaLine, updatedText, updateLine } from './update';
 
 const base: UpdateView = {
   version: '0.8.0',
@@ -19,6 +19,7 @@ const base: UpdateView = {
   installers: 'https://example.org/releases',
   bytes: 0,
   total: 0,
+  java: null,
 };
 
 describe('the update line', () => {
@@ -37,6 +38,15 @@ describe('the update line', () => {
     );
     expect(updateLine({ ...base, latest: null, state: 'current' })).toBeNull();
     expect(updateLine(null)).toBeNull();
+  });
+
+  it('says when the Java of the installation is outdated, unless the update asks for the installer anyway', () => {
+    const java = { running: '25.0.5', latest: '25.0.5.1', nextStart: false };
+    expect(javaLine(base)).toBeNull();
+    expect(javaLine({ ...base, java })).toContain('Java 25.0.5 ');
+    expect(javaLine({ ...base, java, installers: null })).toContain('image');
+    expect(javaLine({ ...base, java: { ...java, nextStart: true } })).toContain('next start');
+    expect(javaLine({ ...base, java, state: 'needs-installer' })).toBeNull();
   });
 
   it('says when this version was updated', () => {

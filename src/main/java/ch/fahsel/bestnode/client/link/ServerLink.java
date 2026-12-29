@@ -130,6 +130,11 @@ public class ServerLink {
 		return playing.asFlux();
 	}
 
+	/** Whether any seat is held by a pause of the server, now and whenever that changes (F53). */
+	public Flux<Boolean> holding() {
+		return games.holding();
+	}
+
 	private Mono<Void> connect(ServersProperties.Server server, List<EngineDescription> descriptions, Table table,
 			Consumer<Event> events) {
 		Settings.Announcement announcement = settings.announcement(server.id());

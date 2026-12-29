@@ -136,7 +136,7 @@ public final class FakeServer implements AutoCloseable {
 	}
 
 	/** Closes the connection with a close code, as a server that refuses the client does. */
-	void refuse(int code, String reason) {
+	public void refuse(int code, String reason) {
 		current.get().sendClose(code, reason).subscribe();
 	}
 

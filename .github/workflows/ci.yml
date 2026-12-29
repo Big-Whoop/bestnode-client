@@ -84,7 +84,7 @@ jobs:
           fi
       - run: ./gradlew catalogueCheck
         if: steps.catalogue.outputs.changed == 'true'
-      # F29: a pull request that changes the tray icon hands the jar to the tray job, which shows the icon on GitHub's
+      # F29: a pull request that changes the tray icon or the packages' Java hands the jar to the tray job, which shows the icon on GitHub's
       # Windows and macOS runners (free for this public repository) and keeps a screenshot of it.
       - name: Tray icon changed?
         id: tray
@@ -93,7 +93,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if git diff --name-only "$BASE...$HEAD" | grep -qE '/tray/|/reactive/(AwtTray|TrayIcons|TrayImages|TrayView)\.java$|^\.github/workflows/ci\.yml$'; then
+          if git diff --name-only "$BASE...$HEAD" | grep -qE '/tray/|/reactive/(AwtTray|TrayIcons|TrayImages|TrayView)\.java$|^\.github/workflows/ci\.yml$|^\.github/actions/'; then
             mkdir -p tray-jar
             find build/libs -name 'bestnode-client-*.jar' ! -name '*-plain.jar' -exec cp {} tray-jar/bestnode-client.jar \;
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -118,13 +118,12 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           name: tray-jar
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
+      # the Java of the packages (release.yml), so that a pull request shows whether it installs there
+      - uses: ./.github/actions/pinned-java
       - name: The client shows its icon
         run: |
           # as the installers start it: on macOS in the menu bar only, without a Dock icon (F29, ADR 1008)

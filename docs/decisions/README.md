@@ -17,3 +17,4 @@ so they never collide with the server's.
 | [1008](1008-tray-icon.md) | The tray icon: AWT on Windows and macOS, a StatusNotifierItem over D-Bus on Linux | accepted |
 | [1009](1009-container-mode.md) | In a container the client knows it, and the container is the machine | accepted |
 | [1010](1010-window-with-the-link.md) | A window shows the web UI's address when no browser opens; the AppImage's runtime has what D-Bus needs | accepted |
+| [1011](1011-engine-output-on-platform-threads.md) | An engine's output is read on a platform thread | accepted |

@@ -21,7 +21,7 @@ class ManifestTests {
 	@Test
 	void verifiesWithTheKey() {
 		Manifest manifest = Manifest.verified(TestKeys.signed(MANIFEST, TestKeys.KEY),
-				Manifest.key(TestKeys.publicPem(TestKeys.KEY)));
+				Manifest.keys(TestKeys.publicPem(TestKeys.KEY)));
 		assertThat(manifest.version()).isEqualTo("0.9.0");
 		assertThat(manifest.runtime()).isEqualTo(25);
 		assertThat(manifest.jar().size()).isEqualTo(41234567);
@@ -31,19 +31,47 @@ class ManifestTests {
 	@Test
 	void refusesAnotherKeyAndAChangedField() {
 		byte[] signed = TestKeys.signed(MANIFEST, TestKeys.OTHER);
-		assertThatThrownBy(() -> Manifest.verified(signed, Manifest.key(TestKeys.publicPem(TestKeys.KEY))))
+		assertThatThrownBy(() -> Manifest.verified(signed, Manifest.keys(TestKeys.publicPem(TestKeys.KEY))))
 			.isInstanceOf(UpdateException.class)
 			.hasMessageContaining("does not verify");
 
 		String tampered = new String(TestKeys.signed(MANIFEST, TestKeys.KEY), StandardCharsets.UTF_8)
 			.replace("41234567", "41234568");
 		assertThatThrownBy(() -> Manifest.verified(tampered.getBytes(StandardCharsets.UTF_8),
-				Manifest.key(TestKeys.publicPem(TestKeys.KEY))))
+				Manifest.keys(TestKeys.publicPem(TestKeys.KEY))))
 			.isInstanceOf(UpdateException.class)
 			.hasMessageContaining("does not verify");
 		assertThatThrownBy(() -> Manifest.verified("{\"version\":\"1.0.0\"}".getBytes(StandardCharsets.UTF_8),
-				Manifest.key(TestKeys.publicPem(TestKeys.KEY))))
+				Manifest.keys(TestKeys.publicPem(TestKeys.KEY))))
 			.hasMessageContaining("no signature");
+	}
+
+	@Test
+	void countsWhenEitherOfTwoKeysSigned() {
+		var keys = Manifest.keys(TestKeys.publicPem(TestKeys.KEY) + "," + TestKeys.publicPem(TestKeys.OTHER));
+		assertThat(Manifest.verified(TestKeys.signed(MANIFEST, TestKeys.KEY), keys).version()).isEqualTo("0.9.0");
+		assertThat(Manifest.verified(TestKeys.signed(MANIFEST, TestKeys.OTHER), keys).version()).isEqualTo("0.9.0");
+	}
+
+	@Test
+	void theCompiledInKeysAreKeys() {
+		assertThat(Manifest.keys(UpdateProperties.BESTNODE_KEYS)).hasSize(2);
+	}
+
+	@Test
+	void tellsANewerJavaDownToTheSecurityPatch() {
+		assertThat(bringing("25.0.5.1").newerJavaThan(Runtime.Version.parse("25.0.5+2-LTS"))).isTrue();
+		assertThat(bringing("25.0.5.1").newerJavaThan(Runtime.Version.parse("25.0.5.1+2-LTS"))).isFalse();
+		assertThat(bringing("25.0.5.1").newerJavaThan(Runtime.Version.parse("25.0.6"))).isFalse();
+		assertThat(Manifest.verified(TestKeys.signed(MANIFEST, TestKeys.KEY),
+				Manifest.keys(TestKeys.publicPem(TestKeys.KEY))).newerJavaThan(Runtime.Version.parse("25"))).isFalse();
+		assertThatThrownBy(() -> bringing("new")).isInstanceOf(UpdateException.class);
+	}
+
+	private static Manifest bringing(String java) {
+		return Manifest.verified(TestKeys.signed(MANIFEST.replace("\"runtime\": 25,",
+				"\"runtime\": 25, \"runtimeVersion\": \"" + java + "\","), TestKeys.KEY),
+				Manifest.keys(TestKeys.publicPem(TestKeys.KEY)));
 	}
 
 	@Test

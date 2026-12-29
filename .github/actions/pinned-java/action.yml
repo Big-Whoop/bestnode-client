@@ -1,0 +1,48 @@
+name: Pinned Java
+description: Installs exactly the Temurin JDK whose checksum is in temurin.sha256, whatever its supplier serves today
+
+# The Java that builds a release and goes into its packages (server ADR 0069). A newer Java is five new lines in
+# temurin.sha256, one per system; nothing here follows "the latest" by itself.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PINS: ${{ github.action_path }}/temurin.sha256
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) platform=x64_linux ;;
+          Linux-ARM64) platform=aarch64_linux ;;
+          macOS-X64) platform=x64_mac ;;
+          macOS-ARM64) platform=aarch64_mac ;;
+          Windows-X64) platform=x64_windows ;;
+          *) echo "no Java pinned for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+        esac
+        # git on Windows may have checked the file out with carriage returns
+        read -r expected file < <(tr -d '\r' < "$PINS" | grep "jdk_${platform}_hotspot_")
+        version="${file##*_hotspot_}"
+        version="${version%.tar.gz}"
+        version="${version%.zip}"
+        tag="jdk-${version%_*}%2B${version##*_}"
+        dir="$(mktemp -d)"
+        cd "$dir"
+        curl -fsSL --retry 5 --retry-all-errors -o "$file" \
+          "https://github.com/adoptium/temurin25-binaries/releases/download/$tag/$file"
+        if command -v sha256sum > /dev/null; then
+          actual="$(sha256sum "$file" | cut -d' ' -f1)"
+        else
+          actual="$(shasum -a 256 "$file" | cut -d' ' -f1)"
+        fi
+        [ "$actual" = "$expected" ] || { echo "$file has the checksum $actual, not the pinned $expected"; exit 1; }
+        case "$file" in
+          # Git Bash has no unzip, and its tar reads no zip: Windows' own does
+          *.zip) /c/Windows/System32/tar.exe -xf "$file" ;;
+          *) tar -xzf "$file" ;;
+        esac
+        rm "$file"
+        home="$dir/$(ls)"
+        [ "$RUNNER_OS" != macOS ] || home="$home/Contents/Home"
+        "$home/bin/java" -version
+        if [ "$RUNNER_OS" = Windows ]; then home="$(cygpath -w "$home")"; fi
+        echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+        if [ "$RUNNER_OS" = Windows ]; then echo "$home\\bin" >> "$GITHUB_PATH"; else echo "$home/bin" >> "$GITHUB_PATH"; fi

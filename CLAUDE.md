@@ -17,8 +17,8 @@ It starts only programs from its own configuration.
 ## Working rules
 
 **Nothing waits.** Main code never blocks a thread: no `block`, `join`, `get`, `waitFor`, `sleep`. What
-follows from something is composed with Reactor operators. Blocking I/O, an engine's pipes and files,
-runs on a virtual-thread scheduler at the edge.
+follows from something is composed with Reactor operators. Blocking I/O, writing to an engine and files,
+runs on a virtual-thread scheduler at the edge; only an engine's output is read on platform threads (ADR 1011).
 
 **Reactor is the only asynchronous model.** No threads of our own, executors, futures, `@Async`,
 `@Scheduled` or parallel streams, because a cancel does not travel through them and would leave an engine

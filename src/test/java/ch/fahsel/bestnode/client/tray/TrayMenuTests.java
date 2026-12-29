@@ -33,7 +33,7 @@ class TrayMenuTests {
 
 	private static Updates.UpdateView update(Updates.State state, String latest, boolean installable) {
 		return new Updates.UpdateView("0.9.4", installable, null, NOW, latest, null, state, null, 0, false, null, null,
-				null, null, 0, 0);
+				null, null, 0, 0, null);
 	}
 
 	private static ConnectionState state(Phase phase) {

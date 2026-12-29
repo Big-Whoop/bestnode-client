@@ -18,9 +18,12 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongConsumer;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.info.BuildProperties;
@@ -95,7 +98,7 @@ public class Updates implements SmartLifecycle {
 
 	private final Path folder;
 
-	private final PublicKey key;
+	private final List<PublicKey> keys;
 
 	private final Clock clock = Clock.systemUTC();
 
@@ -135,10 +138,9 @@ public class Updates implements SmartLifecycle {
 		this.folder = launcher.folder()
 			.orElseGet(() -> properties.folder() != null ? properties.folder()
 					: machine.home().resolve(".bestnode").resolve("app"));
-		this.key = properties.publicKey() == null ? null : Manifest.key(properties.publicKey());
+		this.keys = Manifest.keys(properties.publicKey());
 		String checking = !properties.check() ? "checking for updates is switched off"
-				: key == null ? "no update key is configured" : properties.url() == null ? "no update URL is configured"
-						: null;
+				: properties.url() == null ? "no update URL is configured" : null;
 		this.view = new AtomicReference<>(new UpdateView(version, launcher.present(), checking, null, null, null,
 				State.CURRENT, null, 0, true, null, null, null,
 				// in a container a new image replaces the installation (F31): there is no installer to link
@@ -479,7 +481,8 @@ public class Updates implements SmartLifecycle {
 		Instant started = clock.instant();
 		change(current -> current.checked(started, current.latest(), current.notes()).with(State.CHECKING, null));
 		return downloads.fetch(properties.url(), Manifest.MAX_BYTES)
-			.map(bytes -> Manifest.verified(bytes, key))
+			.map(bytes -> Manifest.verified(bytes, keys))
+			.flatMap(manifest -> java(manifest).thenReturn(manifest))
 			.flatMap(manifest -> {
 				Instant now = started;
 				if (Versions.compare(manifest.version(), version) <= 0) {
@@ -504,6 +507,56 @@ public class Updates implements SmartLifecycle {
 					return prepare(manifest, at).then(Mono.defer(this::automatically));
 				});
 			});
+	}
+
+	/**
+	 * Tells when the installation's own Java is older than the one the newest release brings along, for its security
+	 * fixes: the self-update replaces only the jar (server ADR 0069). An AppImage that already runs the newest release
+	 * replaces its own file, for the next start; elsewhere the web UI links the installer or, in a container, asks for the new image.
+	 */
+	private Mono<Void> java(Manifest manifest) {
+		Runtime.Version running = Runtime.version();
+		// without the launcher the Java is the user's own, not an installation's
+		if (!launcher.present() || !manifest.newerJavaThan(running)) {
+			change(current -> current.withJava(null));
+			return Mono.empty();
+		}
+		OutdatedJava outdated = new OutdatedJava(numbers(running), numbers(manifest.java()), false);
+		if (view.get().java() == null) {
+			LOG.warn("This installation runs on Java {}; release {} brings Java {} with its security fixes",
+					outdated.running(), manifest.version(), outdated.latest());
+		}
+		if (manifest.runtime() > running.feature()) {
+			// the release itself asks for the new installation
+			return Mono.empty();
+		}
+		Mono<Boolean> replaced = proven(manifest).flatMap(proven -> proven && replacesItself(manifest)
+				? replaceImage(manifest, bytes -> {
+				}).thenReturn(true) : Mono.just(false)).onErrorResume(error -> {
+			LOG.warn("The AppImage could not be replaced for its newer Java: {}", error.getMessage());
+			return Mono.just(false);
+		});
+		return replaced
+			.doOnNext(done -> change(current -> current.withJava(
+					new OutdatedJava(outdated.running(), outdated.latest(), done))))
+			.then();
+	}
+
+	/**
+	 * Whether the release runs here and its start is confirmed: an AppImage replaced before that could not be undone,
+	 * as the launcher takes no version older than the one the file brings along.
+	 */
+	private Mono<Boolean> proven(Manifest manifest) {
+		if (Versions.compare(manifest.version(), version) != 0) {
+			return Mono.just(false);
+		}
+		return Mono.justOrEmpty(launcher.startedVersion())
+			.flatMap(started -> machine.modified(folder.resolve(started).resolve("started")).map(Optional::isPresent))
+			.defaultIfEmpty(true);
+	}
+
+	private static String numbers(Runtime.Version version) {
+		return version.version().stream().map(String::valueOf).collect(Collectors.joining("."));
 	}
 
 	/** Downloads and checks the jar, unless it is there already. */
@@ -534,33 +587,50 @@ public class Updates implements SmartLifecycle {
 	 * web UI links the new installer.
 	 */
 	private Mono<Void> newRuntime(Manifest manifest) {
-		String image = System.getenv("APPIMAGE");
-		String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
-		Manifest.Download download = manifest.appImages().get(arch.equals("amd64") ? "x86_64"
-				: arch.equals("arm64") ? "aarch64" : arch);
-		if (image == null || download == null || !view.get().automatic()) {
+		if (!replacesItself(manifest)) {
 			change(current -> current.with(State.NEEDS_INSTALLER, null));
 			return Mono.empty();
 		}
+		long size = appImage(manifest).size();
+		return replaceImage(manifest, bytes -> change(current -> current.downloading(bytes, size)))
+			.then(Mono.fromRunnable(() -> change(current -> current.with(State.NEXT_START, null))));
+	}
+
+	/** Whether this client runs from an AppImage that the release has too, and installs updates by itself. */
+	private boolean replacesItself(Manifest manifest) {
+		return ownImage(System.getenv(), Path.of(System.getProperty("java.home"))) && appImage(manifest) != null
+				&& view.get().automatic();
+	}
+
+	/** Whether {@code APPIMAGE} is this client's: a terminal that is an AppImage hands its own down to its programs. */
+	static boolean ownImage(Map<String, String> environment, Path javaHome) {
+		String mounted = environment.get("APPDIR");
+		return environment.get("APPIMAGE") != null && mounted != null && !mounted.isBlank()
+				&& javaHome.startsWith(Path.of(mounted));
+	}
+
+	private static Manifest.Download appImage(Manifest manifest) {
+		String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+		return manifest.appImages().get(arch.equals("amd64") ? "x86_64" : arch.equals("arm64") ? "aarch64" : arch);
+	}
+
+	/** Replaces the running AppImage's file with the release's, once per release; it runs from the next start. */
+	private Mono<Void> replaceImage(Manifest manifest, LongConsumer progress) {
+		Manifest.Download download = appImage(manifest);
 		Path done = folder.resolve(APPIMAGE_DONE + manifest.version());
-		Path target = Path.of(image);
+		Path target = Path.of(System.getenv("APPIMAGE"));
 		Path partial = target.resolveSibling(target.getFileName() + ".new");
 		return machine.modified(done).flatMap(replaced -> {
 			if (replaced.isPresent()) {
-				change(current -> current.with(State.NEXT_START, null));
 				return Mono.empty();
 			}
-			change(current -> current.downloading(0, download.size()));
-			return downloads.download(download.url(), download.sha256(), download.size(), partial,
-					bytes -> change(current -> current.downloading(bytes, download.size())))
+			progress.accept(0);
+			return downloads.download(download.url(), download.sha256(), download.size(), partial, progress)
 				.flatMap(file -> machine.move(file, target, true))
 				.flatMap(moved -> machine.mark(done, download.sha256()))
-			.doOnSuccess(marked -> {
-				LOG.info("The AppImage {} is replaced by BestNode client {}; it runs from the next start", target,
-						manifest.version());
-				change(current -> current.with(State.NEXT_START, null));
-			})
-			.then();
+				.doOnSuccess(marked -> LOG.info("The AppImage {} is replaced by BestNode client {}; it runs from the next start",
+						target, manifest.version()))
+				.then();
 		});
 	}
 
@@ -619,7 +689,9 @@ public class Updates implements SmartLifecycle {
 				? machine.mark(folder.resolve(from).resolve(DECLINED), clock.instant().toString()).then()
 				: target != null ? machine.deleteTree(folder.resolve(target).resolve(DECLINED)) : Mono.<Void>empty())
 			.then(choose(target));
-		return drained.then(marked)
+		// a held game is waited for with its engine, one the server is away from as well (F53)
+		Mono<Void> undisturbed = job.automatic() ? connections.undisturbed() : Mono.empty();
+		return undisturbed.then(drained).then(marked)
 			.then(server == null ? Mono.empty() : machine.mark(folder.resolve(RECONNECT), server).then())
 			.then(job.automatic() ? machine.mark(folder.resolve(LAST_AUTO), clock.instant().toString()).then()
 					: Mono.empty())
@@ -725,6 +797,16 @@ public class Updates implements SmartLifecycle {
 	}
 
 	/**
+	 * The installation's Java, older than the newest release's.
+	 *
+	 * @param running its version, {@code 25.0.5}
+	 * @param latest the version the newest release brings along, {@code 25.0.5.1}
+	 * @param nextStart whether the AppImage was replaced, so that the newer Java runs from the next start
+	 */
+	public record OutdatedJava(String running, String latest, boolean nextStart) {
+	}
+
+	/**
 	 * The self-update as the web UI shows it.
 	 *
 	 * @param version this client's version
@@ -743,21 +825,22 @@ public class Updates implements SmartLifecycle {
 	 * @param installers where new installations are, {@code null} in a container, where a new image is pulled (F31)
 	 * @param bytes the bytes downloaded
 	 * @param total the bytes of the download
+	 * @param java the installation's Java when the newest release brings a newer one, else {@code null}
 	 */
 	public record UpdateView(String version, boolean installable, String checking, Instant lastCheck, String latest,
 			URI notes, State state, String failure, int runningGames, boolean automatic, String previous, Undone undone,
-			Instant updatedAt, URI installers, long bytes, long total) {
+			Instant updatedAt, URI installers, long bytes, long total, OutdatedJava java) {
 
 		UpdateView(String version, boolean installable, String checking, Instant lastCheck, String latest, URI notes,
 				State state, String failure, int runningGames, boolean automatic, String previous, Undone undone,
 				Instant updatedAt, URI installers) {
 			this(version, installable, checking, lastCheck, latest, notes, state, failure, runningGames, automatic,
-					previous, undone, updatedAt, installers, 0, 0);
+					previous, undone, updatedAt, installers, 0, 0, null);
 		}
 
 		UpdateView with(State changed, String why) {
 			return new UpdateView(version, installable, checking, lastCheck, latest, notes, changed, why, runningGames,
-					automatic, previous, undone, updatedAt, installers, bytes, total);
+					automatic, previous, undone, updatedAt, installers, bytes, total, java);
 		}
 
 		UpdateView failed(String why) {
@@ -766,27 +849,33 @@ public class Updates implements SmartLifecycle {
 
 		UpdateView checked(Instant at, String newest, URI newestNotes) {
 			return new UpdateView(version, installable, checking, at, newest, newestNotes, state, failure, runningGames,
-					automatic, previous, undone, updatedAt, installers, bytes, total);
+					automatic, previous, undone, updatedAt, installers, bytes, total, java);
 		}
 
 		UpdateView downloading(long changedBytes, long changedTotal) {
 			return new UpdateView(version, installable, checking, lastCheck, latest, notes, State.DOWNLOADING, null,
-					runningGames, automatic, previous, undone, updatedAt, installers, changedBytes, changedTotal);
+					runningGames, automatic, previous, undone, updatedAt, installers, changedBytes, changedTotal,
+					java);
 		}
 
 		UpdateView waiting(int games) {
 			return new UpdateView(version, installable, checking, lastCheck, latest, notes, state, failure, games,
-					automatic, previous, undone, updatedAt, installers, bytes, total);
+					automatic, previous, undone, updatedAt, installers, bytes, total, java);
 		}
 
 		UpdateView withAutomatic(boolean on) {
 			return new UpdateView(version, installable, checking, lastCheck, latest, notes, state, failure,
-					runningGames, on, previous, undone, updatedAt, installers, bytes, total);
+					runningGames, on, previous, undone, updatedAt, installers, bytes, total, java);
+		}
+
+		UpdateView withJava(OutdatedJava outdated) {
+			return new UpdateView(version, installable, checking, lastCheck, latest, notes, state, failure,
+					runningGames, automatic, previous, undone, updatedAt, installers, bytes, total, outdated);
 		}
 
 		UpdateView withFolders(String changedPrevious, Undone changedUndone, Instant changedUpdatedAt) {
 			return new UpdateView(version, installable, checking, lastCheck, latest, notes, state, failure,
-					runningGames, automatic, changedPrevious, changedUndone, changedUpdatedAt, installers, bytes, total);
+					runningGames, automatic, changedPrevious, changedUndone, changedUpdatedAt, installers, bytes, total, java);
 		}
 	}
 }
