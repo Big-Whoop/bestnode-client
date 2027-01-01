@@ -50,6 +50,7 @@ class ServerLinkSilentServerApplicationTests {
 		registry.add("bestnode.servers[0].id", () -> "test");
 		registry.add("bestnode.servers[0].name", () -> "box-2");
 		registry.add("bestnode.servers[0].url", () -> SERVER.url().toString());
+		registry.add("bestnode.servers[0].connect-timeout", () -> "1s");
 	}
 
 	@AfterAll
@@ -65,7 +66,11 @@ class ServerLinkSilentServerApplicationTests {
 		await().during(Duration.ofSeconds(5)).atMost(WAIT).until(() -> SERVER.connections() == 1);
 		assertThat(connections.state().phase()).isEqualTo(ConnectionState.Phase.CONNECTED);
 
+		// the connection goes silent, and so do the next attempts: the server takes them but answers no upgrade
+		SERVER.stalling(true);
 		SERVER.silent(true);
+		await().atMost(WAIT).until(() -> SERVER.stalls() >= 2);
+		SERVER.stalling(false);
 
 		SERVER.next(Hello.class, WAIT);
 		assertThat(SERVER.connections()).isEqualTo(2);

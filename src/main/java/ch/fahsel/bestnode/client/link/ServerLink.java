@@ -153,8 +153,20 @@ public class ServerLink {
 		var http = HttpClient.create()
 			.resolver(machine.hostNames())
 			.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) server.connectTimeout().toMillis());
-		return new ReactorNettyWebSocketClient(http).execute(server.url(),
-				session -> session(session, server, descriptions, announcement, table, events));
+		// connecting is limited by its own timeout; an upgrade that is never answered is silence, too
+		Duration opening = server.connectTimeout().plus(properties.silenceTimeout());
+		return Mono.defer(() -> {
+			Sinks.Empty<Void> opened = Sinks.empty();
+			Mono<Void> connection = new ReactorNettyWebSocketClient(http).execute(server.url(), session -> {
+				opened.tryEmitEmpty();
+				return session(session, server, descriptions, announcement, table, events);
+			});
+			Mono<Void> unanswered = opened.asMono()
+				.timeout(opening)
+				.onErrorMap(TimeoutException.class, ex -> new SilentServerException(opening))
+				.then(Mono.never());
+			return Mono.firstWithSignal(connection, unanswered);
+		});
 	}
 
 	/**

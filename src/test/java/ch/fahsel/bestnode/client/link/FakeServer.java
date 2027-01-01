@@ -36,6 +36,10 @@ public final class FakeServer implements AutoCloseable {
 
 	private final AtomicInteger connections = new AtomicInteger();
 
+	private final AtomicReference<Boolean> stalling = new AtomicReference<>(false);
+
+	private final AtomicInteger stalls = new AtomicInteger();
+
 	private final AtomicReference<Boolean> silent = new AtomicReference<>(false);
 
 	private final AtomicReference<WebsocketOutbound> current = new AtomicReference<>();
@@ -86,7 +90,7 @@ public final class FakeServer implements AutoCloseable {
 						.sendString(Mono.just("{\"error\":\"" + answer + "\"}"))
 						.then();
 				})))
-				.ws("/ws/client",
+				.get("/ws/client", (request, response) -> stalling.get() ? stalled() : response.sendWebsocket(
 					(in, out) -> Mono.defer(() -> {
 						Sinks.Many<String> messages = connections.getAndIncrement() == 0 ? outgoing.get()
 								: Sinks.many().unicast().onBackpressureBuffer();
@@ -94,7 +98,7 @@ public final class FakeServer implements AutoCloseable {
 						current.set(out);
 						return Mono.firstWithSignal(out.sendString(messages.asFlux().publish(this::withPings)).then(),
 							in.receive().asString().doOnNext(this::keep).then());
-					})))
+					}))))
 			.bindNow();
 	}
 
@@ -157,6 +161,23 @@ public final class FakeServer implements AutoCloseable {
 	/** Sends no pings any more, as if the network had lost the connection without telling either side, or sends them again. */
 	void silent(boolean silent) {
 		this.silent.set(silent);
+	}
+
+	/** Accepts connections but does not answer the upgrade to a WebSocket any more, or answers it again. */
+	void stalling(boolean stalling) {
+		this.stalling.set(stalling);
+	}
+
+	/** How many upgrades were left without an answer. */
+	int stalls() {
+		return stalls.get();
+	}
+
+	private Mono<Void> stalled() {
+		return Mono.defer(() -> {
+			stalls.incrementAndGet();
+			return Mono.never();
+		});
 	}
 
 	/** How many connections the client opened. */
