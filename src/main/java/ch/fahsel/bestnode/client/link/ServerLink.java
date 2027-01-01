@@ -68,7 +68,8 @@ import tools.jackson.databind.json.JsonMapper;
  * with {@link Games} and keeps them, with their engines, across a lost connection. Each connection describes the
  * announced engines on the first connect (handshake, options, quit), sends {@code hello} and, after the server's
  * {@code hello}, the engines' descriptions and footprints with the client's hard limits (F22, ADR 0035 of bestnode-server). It answers pings
- * at once. A {@code bestmove} made while no connection holds its seat is kept and sent once the server has assigned
+ * at once, and ends the connection when nothing, not even a ping, came for {@code bestnode.link.silence-timeout}: the
+ * network can lose a connection without telling either side. A {@code bestmove} made while no connection holds its seat is kept and sent once the server has assigned
  * the seat again and the client has answered {@code ready}. Cancelling the table ends every engine process.
  * {@link Connections} decides when to connect (F10).
  */
@@ -87,6 +88,8 @@ public class ServerLink {
 
 	private final LocalMachine machine;
 
+	private final LinkProperties properties;
+
 	private final Sinks.Many<List<GameView>> playing = Sinks.many().replay().latest();
 
 	/** How long the server may take to answer a check or a change of the limits (F44). */
@@ -98,7 +101,9 @@ public class ServerLink {
 	/** The server's answers to checks and changes of the limits, and its notices of the limits in force (F44). */
 	private final Sinks.Many<Message> limitsAnswers = Sinks.many().multicast().directBestEffort();
 
-	public ServerLink(Settings settings, Games games, JsonMapper json, LocalMachine machine) {
+	public ServerLink(Settings settings, Games games, JsonMapper json, LocalMachine machine,
+			LinkProperties properties) {
+		this.properties = properties;
 		this.machine = machine;
 		this.settings = settings;
 		this.games = games;
@@ -203,6 +208,8 @@ public class ServerLink {
 			table.attach(outbound);
 			Mono<Void> sending = session.send(outbound.messages().map(message -> session.textMessage(encode(message))));
 			Mono<Void> receiving = session.receive()
+				.timeout(properties.silenceTimeout())
+				.onErrorMap(TimeoutException.class, ex -> new SilentServerException(properties.silenceTimeout()))
 				.map(WebSocketMessage::getPayloadAsText)
 				.concatMap(text -> receive(text, server, descriptions, announcement, outbound, table, events))
 				.then();
@@ -753,6 +760,14 @@ public class ServerLink {
 			URI url = server.url();
 			String scheme = "wss".equals(url.getScheme()) ? "https" : "http";
 			return scheme + "://" + url.getRawAuthority() + "/games/" + gameId;
+		}
+	}
+
+	/** Nothing came from the server for too long: the connection is dead, whatever the socket says. */
+	static final class SilentServerException extends IllegalStateException {
+
+		SilentServerException(Duration silence) {
+			super("nothing came from the server for " + silence.toMillis() + " ms");
 		}
 	}
 

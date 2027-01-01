@@ -1,6 +1,8 @@
 package ch.fahsel.bestnode.client.link;
 
 import ch.fahsel.bestnode.protocol.Message;
+import ch.fahsel.bestnode.protocol.Ping;
+import ch.fahsel.bestnode.protocol.Pong;
 import java.net.URI;
 import java.time.Duration;
 import java.util.concurrent.BlockingQueue;
@@ -8,6 +10,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.netty.DisposableServer;
@@ -17,6 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** A server with one WebSocket endpoint, played by the test: it sends what the test says and keeps what it gets. */
 public final class FakeServer implements AutoCloseable {
+
+	/** The nonce of the pings the server sends by itself; their pongs are not kept. */
+	private static final long OWN_PING = -1;
 
 	private final JsonMapper json = JsonMapper.builder().build();
 
@@ -29,6 +35,8 @@ public final class FakeServer implements AutoCloseable {
 	private final DisposableServer server;
 
 	private final AtomicInteger connections = new AtomicInteger();
+
+	private final AtomicReference<Boolean> silent = new AtomicReference<>(false);
 
 	private final AtomicReference<WebsocketOutbound> current = new AtomicReference<>();
 
@@ -84,8 +92,8 @@ public final class FakeServer implements AutoCloseable {
 								: Sinks.many().unicast().onBackpressureBuffer();
 						outgoing.set(messages);
 						current.set(out);
-						return Mono.firstWithSignal(out.sendString(messages.asFlux()).then(),
-							in.receive().asString().doOnNext(text -> received.add(json.readValue(text, Message.class))).then());
+						return Mono.firstWithSignal(out.sendString(messages.asFlux().publish(this::withPings)).then(),
+							in.receive().asString().doOnNext(this::keep).then());
 					})))
 			.bindNow();
 	}
@@ -128,6 +136,27 @@ public final class FakeServer implements AutoCloseable {
 	/** When the client asked for the token, by {@link System#nanoTime()}. */
 	java.util.List<Long> polls() {
 		return java.util.List.copyOf(polls);
+	}
+
+	/** Every connection is pinged once a second, as the real server does every 5 s, until it ends or the server is silent. */
+	private Flux<String> withPings(Flux<String> messages) {
+		return messages.mergeWith(Flux.interval(Duration.ofSeconds(1))
+			.onBackpressureDrop()
+			.filter(tick -> !silent.get())
+			.map(tick -> json.writeValueAsString(new Ping(OWN_PING)))
+			.takeUntilOther(messages.ignoreElements()));
+	}
+
+	private void keep(String text) {
+		Message message = json.readValue(text, Message.class);
+		if (!(message instanceof Pong pong && pong.nonce() == OWN_PING)) {
+			received.add(message);
+		}
+	}
+
+	/** Sends no pings any more, as if the network had lost the connection without telling either side, or sends them again. */
+	void silent(boolean silent) {
+		this.silent.set(silent);
 	}
 
 	/** How many connections the client opened. */
