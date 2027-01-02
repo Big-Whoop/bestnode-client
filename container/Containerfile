@@ -7,7 +7,7 @@
 #   podman build -f container/Containerfile --build-arg VERSION=0.11.0 <folder>
 #
 # Ubuntu and glibc, because the engines' Linux builds are glibc builds; pinned by digest, which Dependabot moves.
-FROM docker.io/library/eclipse-temurin:25-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd
+FROM docker.io/library/eclipse-temurin:25-jre-noble@sha256:e1f573688f5faf6da5726c0edc3a52bfd8b160f512532ba3aa5a37a79d5c9ffb
 
 ARG VERSION
 ARG REVISION=unknown
