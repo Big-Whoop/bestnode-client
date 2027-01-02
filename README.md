@@ -196,7 +196,7 @@ games run asks whether to wait for them (new games are refused) or to leave now 
 
 **Connections.** The client connects at start only with `bestnode.connect-at-start` (set by the wizard or on
 Servers); otherwise when you press *Connect*. Once a connection is signed in, the client reconnects by itself when it
-is lost (at once, then from 1 s doubling to 30 s), but not after a refusal or an incompatible protocol, and
+is lost (at once, then from 1 s doubling to 30 s; also when the server was silent for 20 s), but not after a refusal or an incompatible protocol, and
 *Disconnect* stops it. Engines are kept across a lost connection (F12): a searching engine searches on, its
 `bestmove` is sent as soon as the server assigns the seat again, and a seat not assigned again within 30 s
 (`bestnode.reassign-timeout`) is ended with its engine.
@@ -310,6 +310,7 @@ Further settings, all with defaults that need no change:
 | `bestnode.update.check` | `true` | `false`: never look for updates |
 | `bestnode.tray.enabled` | `true` | `false`: no tray icon (the General tab switches it too) |
 | `bestnode.reassign-timeout` | `30s` | how long an engine waits for its seat after a lost connection |
+| `bestnode.link.silence-timeout` | `20s` | how long the server, which pings every 5 s, may be silent before the client reconnects |
 | `bestnode.held-reassign-timeout` | `5m` | the same for a game the server holds, for example while it updates |
 
 `src/main/resources/application.yml` holds the technical settings (UCI timeouts, the process environment); they
